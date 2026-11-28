@@ -32,6 +32,7 @@ test("Next waits for a pending page before advancing its cursor", async () => {
     "NodeFilter",
     "DocumentFragment",
     "MutationObserver",
+    "ResizeObserver",
     "CustomEvent",
     "Event",
   ])
@@ -42,11 +43,13 @@ test("Next waits for a pending page before advancing its cursor", async () => {
   const { QueryLogs } = await import("./query-logs");
   const { toast } = await import("sonner");
   const cursors: Array<string | null> = [];
+  const filters: URLSearchParams[] = [];
   const pending = Promise.withResolvers<Response>();
   globalThis.fetch = async (input) => {
     const url = new URL(String(input), "https://localhost/");
     if (url.pathname !== "/api/logs/query") return Response.json([]);
     const cursor = url.searchParams.get("cursor");
+    filters.push(url.searchParams);
     cursors.push(cursor);
     return cursor
       ? pending.promise
@@ -104,6 +107,43 @@ test("Next waits for a pending page before advancing its cursor", async () => {
     await waitFor(() => cursors.includes("page-three"));
     assert.ok(container.textContent?.includes("Page 3"));
     assert.deepEqual(cursors, [null, "page-two", "page-three"]);
+    const input = container.querySelector("#query-log-filter");
+    assert.ok(input instanceof browser.HTMLInputElement);
+    for (const type of ["domain", "client"]) {
+      await act(async () => {
+        input.focus();
+        const setter = Object.getOwnPropertyDescriptor(
+          browser.HTMLInputElement.prototype,
+          "value",
+        )?.set;
+        assert.ok(setter);
+        setter.call(input, "old-only.test");
+        input.dispatchEvent(new browser.Event("input", { bubbles: true }));
+      });
+      await waitFor(
+        () => browser.document.querySelectorAll('[role="option"]').length > 0,
+      );
+      const option = Array.from(
+        browser.document.querySelectorAll('[role="option"]'),
+      ).find((item) => item.textContent === `Filter ${type}: old-only.test`);
+      assert.ok(
+        option instanceof browser.HTMLElement,
+        `Missing free-form ${type} filter`,
+      );
+      await act(async () => option.click());
+      await waitFor(() =>
+        filters.some(
+          (params) =>
+            params.get(type === "domain" ? "search" : "client") ===
+            "old-only.test",
+        ),
+      );
+      const clear = container.querySelector(
+        'button[aria-label="Clear filter"]',
+      );
+      assert.ok(clear instanceof browser.HTMLButtonElement);
+      await act(async () => clear.click());
+    }
   } finally {
     pending.resolve(Response.json({ items: [], hasMore: false }));
     await act(async () => {
