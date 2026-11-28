@@ -622,9 +622,9 @@ func createQueryResolver(
 		// hit, and blocking's internal FQDN client-identifier lookups enter the
 		// chain below it
 		resolver.NewRebindingProtectionResolver(cfg.RebindingProtection),
-		parts.blocking,
 		// Validate the upstream AAAA and A inputs, including on cache hits, before synthesis.
 		resolver.NewDNS64Resolver(cfg.DNS64),
+		parts.blocking,
 		parts.dnssecResolver,
 		parts.cachingResolver,
 		resolver.NewECSResolver(cfg.ECS),

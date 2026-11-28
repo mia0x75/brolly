@@ -115,7 +115,7 @@ func (r *DNS64Resolver) Resolve(ctx context.Context, request *model.Request) (*m
 
 	// Pass query to next resolver
 	response, err := r.next.Resolve(ctx, request)
-	if err != nil || response.Res.Rcode != dns.RcodeSuccess {
+	if err != nil || response.Res.Rcode != dns.RcodeSuccess || response.RType == model.ResponseTypeBLOCKED {
 		return response, err
 	}
 
@@ -232,6 +232,12 @@ func (r *DNS64Resolver) synthesizeFromA(
 		}
 
 		return aaaaResponse, nil // Return original AAAA response
+	}
+
+	// A block is a policy decision; never translate its sink address into a reachable IPv6 address.
+	if aResponse.RType == model.ResponseTypeBLOCKED {
+		return model.NewResponseWithRcode(originalRequest, aResponse.Res.Rcode,
+			aResponse.RType, aResponse.Reason), nil
 	}
 
 	// Preserve denial responses, including any alias chain to the nonexistent name. Only the

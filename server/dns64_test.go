@@ -16,6 +16,51 @@ import (
 )
 
 var _ = Describe("Validating DNS64 chain", func() {
+	It("preserves IP and domain blocks before synthesis", func(ctx context.Context) {
+		upstream := resolver.NewMockUDPUpstreamServer().WithAnswerFn(func(q *dns.Msg) *dns.Msg {
+			m := new(dns.Msg).SetReply(q)
+			if q.Question[0].Qtype == dns.TypeA {
+				m.Answer = []dns.RR{&dns.A{
+					Hdr: dns.RR_Header{Name: q.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
+					A:   net.ParseIP("192.0.2.10"),
+				}}
+			}
+
+			return m
+		})
+		cfg, err := config.WithDefaults[config.Config]()
+		Expect(err).Should(Succeed())
+		cfg.Ports.DNS = nil
+		cfg.DNS64.Enable = true
+		cfg.Upstreams.Groups = map[string][]config.Upstream{"default": {upstream.Start()}}
+		cfg.Blocking.Denylists = map[string][]config.BytesSource{
+			"default": {config.TextBytesSource("192.0.2.10", "blocked.example")},
+		}
+		cfg.Blocking.ClientGroupsBlock = map[string][]string{"default": {"default"}}
+		srv, err := NewServer(ctx, &cfg)
+		Expect(err).Should(Succeed())
+		DeferCleanup(func() {
+			stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			Expect(srv.Stop(stopCtx)).Should(Succeed())
+		})
+
+		for _, name := range []string{"host.example.", "blocked.example."} {
+			for _, qtype := range []uint16{dns.TypeA, dns.TypeAAAA} {
+				q := new(dns.Msg).SetQuestion(name, qtype)
+				response, err := srv.queryResolver.Resolve(ctx, &model.Request{Req: q})
+				Expect(err).Should(Succeed())
+				Expect(response.RType).Should(Equal(model.ResponseTypeBLOCKED))
+				Expect(response.Res.Question).Should(Equal(q.Question))
+				if qtype == dns.TypeAAAA {
+					for _, rr := range response.Res.Answer {
+						Expect(rr).ShouldNot(BeAssignableToTypeOf(&dns.A{}))
+					}
+				}
+			}
+		}
+	})
+
 	It("finishes validation retries before synthesis and synthesizes from cached inputs", func(ctx context.Context) {
 		const allowed, anchored = "outside.example.com.", "signed.example.com."
 		var allowedA, anchoredAAAA, anchoredA atomic.Int32
