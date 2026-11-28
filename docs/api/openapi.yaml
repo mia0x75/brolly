@@ -742,6 +742,11 @@ components:
     api.QueryResult:
       type: object
       properties:
+        answers:
+          type: array
+          description: individual DNS answers in response order
+          items:
+            type: string
         reason:
           type: string
           description: denyzer reason for resolution
@@ -757,6 +762,7 @@ components:
       required:
         - reason
         - response
+        - answers
         - responseType
         - returnCode
     api.Stats:

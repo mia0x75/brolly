@@ -186,7 +186,13 @@ func (i *OpenAPIInterfaceImpl) Query(ctx context.Context, request QueryRequestOb
 		return nil, fmt.Errorf("query failed for '%s' (type %s): %w", request.Body.Query, request.Body.Type, err)
 	}
 
+	answers := make([]string, len(resp.Res.Answer))
+	for j, answer := range resp.Res.Answer {
+		answers[j] = util.AnswerToString([]dns.RR{answer})
+	}
+
 	return Query200JSONResponse(ApiQueryResult{
+		Answers:      answers,
 		Reason:       resp.Reason,
 		ResponseType: resp.RType.String(),
 		Response:     util.AnswerToString(resp.Res.Answer),

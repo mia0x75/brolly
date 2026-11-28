@@ -1,7 +1,42 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
-import { fetchQueryLogs, fetchStatsSnapshot } from "~/lib/api";
+import { executeQuery, fetchQueryLogs, fetchStatsSnapshot } from "~/lib/api";
+
+test("query answers keep MX and TXT record boundaries", async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    for (const [type, answers] of [
+      [
+        "MX",
+        [
+          "example.test.\t300\tIN\tMX\t10 mx1.example.test.",
+          "example.test.\t300\tIN\tMX\t20 mx2.example.test.",
+        ],
+      ],
+      [
+        "TXT",
+        [
+          'example.test.\t300\tIN\tTXT\t"first, A (inside text)"',
+          'example.test.\t300\tIN\tTXT\t"second"',
+        ],
+      ],
+    ] as const) {
+      globalThis.fetch = async () =>
+        Response.json({
+          responseType: "RESOLVED",
+          returnCode: "NOERROR",
+          reason: "RESOLVED",
+          response: answers.join(", "),
+          answers,
+        });
+      const result = await executeQuery("example.test", type);
+      assert.deepEqual(result.answers, [...answers]);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 
 test("summary cards do not depend on top-list endpoints", async () => {
   const originalFetch = globalThis.fetch;
