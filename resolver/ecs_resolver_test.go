@@ -58,6 +58,27 @@ var _ = Describe("EcsResolver", func() {
 	})
 
 	When("ECS is disabled", func() {
+		It("strips incoming ECS while preserving DNSSEC and other options", func(ctx context.Context) {
+			request := newRequest("example.com.", A)
+			request.Req.SetEdns0(1232, true)
+			addEcsOption(request.Req, ecsIP, 32)
+			cookie := &dns.EDNS0_COOKIE{Code: dns.EDNS0COOKIE, Cookie: "0123456789abcdef"}
+			util.SetEdns0Option(request.Req, cookie)
+			m.ResolveFn = func(_ context.Context, req *Request) (*Response, error) {
+				Expect(req.Req).ShouldNot(HaveEdnsOption(dns.EDNS0SUBNET))
+				opt := req.Req.IsEdns0()
+				Expect(opt).ShouldNot(BeNil())
+				Expect(opt.Do()).Should(BeTrue())
+				Expect(opt.UDPSize()).Should(BeNumerically("==", 1232))
+				Expect(util.GetEdns0Option[*dns.EDNS0_COOKIE](req.Req)).Should(Equal(cookie))
+
+				return respondWith(mockAnswer), nil
+			}
+
+			_, err := sut.Resolve(ctx, request)
+			Expect(err).Should(Succeed())
+		})
+
 		Describe("IsEnabled", func() {
 			It("is false", func() {
 				Expect(sut.IsEnabled()).Should(BeFalse())
