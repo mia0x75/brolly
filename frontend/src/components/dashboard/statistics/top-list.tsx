@@ -86,6 +86,7 @@ function TopListFilterToggle({ value, onChange }: TopListFilterControls) {
 }
 
 interface TopListCardProps {
+  error?: { onRetry: () => void; isRetrying: boolean };
   title: string;
   description: string;
   icon: LucideIcon;
@@ -105,10 +106,25 @@ export function TopListCard({
   isEmpty,
   skeletonRows,
   children,
+  error,
 }: TopListCardProps) {
   let content = children;
 
-  if (isLoading) {
+  if (error) {
+    content = (
+      <div role="alert" className="space-y-3 py-8 text-center text-sm">
+        <p>Unable to load rankings.</p>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={error.onRetry}
+          disabled={error.isRetrying}
+        >
+          Retry
+        </Button>
+      </div>
+    );
+  } else if (isLoading) {
     content = (
       <div className="space-y-3">
         {Array.from({ length: skeletonRows }).map((_, index) => (

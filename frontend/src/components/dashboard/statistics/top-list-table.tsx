@@ -89,6 +89,16 @@ export function TopListTable({ type, range, limit }: TopListTableProps) {
       filter={filter}
       onFilterChange={setFilter}
       limit={limit}
+      error={
+        query.isError
+          ? {
+              onRetry: () => {
+                void query.refetch();
+              },
+              isRetrying: query.isFetching,
+            }
+          : undefined
+      }
     />
   );
 }
