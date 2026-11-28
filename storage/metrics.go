@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -548,6 +549,50 @@ ORDER BY SUM(total) DESC, entity ASC`,
 	}
 
 	return scanEntityMetrics(rows)
+}
+
+// MetricRange selects inclusive buckets for a metrics snapshot.
+type MetricRange struct {
+	Granularity string
+	Start       int64
+	End         int64
+}
+
+// GetTopEntitiesWithTotals reads entity counts and global totals from one SQLite statement snapshot.
+func GetTopEntitiesWithTotals(
+	ctx context.Context, dimension string, entities, totals MetricRange,
+) ([]EntityMetric, GlobalStats, error) {
+	conn, err := getDB()
+	if err != nil {
+		return nil, GlobalStats{}, err
+	}
+	rows, err := conn.QueryContext(ctx, `
+SELECT entity, MAX(entity_label), SUM(total), SUM(blocked) FROM metrics
+WHERE granularity = ? AND dimension = ? AND bucket_start >= ? AND bucket_start <= ? AND entity <> ''
+GROUP BY entity HAVING SUM(total) > 0 OR SUM(blocked) > 0
+UNION ALL
+SELECT '', '', COALESCE(SUM(total), 0), COALESCE(SUM(blocked), 0) FROM metrics
+WHERE granularity = ? AND dimension = ? AND bucket_start >= ? AND bucket_start <= ?`,
+		entities.Granularity, dimension, entities.Start, entities.End,
+		totals.Granularity, DimensionGlobal, totals.Start, totals.End)
+	if err != nil {
+		return nil, GlobalStats{}, fmt.Errorf("can't read top metrics snapshot: %w", err)
+	}
+	items, err := scanEntityMetrics(rows)
+	if err != nil {
+		return nil, GlobalStats{}, err
+	}
+	var global GlobalStats
+	for i, item := range items {
+		if item.Entity == "" {
+			global.Total, global.Blocked = item.Total, item.Blocked
+			items = slices.Delete(items, i, i+1)
+
+			break
+		}
+	}
+
+	return items, global, nil
 }
 
 // GetEntitySuggestions filters aggregated domain/client metrics and limits rows in SQL.

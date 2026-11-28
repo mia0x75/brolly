@@ -1,6 +1,64 @@
 package server
 
-import "testing"
+import (
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/mia0x75/denyzer/storage"
+	"github.com/stretchr/testify/require"
+)
+
+func TestTopSnapshotReadsOneDatabaseSnapshot(t *testing.T) {
+	require.NoError(t, storage.CloseDB())
+	require.NoError(t, storage.InitDB(filepath.Join(t.TempDir(), "snapshot.db")))
+	t.Cleanup(func() { require.NoError(t, storage.CloseDB()) })
+	now := time.Now()
+	bucket := storage.BucketStart(now, storage.GranularityMinute)
+	write := func() error {
+		batch, err := storage.NewBatch()
+		if err != nil {
+			return err
+		}
+		defer storage.RollbackBatch(batch)
+		if err := storage.UpsertMetrics(batch, []storage.MetricInput{
+			{Dimension: storage.DimensionGlobal, Granularity: storage.GranularityMinute, BucketStart: bucket,
+				Delta: storage.MetricsDelta{Total: 1, Blocked: 1}},
+			{Dimension: storage.DimensionDomain, Granularity: storage.GranularityMinute, BucketStart: bucket,
+				Entity: "only.test", EntityLabel: "only.test", Delta: storage.MetricsDelta{Total: 1, Blocked: 1}},
+		}); err != nil {
+			return err
+		}
+
+		return storage.CommitBatch(batch)
+	}
+	require.NoError(t, write())
+	stop, result := make(chan struct{}), make(chan error, 1)
+	go func() {
+		for {
+			select {
+			case <-stop:
+				result <- nil
+
+				return
+			default:
+			}
+			if err := write(); err != nil {
+				result <- err
+
+				return
+			}
+		}
+	}()
+	defer func() { close(stop); require.NoError(t, <-result) }()
+	for range 200 {
+		snapshot, err := buildTopSnapshotAt(now, storage.DimensionDomain, windowOneHour)
+		require.NoError(t, err)
+		require.Len(t, snapshot.All, 1)
+		require.Equal(t, snapshot.Total, snapshot.All[0].Count)
+		require.InDelta(t, 100, snapshot.All[0].Percentage, 0.001)
+	}
+}
 
 func TestTruncateTopEntities(t *testing.T) {
 	t.Parallel()
