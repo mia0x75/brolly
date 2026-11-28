@@ -135,6 +135,38 @@ test("purging history refreshes query logs with Auto switched off", async () => 
     assert.equal(client.getQueryState(inactiveKey)?.isInvalidated, true);
     assert.equal(auto.getAttribute("aria-checked"), "false");
 
+    const realDate = globalThis.Date;
+    try {
+      for (const [now, expected] of [
+        [new realDate(2026, 2, 31, 12), "Feb 28, 2026"],
+        [new realDate(2024, 2, 31, 12), "Feb 29, 2024"],
+        [new realDate(2026, 0, 31, 12), "Dec 31, 2025"],
+        [new realDate(2026, 4, 31, 12), "Apr 30, 2026"],
+      ] as const) {
+        globalThis.Date = new Proxy(realDate, {
+          construct(target, args) {
+            return Reflect.construct(
+              target,
+              args.length ? args : [now.getTime()],
+            );
+          },
+        });
+        await clickButton("Purge Logs");
+        await clickButton("Confirm");
+        const progress = toast
+          .getHistory()
+          .findLast((item) => "type" in item && item.type === "loading");
+        assert.ok(progress && "description" in progress);
+        assert.equal(
+          progress.description,
+          `Removing data older than ${expected}.`,
+        );
+        await waitFor(() => !client.isMutating());
+      }
+    } finally {
+      globalThis.Date = realDate;
+    }
+
     let pendingSignal: AbortSignal | null | undefined;
     globalThis.fetch = (_input, options) => {
       pendingSignal = options?.signal;
