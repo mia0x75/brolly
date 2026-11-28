@@ -26,6 +26,45 @@ import (
 	"github.com/stretchr/testify/mock"
 )
 
+func TestCachingResolverSeparatesDNSSECAndClasses(t *testing.T) {
+	for _, kind := range []string{"dnssec", "class"} {
+		t.Run(kind, func(t *testing.T) {
+			g := NewWithT(t)
+			caching, err := NewCachingResolver(t.Context(), config.Caching{CacheTimeNegative: config.Duration(time.Minute)}, config.DNSSEC{})
+			g.Expect(err).Should(Succeed())
+			upstream := &mockResolver{ResolveFn: func(_ context.Context, req *Request) (*Response, error) {
+				msg := new(dns.Msg).SetReply(req.Req)
+				if req.Req.Question[0].Qclass == dns.ClassINET {
+					msg.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: "host.example.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300}, A: net.IPv4(192, 0, 2, 10)}}
+				}
+				if opt := req.Req.IsEdns0(); opt != nil && opt.Do() {
+					msg.Answer = append(msg.Answer, &dns.RRSIG{Hdr: dns.RR_Header{Name: "host.example.", Rrtype: dns.TypeRRSIG, Class: dns.ClassINET, Ttl: 300}, TypeCovered: dns.TypeA})
+				}
+
+				return &Response{Res: msg, RType: ResponseTypeRESOLVED}, nil
+			}}
+			upstream.On("Resolve", mock.Anything).Return(nil, nil)
+			chain := Chain(caching, upstream)
+			first := newRequest("host.example.", A)
+			if kind == "class" {
+				first.Req.Question[0].Qclass = dns.ClassCHAOS
+			}
+			_, err = chain.Resolve(t.Context(), first)
+			g.Expect(err).Should(Succeed())
+			second := newRequest("host.example.", A)
+			want := 1
+			if kind == "dnssec" {
+				second.Req.SetEdns0(1232, true)
+				want = 2
+			}
+			response, err := chain.Resolve(t.Context(), second)
+			g.Expect(err).Should(Succeed())
+			g.Expect(response.Res.Answer).Should(HaveLen(want))
+			g.Expect(response.RType).Should(Equal(ResponseTypeRESOLVED))
+		})
+	}
+}
+
 func TestCachingResolverEvictsExpiredAnswers(t *testing.T) {
 	g := NewWithT(t)
 	ctx, cancel := context.WithCancel(t.Context())
