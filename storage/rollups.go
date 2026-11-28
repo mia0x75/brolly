@@ -204,6 +204,7 @@ type rollupPlan struct {
 	starts  []int64
 	storeds []int64
 	rebuild []bool
+	ends    []int64
 }
 
 // planWindowRollups reads the stored watermarks and computes the desired state
@@ -216,6 +217,7 @@ func planWindowRollups(ctx context.Context, tx *sql.Tx, now time.Time, rebuild b
 		starts:  make([]int64, len(specs)),
 		storeds: make([]int64, len(specs)),
 		rebuild: make([]bool, len(specs)),
+		ends:    make([]int64, len(specs)),
 	}
 
 	for i, spec := range specs {
@@ -231,6 +233,16 @@ func planWindowRollups(ctx context.Context, tx *sql.Tx, now time.Time, rebuild b
 		// No watermark yet (first run or an upgrade), a zeroed watermark or
 		// one ahead of the window (clock moved back) all need a rebuild.
 		plan.rebuild[i] = rebuild || !found || stored <= 0 || stored > start
+		if found {
+			var coveredEnd, latestEnd int64
+			if err := tx.QueryRowContext(ctx, `SELECT blocked, cached FROM metrics
+WHERE granularity = ? AND dimension = ? AND entity = ?`,
+				granularityWindowState, dimensionMeta, spec.Granularity).Scan(&coveredEnd, &latestEnd); err != nil {
+				return nil, fmt.Errorf("can't read %s coverage: %w", spec.Granularity, err)
+			}
+			plan.rebuild[i] = plan.rebuild[i] || (coveredEnd < latestEnd && DayBucket(now) > coveredEnd)
+			plan.ends[i] = latestEnd
+		}
 	}
 
 	return plan, nil
@@ -243,14 +255,16 @@ func (p *rollupPlan) apply(ctx context.Context, tx *sql.Tx, now time.Time) error
 			if err := rebuildWindowRollup(ctx, tx, spec, p.starts[i], DayBucket(now)); err != nil {
 				return err
 			}
-
-			continue
-		}
-
-		if p.storeds[i] < p.starts[i] {
+		} else if p.storeds[i] < p.starts[i] {
 			if err := subtractRangeFromRollup(ctx, tx, spec, p.storeds[i], p.starts[i]); err != nil {
 				return err
 			}
+		}
+		// Keep the furthest covered day so a rollback cannot permanently exclude its data.
+		if _, err := tx.ExecContext(ctx, `UPDATE metrics SET blocked = ?, cached = ?
+WHERE granularity = ? AND dimension = ? AND entity = ?`, DayBucket(now), max(DayBucket(now), p.ends[i]),
+			granularityWindowState, dimensionMeta, spec.Granularity); err != nil {
+			return fmt.Errorf("can't store %s coverage: %w", spec.Granularity, err)
 		}
 	}
 
