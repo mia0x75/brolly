@@ -144,6 +144,24 @@ test("Next waits for a pending page before advancing its cursor", async () => {
       assert.ok(clear instanceof browser.HTMLButtonElement);
       await act(async () => clear.click());
     }
+    for (const type of ["BOGUS", "REBIND", "SYNTHESIZED"]) {
+      const trigger = container.querySelector(
+        'button[aria-label="Response reason"]',
+      );
+      assert.ok(trigger instanceof browser.HTMLButtonElement);
+      await act(async () => trigger.click());
+      const option = Array.from(
+        browser.document.querySelectorAll('[role="option"]'),
+      ).find((item) => item.textContent === type);
+      assert.ok(
+        option instanceof browser.HTMLElement,
+        `Missing response reason ${type}`,
+      );
+      await act(async () => option.click());
+      await waitFor(() =>
+        filters.some((params) => params.get("responseType") === type),
+      );
+    }
   } finally {
     pending.resolve(Response.json({ items: [], hasMore: false }));
     await act(async () => {
