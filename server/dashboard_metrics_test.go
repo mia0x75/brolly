@@ -85,6 +85,7 @@ func TestDashboardMetricsHandlers(t *testing.T) {
 		testDashboardWindowRollups(t, fixture)
 	})
 	t.Run("cleanup only removes expired history", func(t *testing.T) {
+		testDashboardCleanupInvalid(t)
 		testDashboardCleanup(t, fixture)
 	})
 	t.Run("cleanup rejects an out-of-range window", func(t *testing.T) {
@@ -96,6 +97,24 @@ func TestDashboardMetricsHandlers(t *testing.T) {
 	t.Run("failed maintenance falls back after successful writes", func(t *testing.T) {
 		testDashboardFailedMaintenance(t, dbPath)
 	})
+}
+
+func testDashboardCleanupInvalid(t *testing.T) {
+	t.Helper()
+	before, err := storage.GetQueryLogsPage(t.Context(), "", 100, "", "", "", "")
+	require.NoError(t, err)
+	require.NotEmpty(t, before.Entries)
+	for _, query := range []string{"months=12%20", "months=", "months=no", "months=999999999999999999999", "months=0", "months=13", "months=1&months=12"} {
+		t.Run(query, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/stats/cleanup?"+query, nil)
+			rec := httptest.NewRecorder()
+			handleCleanupHistory(rec, req)
+			require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+			after, err := storage.GetQueryLogsPage(t.Context(), "", 100, "", "", "", "")
+			require.NoError(t, err)
+			require.Equal(t, before, after)
+		})
+	}
 }
 
 func testDashboardFailedMaintenance(t *testing.T, dbPath string) {
