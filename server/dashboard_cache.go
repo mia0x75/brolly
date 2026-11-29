@@ -57,11 +57,12 @@ type summarySnapshot struct {
 // The mutex only guards the maps and the in-flight bookkeeping; a snapshot is
 // always built outside it so that a slow rebuild cannot block the other cards.
 type dashboardSnapshotCache struct {
-	mu       sync.Mutex
-	domains  map[string]*topWindowSnapshot
-	clients  map[string]*topWindowSnapshot
-	summary  *summarySnapshot
-	building map[string]chan struct{}
+	mu         sync.Mutex
+	domains    map[string]*topWindowSnapshot
+	clients    map[string]*topWindowSnapshot
+	summary    *summarySnapshot
+	building   map[string]chan struct{}
+	generation uint64
 }
 
 //nolint:gochecknoglobals
@@ -76,6 +77,7 @@ func invalidateDashboardCache() {
 	dashboardCache.mu.Lock()
 	defer dashboardCache.mu.Unlock()
 
+	dashboardCache.generation++
 	clear(dashboardCache.domains)
 	clear(dashboardCache.clients)
 
@@ -91,6 +93,7 @@ func (c *dashboardSnapshotCache) getSummary() (storage.GlobalStats, error) {
 
 		return stats, nil
 	}
+	generation := c.generation
 	c.mu.Unlock()
 
 	stats, err := storage.GetGlobalStats(storage.GranularityAllTime, 0)
@@ -99,7 +102,9 @@ func (c *dashboardSnapshotCache) getSummary() (storage.GlobalStats, error) {
 	}
 
 	c.mu.Lock()
-	c.summary = &summarySnapshot{Stats: stats, Expires: now.Add(snapshotTTL)}
+	if c.generation == generation {
+		c.summary = &summarySnapshot{Stats: stats, Expires: now.Add(snapshotTTL)}
+	}
 	c.mu.Unlock()
 
 	return stats, nil
@@ -139,19 +144,20 @@ func (c *dashboardSnapshotCache) getTop(dimension, window string) (*topWindowSna
 
 		done := make(chan struct{})
 		c.building[key] = done
+		generation := c.generation
 
 		c.mu.Unlock()
 
 		if ok {
 			go func() {
 				defer c.finishBuild(key, done)
-				_, _ = c.buildTop(dimension, window, cache)
+				_, _ = c.buildTop(dimension, window, cache, generation)
 			}()
 
 			return snapshot, nil
 		}
 
-		snapshot, err := c.buildTop(dimension, window, cache)
+		snapshot, err := c.buildTop(dimension, window, cache, generation)
 		c.finishBuild(key, done)
 
 		if err != nil {
@@ -173,6 +179,7 @@ func (c *dashboardSnapshotCache) topCache(dimension string) map[string]*topWindo
 // buildTop rebuilds one snapshot and stores it in the cache.
 func (c *dashboardSnapshotCache) buildTop(
 	dimension, window string, cache map[string]*topWindowSnapshot,
+	generation uint64,
 ) (*topWindowSnapshot, error) {
 	snapshot, err := buildTopSnapshot(dimension, window)
 	if err != nil {
@@ -182,7 +189,9 @@ func (c *dashboardSnapshotCache) buildTop(
 	snapshot.Expires = time.Now().Add(snapshotTTL)
 
 	c.mu.Lock()
-	cache[window] = snapshot
+	if c.generation == generation {
+		cache[window] = snapshot
+	}
 	c.mu.Unlock()
 
 	return snapshot, nil
@@ -191,7 +200,9 @@ func (c *dashboardSnapshotCache) buildTop(
 // finishBuild clears the in-flight marker and wakes the waiting callers.
 func (c *dashboardSnapshotCache) finishBuild(key string, done chan struct{}) {
 	c.mu.Lock()
-	delete(c.building, key)
+	if c.building[key] == done {
+		delete(c.building, key)
+	}
 	c.mu.Unlock()
 
 	close(done)
