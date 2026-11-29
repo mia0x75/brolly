@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -26,6 +27,9 @@ const (
 func HashPassword(password []byte) (string, error) {
 	if len(password) == 0 || len(password) > MaxPasswordBytes {
 		return "", errors.New("password must contain between 1 and 1024 bytes")
+	}
+	if !utf8.Valid(password) {
+		return "", errors.New("password must be valid UTF-8")
 	}
 
 	salt := make([]byte, saltBytes)
