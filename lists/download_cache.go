@@ -12,6 +12,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"github.com/mia0x75/denyzer/util"
 )
 
 // cacheFilePath returns the on-disk path for a source URL: <dir>/<sha256hex(url)>.
@@ -89,7 +91,7 @@ func (c *cachingDownloader) DownloadFile(ctx context.Context, link string) (io.R
 					ctx,
 					slog.LevelWarn,
 					"download failed, using cached copy",
-					slog.Any("link", link),
+					slog.String("link", util.RedactURL(link)),
 					slog.Any("error", err),
 				)
 
@@ -103,7 +105,8 @@ func (c *cachingDownloader) DownloadFile(ctx context.Context, link string) (io.R
 	if resp.statusCode == http.StatusNotModified {
 		cached, openErr := openCached(c.dir, link)
 		if openErr == nil {
-			logger().LogAttrs(ctx, slog.LevelDebug, "source not modified, using cached copy", slog.Any("link", link))
+			logger().LogAttrs(ctx, slog.LevelDebug, "source not modified, using cached copy",
+				slog.String("link", util.RedactURL(link)))
 
 			return cached, nil
 		}
@@ -116,7 +119,7 @@ func (c *cachingDownloader) DownloadFile(ctx context.Context, link string) (io.R
 
 		if resp.body == nil {
 			// A forced unconditional GET sends no validators, so a 304 (nil body) is impossible.
-			return nil, fmt.Errorf("unexpected 304 Not Modified on forced unconditional request for '%s'", link)
+			return nil, fmt.Errorf("unexpected 304 Not Modified on forced unconditional request for '%s'", util.RedactURL(link))
 		}
 	}
 

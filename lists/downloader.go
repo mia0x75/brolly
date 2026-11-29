@@ -9,10 +9,12 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/avast/retry-go/v4"
 	"github.com/mia0x75/denyzer/config"
 	"github.com/mia0x75/denyzer/evt"
+	"github.com/mia0x75/denyzer/util"
 )
 
 // cacheDirPermission is used when creating the on-disk download cache directory.
@@ -101,7 +103,7 @@ func (d *httpDownloader) DownloadFile(ctx context.Context, link string) (io.Read
 	if resp.body == nil {
 		// DownloadFile never sends conditional headers, so a 304 (nil body) should be
 		// impossible here; guard defensively rather than returning a nil reader.
-		return nil, fmt.Errorf("unexpected 304 Not Modified for unconditional request to '%s'", link)
+		return nil, fmt.Errorf("unexpected 304 Not Modified for unconditional request to '%s'", util.RedactURL(link))
 	}
 
 	return resp.body, nil
@@ -114,42 +116,50 @@ func (d *httpDownloader) download(ctx context.Context, link string, reqHeader ht
 
 	err := retry.Do(
 		func() error {
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
+			requestCtx, cancel := context.WithCancelCause(ctx)
+			req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, link, nil)
 			if err != nil {
-				return fmt.Errorf("failed to create HTTP request for '%s': %w", link, err)
+				cancel(nil)
+
+				return fmt.Errorf("failed to create HTTP request for '%s': %w", util.RedactURL(link), util.RedactURLError(err))
 			}
 
-			for name, values := range reqHeader {
-				for _, value := range values {
-					req.Header.Add(name, value)
+			req.Header = reqHeader.Clone()
+			resp, httpErr := d.requestHeaders(req, cancel)
+			if httpErr != nil {
+				cancel(nil)
+				var netErr net.Error
+				if errors.As(httpErr, &netErr) && netErr.Timeout() {
+					return &TransientError{inner: util.RedactURLError(netErr)}
 				}
+
+				return fmt.Errorf("HTTP request to '%s' failed: %w", util.RedactURL(link), util.RedactURLError(httpErr))
 			}
-
-			resp, httpErr := d.client.Do(req)
-			if httpErr == nil {
-				if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNotModified {
-					result = &downloadResponse{statusCode: resp.StatusCode, header: resp.Header, body: resp.Body}
-
-					if resp.StatusCode == http.StatusNotModified {
-						_ = resp.Body.Close()
-						result.body = nil
-					}
-
-					return nil
-				}
-
+			if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNotModified {
 				// An error body can be arbitrarily large or never finish; do not drain it just for connection reuse.
 				_ = resp.Body.Close()
+				cancel(nil)
 
 				return &httpStatusError{code: resp.StatusCode}
 			}
+			result = &downloadResponse{statusCode: resp.StatusCode, header: resp.Header}
+			if resp.StatusCode == http.StatusNotModified {
+				_ = resp.Body.Close()
+				cancel(nil)
 
-			var netErr net.Error
-			if errors.As(httpErr, &netErr) && netErr.Timeout() {
-				return &TransientError{inner: netErr}
+				return nil
 			}
+			body := &downloadBody{
+				ReadCloser: resp.Body,
+				cause:      func() error { return context.Cause(requestCtx) },
+				cancel:     cancel,
+			}
+			if d.cfg.ReadTimeout > 0 {
+				body.timer = time.AfterFunc(d.cfg.ReadTimeout.ToDuration(), func() { cancel(context.DeadlineExceeded) })
+			}
+			result.body = body
 
-			return fmt.Errorf("HTTP request to '%s' failed: %w", link, httpErr)
+			return nil
 		},
 		retry.Context(ctx),
 		retry.Attempts(d.cfg.Attempts),
@@ -158,10 +168,59 @@ func (d *httpDownloader) download(ctx context.Context, link string, reqHeader ht
 		retry.LastErrorOnly(true),
 		retry.OnRetry(d.logRetry(link)))
 	if err != nil {
-		return nil, fmt.Errorf("failed to download file from '%s': %w", link, err)
+		return nil, fmt.Errorf("failed to download file from '%s': %w", util.RedactURL(link), err)
 	}
 
 	return result, nil
+}
+
+func (d *httpDownloader) requestHeaders(req *http.Request, cancel context.CancelCauseFunc) (*http.Response, error) {
+	var timer *time.Timer
+	if d.cfg.ReadHeaderTimeout > 0 {
+		timer = time.AfterFunc(d.cfg.ReadHeaderTimeout.ToDuration(), func() { cancel(context.DeadlineExceeded) })
+	}
+	resp, err := d.client.Do(req)
+	if timer != nil && !timer.Stop() {
+		cancel(context.DeadlineExceeded)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+
+		return nil, context.DeadlineExceeded
+	}
+
+	return resp, err
+}
+
+type downloadBody struct {
+	io.ReadCloser
+
+	cause  func() error
+	cancel context.CancelCauseFunc
+	timer  *time.Timer
+}
+
+func (b *downloadBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil {
+		if b.timer != nil {
+			b.timer.Stop()
+		}
+		if errors.Is(b.cause(), context.DeadlineExceeded) {
+			return n, context.DeadlineExceeded
+		}
+	}
+
+	return n, util.RedactURLError(err)
+}
+
+func (b *downloadBody) Close() error {
+	if b.timer != nil {
+		b.timer.Stop()
+	}
+	b.cancel(nil)
+
+	return util.RedactURLError(b.ReadCloser.Close())
 }
 
 // logRetry returns a retry.OnRetry callback that logs the cause of each failed
@@ -172,7 +231,7 @@ func (d *httpDownloader) logRetry(link string) func(n uint, err error) {
 
 		var dnsErr *net.DNSError
 
-		logger := logger().With("link", link).With("attempt", fmt.Sprintf("%d/%d", n+1, d.cfg.Attempts))
+		logger := logger().With("link", util.RedactURL(link)).With("attempt", fmt.Sprintf("%d/%d", n+1, d.cfg.Attempts))
 
 		switch {
 		case errors.As(err, &transientErr):
@@ -188,5 +247,5 @@ func (d *httpDownloader) logRetry(link string) func(n uint, err error) {
 }
 
 func onDownloadError(link string) {
-	evt.Bus().Publish(evt.CachingFailedDownloadChanged, link)
+	evt.Bus().Publish(evt.CachingFailedDownloadChanged, util.RedactURL(link))
 }

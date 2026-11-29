@@ -4,6 +4,8 @@ package config
 import (
 	"fmt"
 	"strings"
+
+	"github.com/mia0x75/denyzer/util"
 )
 
 const maxTextSourceDisplayLen = 12
@@ -28,7 +30,7 @@ func (s BytesSource) String() string {
 		break
 
 	case BytesSourceTypeHttp:
-		return s.From
+		return util.RedactURL(s.From)
 
 	case BytesSourceTypeFile:
 		return "file://" + s.From

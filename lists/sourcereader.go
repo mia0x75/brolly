@@ -61,7 +61,7 @@ type httpOpener struct {
 func (o *httpOpener) Open(ctx context.Context) (io.ReadCloser, error) {
 	rc, err := o.downloader.DownloadFile(ctx, o.source.From)
 	if err != nil {
-		return nil, fmt.Errorf("failed to download file from '%s': %w", o.source.From, err)
+		return nil, fmt.Errorf("failed to download file from '%s': %w", o.source, err)
 	}
 
 	return rc, nil

@@ -3,10 +3,12 @@ package lists
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -74,6 +76,144 @@ var _ = Describe("Downloader", func() {
 
 	Describe("Download of a file", func() {
 		var server *httptest.Server
+		DescribeTable("enforces download phase deadlines", func(ctx context.Context, headerTimeout, bodyTimeout time.Duration, flush, customTransport bool) {
+			server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if flush {
+					w.WriteHeader(http.StatusOK)
+					_ = http.NewResponseController(w).Flush()
+				}
+				select {
+				case <-r.Context().Done():
+				case <-time.After(300 * time.Millisecond):
+					_, _ = w.Write([]byte("example.com"))
+				}
+			}))
+			DeferCleanup(server.Close)
+			sutConfig.Attempts = 1
+			sutConfig.Timeout = config.Duration(time.Second)
+			sutConfig.ReadHeaderTimeout = config.Duration(headerTimeout)
+			sutConfig.ReadTimeout = config.Duration(bodyTimeout)
+			var transport http.RoundTripper
+			if customTransport {
+				transport = struct{ http.RoundTripper }{http.DefaultTransport}
+			}
+			sut = newDownloader(sutConfig, transport)
+			reader, err := sut.DownloadFile(ctx, server.URL)
+			if err == nil {
+				DeferCleanup(reader.Close)
+				_, err = io.ReadAll(reader)
+			}
+			Expect(err).Should(HaveOccurred())
+			var netErr net.Error
+			Expect(errors.As(err, &netErr)).Should(BeTrue())
+			Expect(netErr.Timeout()).Should(BeTrue())
+		},
+			Entry("response headers", 30*time.Millisecond, time.Second, false, false),
+			Entry("response body", time.Second, 30*time.Millisecond, true, false),
+			Entry("response headers with a custom transport", 30*time.Millisecond, time.Second, false, true),
+		)
+
+		DescribeTable("disables phase deadlines for nonpositive values", func(ctx context.Context, timeout config.Duration) {
+			server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				time.Sleep(40 * time.Millisecond)
+				w.WriteHeader(http.StatusOK)
+				_ = http.NewResponseController(w).Flush()
+				time.Sleep(40 * time.Millisecond)
+				_, _ = w.Write([]byte("example.com"))
+			}))
+			DeferCleanup(server.Close)
+			sutConfig.ReadHeaderTimeout = timeout
+			sutConfig.ReadTimeout = timeout
+			sut = newDownloader(sutConfig, nil)
+			reader, err := sut.DownloadFile(ctx, server.URL)
+			Expect(err).Should(Succeed())
+			DeferCleanup(reader.Close)
+			content, err := io.ReadAll(reader)
+			Expect(err).Should(Succeed())
+			Expect(string(content)).Should(Equal("example.com"))
+		},
+			Entry("zero", config.Duration(0)),
+			Entry("negative", config.Duration(-1)),
+		)
+
+		It("redacts URLs in errors and retry logs while sending credentials", func(ctx context.Context) {
+			server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				user, password, ok := r.BasicAuth()
+				Expect(ok).Should(BeTrue())
+				Expect(user).Should(Equal("MOCK_USER"))
+				Expect(password).Should(Equal("MOCK_PASSWORD"))
+				Expect(r.URL.Query().Get("token")).Should(Equal("MOCK_TOKEN"))
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}))
+			DeferCleanup(server.Close)
+			sut.cfg.Attempts = 1
+			link := strings.Replace(server.URL, "http://", "http://MOCK_USER:MOCK_PASSWORD@", 1) + "?token=MOCK_TOKEN"
+			opener, err := NewSourceOpener("", config.NewBytesSources(link)[0], sut)
+			Expect(err).Should(Succeed())
+			_, err = opener.Open(ctx)
+			Expect(err).Should(HaveOccurred())
+			Expect(err.Error()).ShouldNot(ContainSubstring("MOCK_"))
+			for _, record := range loggerHook.Records() {
+				Expect(record.Message).ShouldNot(ContainSubstring("MOCK_"))
+				Expect(log.RecordFields(record)["link"]).ShouldNot(ContainSubstring("MOCK_"))
+			}
+		})
+
+		DescribeTable("redacts request errors", func(ctx context.Context, link string) {
+			sut.cfg.Attempts = 1
+			_, err := sut.DownloadFile(ctx, link)
+			Expect(err).Should(HaveOccurred())
+			Expect(err.Error()).ShouldNot(ContainSubstring("MOCK_"))
+			Expect(loggerHook.LastRecord().Message).ShouldNot(ContainSubstring("MOCK_"))
+			Expect(log.RecordFields(loggerHook.LastRecord())["link"]).ShouldNot(ContainSubstring("MOCK_"))
+			Expect(failedDownloadCountEvtChannel).Should(Receive(Not(ContainSubstring("MOCK_"))))
+		},
+			Entry("malformed URL", "http://MOCK_USER:MOCK_PASSWORD@example.com/%zz?token=MOCK_TOKEN"),
+			Entry("unsupported protocol", "wrong://MOCK_USER:MOCK_PASSWORD@example.com/?token=MOCK_TOKEN"),
+			Entry("opaque URL", "https:MOCK_USER:MOCK_PASSWORD@example.com/list?token=MOCK_TOKEN"),
+			Entry("single slash", "https:/MOCK_USER:MOCK_PASSWORD@example.com/list?token=MOCK_TOKEN"),
+			Entry("missing colon", "https//MOCK_USER:MOCK_PASSWORD@example.com/list?token=MOCK_TOKEN"),
+			Entry("extra slash", "https///MOCK_USER:MOCK_PASSWORD@example.com/list?token=MOCK_TOKEN"),
+			Entry("opaque unsupported protocol", "httpx:MOCK_USER:MOCK_PASSWORD@example.com/list?token=MOCK_TOKEN"),
+		)
+
+		DescribeTable("redacts a failed redirect target", func(ctx context.Context, target string) {
+			server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Location", target)
+				w.WriteHeader(http.StatusFound)
+			}))
+			DeferCleanup(server.Close)
+			sut.cfg.Attempts = 1
+			_, err := sut.DownloadFile(ctx, server.URL)
+			Expect(err).Should(HaveOccurred())
+			Expect(err.Error()).ShouldNot(ContainSubstring("MOCK_"))
+			Expect(loggerHook.LastRecord().Message).ShouldNot(ContainSubstring("MOCK_"))
+		},
+			Entry("absolute", "https://MOCK_USER:MOCK_PASSWORD@example.com/%zz?token=MOCK_TOKEN"),
+			Entry("relative", "/%zz?token=MOCK_TOKEN"),
+		)
+
+		It("redacts URLs when falling back to a cached source", func(ctx context.Context) {
+			server = httptest.NewServer(http.NotFoundHandler())
+			link := server.URL + "?token=MOCK_TOKEN"
+			server.Close()
+			sut.cfg.Attempts = 1
+			cached := newCachingDownloader(sut, GinkgoT().TempDir())
+			Expect(os.WriteFile(cacheFilePath(cached.dir, link), []byte("example.com"), 0o600)).Should(Succeed())
+			reader, err := cached.DownloadFile(ctx, link)
+			Expect(err).Should(Succeed())
+			DeferCleanup(reader.Close)
+			content, err := io.ReadAll(reader)
+			Expect(err).Should(Succeed())
+			Expect(string(content)).Should(Equal("example.com"))
+			for _, record := range loggerHook.Records() {
+				Expect(record.Message).ShouldNot(ContainSubstring("MOCK_"))
+				for _, value := range log.RecordFields(record) {
+					Expect(fmt.Sprint(value)).ShouldNot(ContainSubstring("MOCK_"))
+				}
+			}
+		})
+
 		It("cancels immediately during a retry cooldown", func(ctx context.Context) {
 			server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(http.StatusServiceUnavailable)
@@ -162,7 +302,7 @@ var _ = Describe("Downloader", func() {
 				Expect(loggerHook.LastRecord().Message).Should(ContainSubstring("Can't download file: "))
 				// failed download event was emitted only once
 				Expect(failedDownloadCountEvtChannel).Should(HaveLen(1))
-				Expect(failedDownloadCountEvtChannel).Should(Receive(Equal("somewrongurl")))
+				Expect(failedDownloadCountEvtChannel).Should(Receive(Equal("[redacted URL]")))
 			})
 		})
 

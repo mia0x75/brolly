@@ -40,7 +40,7 @@ func TestHTTP3IncompleteDoHBodyExpires(t *testing.T) {
 	}()
 	transport := &http3.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true}}
 	defer transport.Close()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), dohBodyReadTimeout+5*time.Second)
 	defer cancel()
 	reader, writer := io.Pipe()
 	defer reader.Close()

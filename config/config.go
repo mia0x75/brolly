@@ -638,9 +638,9 @@ type Downloader struct {
 	Timeout Duration `default:"5s" yaml:"timeout"`
 	// Timeout for reading the download response body (default: 20s).
 	ReadTimeout Duration `default:"20s" yaml:"readTimeout"`
-	// Timeout for reading the download response headers (default: 20s).
+	// Timeout from starting a download attempt until response headers arrive (default: 20s).
 	ReadHeaderTimeout Duration `default:"20s" yaml:"readHeaderTimeout"`
-	// Timeout for writing the downloaded file (default: 20s).
+	// Deprecated: ignored; local cache writes do not support deadlines.
 	WriteTimeout Duration `default:"20s" yaml:"writeTimeout"`
 	// Number of download attempts before giving up (default: 3).
 	Attempts uint `default:"3" yaml:"attempts"`

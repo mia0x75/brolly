@@ -52,6 +52,17 @@ var _ = Describe("BlockingConfig", func() {
 	})
 
 	Describe("LogConfig", func() {
+		It("redacts credentials in both allowlist and denylist URLs", func() {
+			sources := NewBytesSources("https://MOCK_USER:MOCK_PASSWORD@example.com/list?token=MOCK_TOKEN#MOCK_FRAGMENT")
+			cfg.Denylists["gr1"] = sources
+			cfg.Allowlists = map[string][]BytesSource{"gr1": sources}
+			cfg.LogConfig(logger)
+			for _, message := range hook.Messages() {
+				Expect(message).ShouldNot(ContainSubstring("MOCK_"))
+			}
+			Expect(sources[0].From).Should(ContainSubstring("MOCK_TOKEN"))
+		})
+
 		It("should log configuration", func() {
 			cfg.LogConfig(logger)
 

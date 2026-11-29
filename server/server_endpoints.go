@@ -127,11 +127,7 @@ func (s *Server) dohPostRequestHandler(rw http.ResponseWriter, req *http.Request
 	}
 
 	if req.ProtoMajor == http3ProtocolMajor {
-		timeout := time.Duration(s.cfg.Blocking.Loading.Downloads.ReadTimeout)
-		if timeout <= 0 {
-			timeout = dohBodyReadTimeout
-		}
-		if err := http.NewResponseController(rw).SetReadDeadline(time.Now().Add(timeout)); err != nil {
+		if err := http.NewResponseController(rw).SetReadDeadline(time.Now().Add(dohBodyReadTimeout)); err != nil {
 			http.Error(rw, "cannot set body read deadline", http.StatusInternalServerError)
 
 			return
