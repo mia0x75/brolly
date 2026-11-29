@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -572,18 +573,6 @@ func handleSearchClients(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, result)
 }
 
-func cmpStrings(a, b string) int {
-	if a < b {
-		return -1
-	}
-
-	if a > b {
-		return 1
-	}
-
-	return 0
-}
-
 func windowFromRequest(r *http.Request) string {
 	window := queryString(r, "range")
 	if window != "" {
@@ -647,7 +636,7 @@ func handleQueryTypesBreakdown(w http.ResponseWriter, r *http.Request) {
 			return 1
 		}
 
-		return cmpStrings(a.Type, b.Type)
+		return cmp.Compare(a.Type, b.Type)
 	})
 
 	writeJSON(w, result)
