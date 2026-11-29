@@ -104,14 +104,13 @@ func (r *ECSResolver) Resolve(ctx context.Context, request *model.Request) (*mod
 	_, logger := r.log(ctx)
 	so := util.GetEdns0Option[*dns.EDNS0_SUBNET](request.Req)
 
-	if r.cfg.IPv4Mask > 0 || r.cfg.IPv6Mask > 0 {
-		r.setSubnet(ctx, so, request, logger)
-	}
-
-	// Disabled ECS still enforces the default privacy policy on client-supplied subnets.
-	if r.cfg.IPv4Mask == 0 && r.cfg.IPv6Mask == 0 && so != nil && !r.cfg.Forward {
+	// Enforce privacy even when this client's address family has no replacement mask.
+	if so != nil && !r.cfg.Forward {
 		logger.DebugContext(ctx, "remove edns0 subnet option")
 		util.RemoveEdns0OptionKeepRecord[*dns.EDNS0_SUBNET](request.Req)
+	}
+	if r.cfg.IPv4Mask > 0 || r.cfg.IPv6Mask > 0 {
+		r.setSubnet(ctx, so, request, logger)
 	}
 
 	return r.next.Resolve(ctx, request)
