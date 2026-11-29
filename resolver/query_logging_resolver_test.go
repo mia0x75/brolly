@@ -34,9 +34,6 @@ func (m *SlowMockWriter) Write(entry *querylog.LogEntry) {
 	time.Sleep(100 * time.Millisecond)
 }
 
-func (m *SlowMockWriter) CleanUp() {
-}
-
 var _ = Describe("QueryLoggingResolver", func() {
 	var (
 		sut        *QueryLoggingResolver
@@ -262,22 +259,6 @@ var _ = Describe("QueryLoggingResolver", func() {
 
 					Expect(ignored.Records()).Should(BeEmpty())
 				})
-			})
-		})
-	})
-
-	Describe("Clean up of query log", func() {
-		When("fallback logger is enabled, log retention is enabled", func() {
-			BeforeEach(func() {
-				sutConfig = config.QueryLog{
-					Retention:        config.QueryLogRetention{HistoryMonths: 7},
-					Type:             config.QueryLogTypeConsole,
-					CreationAttempts: 1,
-					CreationCooldown: config.Duration(time.Millisecond),
-				}
-			})
-			It("should do nothing", func() {
-				sut.doCleanUp()
 			})
 		})
 	})

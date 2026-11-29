@@ -28,12 +28,6 @@ var _ = Describe("LoggerWriter", func() {
 				Expect(hook.LastRecord().Message).Should(Equal("query resolved"))
 			})
 		})
-		When("Cleanup is called", func() {
-			It("should do nothing", func() {
-				writer := NewLoggerWriter()
-				writer.CleanUp()
-			})
-		})
 	})
 
 	Describe("LogEntryFields", func() {

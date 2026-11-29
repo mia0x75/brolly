@@ -24,5 +24,4 @@ type Writer interface {
 	// statistics treat it as a no-op.
 	RecordError()
 	RecordDrop()
-	CleanUp()
 }

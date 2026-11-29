@@ -24,7 +24,6 @@ import (
 )
 
 const (
-	cleanUpRunPeriod         = 12 * time.Hour
 	queryLoggingResolverType = "query_logging"
 	defaultClientIP          = "0.0.0.0"
 	queryLogIgnoreGroup      = "ignore"
@@ -252,37 +251,7 @@ func NewQueryLoggingResolver(ctx context.Context, cfg config.QueryLog) (*QueryLo
 		ignoreClients: ignoreClients,
 	}
 
-	// TTL cleanup is handled by AsyncLogWriter internally, but for non-sqlite
-	// writers we still need a periodic cleanup goroutine.
-	if cfg.Type != config.QueryLogTypeSqlite {
-		go resolver.periodicCleanUp(ctx)
-	}
-
 	return &resolver, nil
-}
-
-// triggers periodically cleanup of old log files
-func (r *QueryLoggingResolver) periodicCleanUp(ctx context.Context) {
-	ticker := time.NewTicker(cleanUpRunPeriod)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ticker.C:
-			r.doCleanUp()
-		case <-ctx.Done():
-			if err := r.CloseContext(ctx); err != nil {
-				log.PrefixedLog(queryLoggingResolverType).WarnContext(ctx,
-					"failed to close query log writer", slog.Any("error", err))
-			}
-
-			return
-		}
-	}
-}
-
-func (r *QueryLoggingResolver) doCleanUp() {
-	r.writer.CleanUp()
 }
 
 // Resolve logs the query, duration and the result

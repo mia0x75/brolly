@@ -139,9 +139,6 @@ func (w *AsyncLogWriter) RecordDrop() {
 	w.dropped.Add(1)
 }
 
-// CleanUp is a no-op; TTL cleanup is handled by the background goroutine.
-func (w *AsyncLogWriter) CleanUp() {}
-
 // Close stops admission and waits for the final flush and storage workers.
 // Every caller receives the same final flush error, if any.
 func (w *AsyncLogWriter) Close() error {
