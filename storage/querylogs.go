@@ -23,6 +23,7 @@ type QueryLogEntry struct {
 	Domain       string
 	QueryType    string
 	ResponseType string
+	Outcome      string // Kept in memory so field selection cannot change metric categories.
 	Reason       string
 	DurationMs   uint16
 }

@@ -104,6 +104,7 @@ func (w *AsyncLogWriter) Write(entry *LogEntry) {
 		Domain:       util.ExtractDomainOnly(entry.QuestionName),
 		QueryType:    entry.QuestionType,
 		ResponseType: entry.ResponseType,
+		Outcome:      entry.Outcome,
 		Reason:       entry.ResponseReason,
 		DurationMs:   uint16(min(entry.DurationMs, int64(maxDurationMs))), //nolint:gosec // clamped
 	}
@@ -370,7 +371,11 @@ func (a *aggregationMaps) aggregate(entries []*storage.QueryLogEntry, now time.T
 
 func (a *aggregationMaps) addEntry(entry *storage.QueryLogEntry, now time.Time) {
 	ts := time.UnixMilli(entry.Timestamp)
-	category := storage.StatCategory(entry.ResponseType)
+	responseType := entry.Outcome
+	if responseType == "" {
+		responseType = entry.ResponseType
+	}
+	category := storage.StatCategory(responseType)
 	blocked := category == storage.StatBlocked
 
 	entity, label := storage.ClientEntity(entry.ClientIP, entry.ClientName)

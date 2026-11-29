@@ -358,6 +358,7 @@ func (r *QueryLoggingResolver) createLogEntry(request *model.Request, response *
 		Start:           start,
 		ClientIP:        defaultClientIP,
 		DenyzerInstance: r.instanceID,
+		Outcome:         response.RType.String(),
 	}
 
 	for _, f := range r.cfg.Fields {
