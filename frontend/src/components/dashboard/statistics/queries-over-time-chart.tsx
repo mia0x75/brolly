@@ -73,6 +73,7 @@ const chartConfig = {
 } satisfies ChartConfig;
 
 type SeriesKey = keyof typeof chartConfig;
+type ChartScale = "linear" | "symlog";
 const SERIES_KEYS: SeriesKey[] = ["total", "blocked", "cached"];
 const SKELETON_GRID_LINES = [32, 86, 140, 194] as const;
 const SKELETON_AXIS_LABELS = [
@@ -230,6 +231,7 @@ export function QueriesOverTimeChart({
     () => new Set(SERIES_KEYS),
   );
   const [filter, setFilter] = useState<ChartFilter>(null);
+  const [scale, setScale] = useState<ChartScale>("symlog");
 
   const handleToggle = useCallback((key: SeriesKey) => {
     setVisibleSeries((prev) => {
@@ -290,7 +292,9 @@ export function QueriesOverTimeChart({
                 Queries over time
               </CardTitle>
               <CardDescription>
-                DNS query volume and blocking activity
+                {scale === "symlog"
+                  ? "Log scale reveals low-volume activity while preserving zero"
+                  : "DNS query volume and blocking activity"}
               </CardDescription>
             </div>
             <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
@@ -299,6 +303,28 @@ export function QueriesOverTimeChart({
                 onChange={setFilter}
                 range={range}
               />
+              <div className="flex items-center gap-2">
+                <span className="text-muted-foreground text-xs">Scale</span>
+                <div className="flex gap-1">
+                  {(
+                    [
+                      ["linear", "Linear"],
+                      ["symlog", "Log"],
+                    ] as const
+                  ).map(([value, label]) => (
+                    <Button
+                      key={value}
+                      variant={scale === value ? "default" : "outline"}
+                      size="sm"
+                      aria-pressed={scale === value}
+                      onClick={() => setScale(value)}
+                      className="h-8 px-2.5 text-xs"
+                    >
+                      {label}
+                    </Button>
+                  ))}
+                </div>
+              </div>
               <TimeRangeSelector value={range} onChange={onRangeChange} />
             </div>
           </div>
@@ -353,7 +379,10 @@ export function QueriesOverTimeChart({
                 tickMargin={8}
                 fontSize={12}
                 width={50}
-                domain={[0, "auto"]}
+                domain={[0, (dataMax: number) => Math.max(1, dataMax)]}
+                scale={scale}
+                allowDecimals={false}
+                tickCount={5}
                 tickFormatter={(value: number) => {
                   if (!Number.isFinite(value)) {
                     return "0";
