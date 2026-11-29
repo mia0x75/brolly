@@ -87,6 +87,9 @@ func (r *quicUpstreamClient) openStream(
 	if err == nil {
 		return stream, nil
 	}
+	if ctx.Err() != nil {
+		return nil, fmt.Errorf("QUIC stream open to %s failed: %w", upstreamURL, ctx.Err())
+	}
 
 	if errors.Is(err, quic.Err0RTTRejected) {
 		// Server rejected 0-RTT, but the connection is transitioning to 1-RTT.
