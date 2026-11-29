@@ -259,7 +259,7 @@ func (r *HostsFileResolver) parseFile(
 		logger.WarnContext(ctx, fmt.Sprintf("error parsing %s: %s, trying to continue", opener, err))
 	})
 
-	return parsers.ForEach[*HostsFileEntry](ctx, p, func(entry *HostsFileEntry) error {
+	err = parsers.ForEach[*HostsFileEntry](ctx, p, func(entry *HostsFileEntry) error {
 		if len(entry.Interface) != 0 {
 			// Ignore entries with a specific interface: we don't restrict what clients/interfaces we serve entries to,
 			// so this avoids returning entries that can't be accessed by the client.
@@ -275,6 +275,11 @@ func (r *HostsFileResolver) parseFile(
 
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+
+	return lists.CommitSource(reader)
 }
 
 // stores hosts file data for IP versions separately

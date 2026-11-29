@@ -34,7 +34,7 @@ func TestDownloadCachePublishesBodyAndValidatorsTogether(t *testing.T) {
 	require.NoError(t, err)
 	cache.mu.Lock()
 	closed := make(chan error, 1)
-	go func() { closed <- reader.Close() }()
+	go func() { closed <- CommitSource(reader) }()
 	select {
 	case closeErr := <-closed:
 		cache.mu.Unlock()
@@ -46,12 +46,14 @@ func TestDownloadCachePublishesBodyAndValidatorsTogether(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "seed", string(body), "the body must not be replaced while validator publication is locked")
 	require.NoError(t, <-closed)
+	require.NoError(t, reader.Close())
 	body, err = os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, "new", string(body))
 	require.Equal(t, "new-tag", cache.conditionalHeader(link).Get("If-None-Match"))
 	reader, err = cache.serveAndStore(link, &downloadResponse{body: io.NopCloser(strings.NewReader("without validators")), header: http.Header{}})
 	require.NoError(t, err)
+	require.NoError(t, CommitSource(reader))
 	require.NoError(t, reader.Close())
 	require.Empty(t, cache.conditionalHeader(link))
 }
@@ -154,6 +156,7 @@ var _ = Describe("cachingDownloader", func() {
 		buf := new(strings.Builder)
 		_, err := io.Copy(buf, r)
 		Expect(err).Should(Succeed())
+		Expect(CommitSource(r)).Should(Succeed())
 
 		return buf.String()
 	}
@@ -179,7 +182,7 @@ var _ = Describe("cachingDownloader", func() {
 		})
 	})
 
-	When("the reader is closed before EOF", func() {
+	When("the source is accepted before EOF", func() {
 		It("drains the rest of the body into the cache file and leaves no temp file", func(ctx context.Context) {
 			server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
 				_, _ = rw.Write([]byte("a.com\nb.com\nc.com"))
@@ -191,9 +194,10 @@ var _ = Describe("cachingDownloader", func() {
 
 			buf := make([]byte, 3)
 			_, _ = reader.Read(buf) // read a little, but not to EOF
+			Expect(CommitSource(reader)).Should(Succeed())
 			Expect(reader.Close()).Should(Succeed())
 
-			// Close drains the unread remainder so the cache still holds the full body.
+			// Explicit acceptance drains unread data before publishing the cache.
 			onDisk, err := os.ReadFile(cacheFilePath(dir, server.URL))
 			Expect(err).Should(Succeed())
 			Expect(string(onDisk)).Should(Equal("a.com\nb.com\nc.com"))

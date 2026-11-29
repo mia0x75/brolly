@@ -434,5 +434,5 @@ func (b *ListCache) parseFile(ctx context.Context, opener SourceOpener, resultCh
 
 	logger().InfoContext(ctx, "import succeeded")
 
-	return nil
+	return CommitSource(r)
 }
