@@ -266,9 +266,9 @@ func likePattern(value string) string {
 	return "%" + replacer.Replace(value) + "%"
 }
 
-// CleanUp deletes query logs and short-lived metrics older than the requested
-// number of months (1-12, default 1). Global daily metrics and all_time counters
-// are always preserved, so long-term totals survive cleanup.
+// CleanUp deletes query logs older than the requested number of months (1-12,
+// default 1). Metrics also cover the full dashboard window and aligned buckets.
+// Global daily metrics and all_time counters are preserved for long-term totals.
 func CleanUp(months int) (CleanupResult, error) {
 	return CleanUpContext(context.Background(), months)
 }
@@ -348,6 +348,12 @@ func deleteExpiredQueryLogs(ctx context.Context, conn *sql.Tx, cutoff time.Time)
 // deleteExpiredMetrics deletes the short-lived metric buckets older than the
 // cutoff. The global daily metrics and the all_time counters are kept.
 func deleteExpiredMetrics(ctx context.Context, conn *sql.Tx, cutoff, now time.Time) (int, error) {
+	// Short calendar months must still cover the full dashboard range and its source bucket.
+	chartCutoff := now.Add(-time.Duration(window30dDays) * 24 * time.Hour).Truncate(time.Hour)
+	if chartCutoff.Before(cutoff) {
+		cutoff = chartCutoff
+	}
+
 	cutoffSec := cutoff.Unix()
 	cutoffDay := DayBucket(cutoff)
 

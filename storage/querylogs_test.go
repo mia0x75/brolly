@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"math"
 	"path/filepath"
 	"slices"
@@ -153,6 +154,90 @@ func TestRetentionCutoff(t *testing.T) {
 			got := retentionCutoff(tc.now, tc.months)
 			require.Equal(t, tc.want, got)
 			require.Same(t, tc.now.Location(), got.Location())
+		})
+	}
+}
+
+func TestCleanupPreservesFullDashboardHistory(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		months      int
+		start       time.Time
+		logsDeleted int
+	}{
+		{"short month", 1, time.Date(2026, time.February, 13, 16, 0, 0, 0, time.UTC), 3},
+		{"aligned source bucket", 1, time.Date(2026, time.February, 13, 12, 0, 0, 0, time.UTC), 3},
+		{"longer configuration", 2, time.Date(2026, time.January, 20, 16, 0, 0, 0, time.UTC), 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetStorageState()
+			t.Cleanup(resetStorageState)
+			require.NoError(t, InitDB(filepath.Join(t.TempDir(), "retention.db")))
+			now := time.Date(2026, time.March, 15, 12, 35, 0, 0, time.UTC)
+			chartStart := tc.start
+			firstWindowDay := time.Date(2026, time.February, 14, 0, 0, 0, 0, time.UTC)
+			old := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+			batch, err := NewBatch()
+			require.NoError(t, err)
+			defer RollbackBatch(batch)
+			for _, at := range []time.Time{old, chartStart, firstWindowDay, now} {
+				require.NoError(t, BatchInsertQueryLogs([]*QueryLogEntry{{
+					Timestamp: at.UnixMilli(), Domain: "history.test", QueryType: "A", ResponseType: "RESOLVED",
+				}}, batch))
+				for _, granularity := range []string{GranularityMinute, GranularityHour, GranularityDay} {
+					for _, dimension := range cleanupDimensions {
+						require.NoError(t, UpsertMetrics(batch, []MetricInput{{
+							Dimension: dimension, Granularity: granularity, BucketStart: BucketStart(at, granularity),
+							Entity: "history.test", EntityLabel: "history.test", Delta: MetricsDelta{Total: 7, Blocked: 2},
+						}}))
+					}
+				}
+			}
+			require.NoError(t, CommitBatch(batch))
+
+			// Use the same fixed clock for rollup maintenance and both retention cutoffs.
+			var result CleanupResult
+			require.NoError(t, WithWindowRollupUpdateContext(t.Context(), func() error {
+				require.NoError(t, maintainWindowRollups(t.Context(), now))
+
+				return withTxContext(t.Context(), func(tx *sql.Tx) error {
+					cutoff := retentionCutoff(now, tc.months)
+					result.QueryLogsDeleted, err = deleteExpiredQueryLogs(t.Context(), tx, cutoff)
+					require.NoError(t, err)
+					result.MetricsDeleted, err = deleteExpiredMetrics(t.Context(), tx, cutoff, now)
+
+					return err
+				})
+			}))
+			require.Equal(t, CleanupResult{QueryLogsDeleted: tc.logsDeleted, MetricsDeleted: 11}, result)
+			page, err := GetQueryLogsPage(t.Context(), "", 10, "", "", "", "")
+			require.NoError(t, err)
+			require.Len(t, page.Entries, 4-tc.logsDeleted)
+			require.Equal(t, now.UnixMilli(), page.Entries[0].Timestamp)
+
+			for _, granularity := range []string{GranularityMinute, GranularityHour, GranularityDay} {
+				for _, dimension := range cleanupDimensions {
+					rows, err := GetMetricSeries(dimension, granularity, "history.test",
+						BucketStart(chartStart, granularity), BucketStart(now, granularity))
+					require.NoError(t, err)
+					require.Len(t, rows, 3, "%s/%s lost dashboard history", dimension, granularity)
+					require.EqualValues(t, 7, rows[0].Total)
+					require.EqualValues(t, 2, rows[0].Blocked)
+				}
+			}
+
+			windowRollupsReady.Store(false)
+			require.NoError(t, MaintainWindowRollupsContext(t.Context(), now))
+			for _, dimension := range []string{DimensionDomain, DimensionClient} {
+				fallback, err := GetTopEntities(dimension, GranularityDay, firstWindowDay.Unix(), DayBucket(now))
+				require.NoError(t, err)
+				require.Len(t, fallback, 1)
+				require.EqualValues(t, 14, fallback[0].Total)
+				rows, err := GetTopEntities(dimension, GranularityWindow30d, 0, 0)
+				require.NoError(t, err)
+				require.Len(t, rows, 1)
+				require.Equal(t, fallback, rows)
+			}
 		})
 	}
 }
