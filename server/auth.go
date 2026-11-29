@@ -34,13 +34,15 @@ const (
 )
 
 type authService struct {
-	mu               sync.Mutex
-	credentials      config.Auth
-	load             func() (config.Auth, error)
-	sessions         map[[sha256.Size]byte]time.Time
-	loginLimit       loginLimiters
-	globalLoginLimit *rate.Limiter
-	loginSlots       chan struct{}
+	mu                sync.Mutex
+	credentials       config.Auth
+	load              func() (config.Auth, error)
+	sessions          map[[sha256.Size]byte]time.Time
+	loginLimit        loginLimiters
+	globalLoginLimit  *rate.Limiter
+	statusLimit       loginLimiters
+	globalStatusLimit *rate.Limiter
+	loginSlots        chan struct{}
 }
 
 // loginLimiters bounds login attempts per client, so one host cannot lock out the administrator.
@@ -85,11 +87,13 @@ func clientKey(r *http.Request) string {
 
 func newAuthService(cfg *config.Config) *authService {
 	return &authService{
-		credentials:      cfg.Auth,
-		load:             cfg.ReadAuth,
-		sessions:         make(map[[sha256.Size]byte]time.Time),
-		loginLimit:       loginLimiters{buckets: make(map[string]*rate.Limiter)},
-		globalLoginLimit: rate.NewLimiter(rate.Every(time.Second), globalLoginBurst),
+		credentials:       cfg.Auth,
+		load:              cfg.ReadAuth,
+		sessions:          make(map[[sha256.Size]byte]time.Time),
+		loginLimit:        loginLimiters{buckets: make(map[string]*rate.Limiter)},
+		globalLoginLimit:  rate.NewLimiter(rate.Every(time.Second), globalLoginBurst),
+		statusLimit:       loginLimiters{buckets: make(map[string]*rate.Limiter)},
+		globalStatusLimit: rate.NewLimiter(rate.Every(time.Second), globalLoginBurst),
 		// A global cap bounds concurrent Argon2 hashes (64 MiB each).
 		loginSlots: make(chan struct{}, 2),
 	}
@@ -127,6 +131,13 @@ func (a *authService) validSession(token string) (bool, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
+	key := sha256.Sum256([]byte(token))
+	if a.credentials.IsEnabled() {
+		if _, known := a.sessions[key]; !known || len(token) != base64.RawURLEncoding.EncodedLen(sessionTokenSize) {
+			return false, nil
+		}
+	}
+
 	credentials, err := a.currentLocked()
 	if err != nil {
 		return false, err
@@ -138,7 +149,6 @@ func (a *authService) validSession(token string) (bool, error) {
 		return false, nil
 	}
 
-	key := sha256.Sum256([]byte(token))
 	expiresAt, ok := a.sessions[key]
 	if !ok || !time.Now().Before(expiresAt) {
 		delete(a.sessions, key)
@@ -259,6 +269,12 @@ func clearPageCookie(w http.ResponseWriter) {
 }
 
 func (a *authService) loginStatus(w http.ResponseWriter, r *http.Request) {
+	if !a.statusLimit.allow(clientKey(r)) || !a.globalStatusLimit.Allow() {
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, "too many status requests", http.StatusTooManyRequests)
+
+		return
+	}
 	credentials, err := a.current()
 	if err != nil {
 		http.Error(w, "authentication unavailable", http.StatusServiceUnavailable)
