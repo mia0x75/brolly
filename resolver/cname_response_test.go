@@ -1,0 +1,69 @@
+package resolver
+
+import (
+	"context"
+	"testing"
+
+	"github.com/mia0x75/denyzer/config"
+	"github.com/mia0x75/denyzer/model"
+	"github.com/miekg/dns"
+	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+)
+
+func TestCustomCNAMEKeepsTargetResult(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		rcode      int
+		noResponse bool
+		answer     bool
+	}{
+		{name: "NXDOMAIN", rcode: dns.RcodeNameError},
+		{name: "NODATA", rcode: dns.RcodeSuccess},
+		{name: "REFUSED", rcode: dns.RcodeRefused},
+		{name: "positive", rcode: dns.RcodeSuccess, answer: true},
+		{name: "no response", noResponse: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			alias, err := dns.NewRR("alias.example. 60 IN CNAME middle.example.")
+			require.NoError(t, err)
+			middle, err := dns.NewRR("middle.example. 60 IN CNAME target.example.")
+			require.NoError(t, err)
+			r := NewCustomDNSResolver(config.CustomDNS{Mapping: config.CustomDNSMapping{"alias.example": {alias}, "middle.example": {middle}}})
+			soa, err := dns.NewRR("example. 60 IN SOA ns.example. hostmaster.example. 1 2 3 4 60")
+			require.NoError(t, err)
+			upstream := &mockResolver{ResolveFn: func(_ context.Context, req *model.Request) (*model.Response, error) {
+				if tc.noResponse {
+					return NoResponse, nil
+				}
+				msg := new(dns.Msg).SetRcode(req.Req, tc.rcode)
+				msg.Ns = []dns.RR{soa}
+				if tc.answer {
+					rr, err := dns.NewRR("target.example. 60 IN A 192.0.2.1")
+					require.NoError(t, err)
+					msg.Answer = []dns.RR{rr}
+				}
+
+				return &model.Response{Res: msg}, nil
+			}}
+			upstream.On("Resolve", mock.Anything).Return(nil, nil)
+			r.Next(upstream)
+			query := newRequest("alias.example.", dns.Type(dns.TypeA))
+			got, err := r.Resolve(t.Context(), query)
+			require.NoError(t, err)
+			require.Equal(t, "alias.example.", query.Req.Question[0].Name)
+			require.Equal(t, tc.rcode, got.Res.Rcode)
+			if tc.noResponse {
+				require.Empty(t, got.Res.Ns)
+			} else {
+				require.Len(t, got.Res.Ns, 1)
+				require.Equal(t, soa.String(), got.Res.Ns[0].String())
+			}
+			if tc.answer {
+				require.Len(t, got.Res.Answer, 3)
+			} else {
+				require.Len(t, got.Res.Answer, 2)
+			}
+		})
+	}
+}

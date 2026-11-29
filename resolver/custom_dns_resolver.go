@@ -143,7 +143,6 @@ func (r *CustomDNSResolver) processRequest(
 ) (handled bool, response *model.Response, err error) {
 	question := request.Req.Question[0]
 	domain := util.ExtractDomain(question)
-	var answers []dns.RR
 
 	for len(domain) > 0 {
 		if err := ctx.Err(); err != nil {
@@ -153,27 +152,28 @@ func (r *CustomDNSResolver) processRequest(
 		entries, found := r.mapping[domain]
 
 		if found {
+			response = model.NewResponseWithReason(request, model.ResponseTypeCUSTOMDNS, "CUSTOM DNS")
 			for _, entry := range entries {
-				result, err := r.processDNSEntry(ctx, logger, request, resolvedCnames, question, entry)
+				result, err := r.processDNSEntry(ctx, logger, request, resolvedCnames, question, entry, response.Res)
 				if err != nil {
 					return true, nil, err
 				}
 
-				answers = append(answers, result...)
+				response.Res.Answer = append(response.Res.Answer, result...)
 			}
 
-			hasAnswers := len(answers) > 0
+			hasAnswers := len(response.Res.Answer) > 0
 			if hasAnswers && logger.Enabled(ctx, slog.LevelDebug) {
 				logger.LogAttrs(
 					ctx,
 					slog.LevelDebug,
 					"returning custom dns entry",
-					slog.Any(logFieldAnswer, util.LogAnswer(answers)),
+					slog.Any(logFieldAnswer, util.LogAnswer(response.Res.Answer)),
 					slog.Any(logFieldDomain, util.Obfuscated(domain)),
 				)
 			}
 			if hasAnswers {
-				return true, model.NewResponseWithAnswers(request, answers, model.ResponseTypeCUSTOMDNS, "CUSTOM DNS"), nil
+				return true, response, nil
 			}
 
 			// Mapping exists for this domain, but for another type
@@ -208,6 +208,7 @@ func (r *CustomDNSResolver) processDNSEntry(
 	resolvedCnames []string,
 	question dns.Question,
 	entry dns.RR,
+	response *dns.Msg,
 ) ([]dns.RR, error) {
 	switch v := entry.(type) {
 	case *dns.A:
@@ -223,7 +224,7 @@ func (r *CustomDNSResolver) processDNSEntry(
 	case *dns.SVCB:
 		return processServiceBinding(v, dns.TypeSVCB, question), nil
 	case *dns.CNAME:
-		return r.processCNAME(ctx, logger, request, *v, resolvedCnames, question, v.Header().Ttl)
+		return r.processCNAME(ctx, logger, request, *v, resolvedCnames, question, v.Header().Ttl, response)
 	}
 
 	// A zone can legitimately contain record types denyzer does not serve (SOA, NS,
@@ -357,6 +358,7 @@ func (r *CustomDNSResolver) processCNAME(
 	resolvedCnames []string,
 	question dns.Question,
 	ttl uint32,
+	response *dns.Msg,
 ) (result []dns.RR, err error) {
 	cname := new(dns.CNAME)
 	cname.Hdr = dns.RR_Header{Class: dns.ClassINET, Ttl: ttl, Rrtype: dns.TypeCNAME, Name: question.Name}
@@ -404,6 +406,9 @@ func (r *CustomDNSResolver) processCNAME(
 	}
 
 	result = append(result, targetResp.Res.Answer...)
+	// Preserve negative results and their cache lifetime through the alias chain.
+	response.Rcode = targetResp.Res.Rcode
+	response.Ns = append(response.Ns, targetResp.Res.Ns...)
 
 	return result, nil
 }
