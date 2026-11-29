@@ -30,11 +30,14 @@ blocking:
 ports:
   dns: 53 # (3)!
   admin: 4000
+queryLog:
+  target: ./logs/ # (4)!
 ```
 
 1.  Upstream DNS resolvers denyzer forwards allowed queries to. Plain IPs as well as `tcp-tls:` (DoT) and `https://` (DoH) endpoints are supported.
 2.  A named denylist group. Each entry is a URL or local file with hosts/domains to block; reference it from `clientGroupsBlock`.
 3.  Listening ports — `dns` serves DNS (UDP/TCP), `admin` serves the HTTPS management API and dashboard. Optional `http`/`https` ports serve DoH only.
+4.  Query history and dashboard statistics are stored in `denyzer.db` inside this directory. Before running the standalone binary, create `logs` and make it writable by the runtime user. For containers, use `/logs/` with the persistent volume shown below.
 
 ### Set the administrator password
 
@@ -60,8 +63,8 @@ may not match the access address, and is rejected by the CLI. See
 
 === "Standalone binary"
 
-    Download the binary file from [GitHub](https://github.com/mia0x75/denyzer/releases) for your architecture and
-    run `./denyzer --config config.yml`.
+    Download the binary for your architecture from [GitHub](https://github.com/mia0x75/denyzer/releases).
+    Run `mkdir -p logs`, then `./denyzer --config config.yml`.
 
     !!! warning
 
@@ -78,6 +81,8 @@ may not match the access address, and is rejected by the CLI. See
         If effective permission cannot be granted, configure a port >= 1024.
 
 === "Docker"
+
+    Set `queryLog.target` to `/logs/` in the configuration above. The persistent volume below preserves query history when the container is recreated.
 
     Keep the configuration in a directory so the running container can see
     atomic credential replacements. Prepare credentials as the image's UID 100:
@@ -144,7 +149,7 @@ may not match the access address, and is rejected by the CLI. See
         Execute the following command from the command line:
 
         ```sh
-        docker run --name denyzer -v /path/to/config:/config:ro \
+        docker run --name denyzer -v /path/to/config:/config:ro -v denyzer_logs:/logs \
           -e DENYZER_CONFIG_FILE=/config -p 127.0.0.1:4000:4000 \
           -p 53:53/tcp -p 53:53/udp ghcr.io/mia0x75/denyzer
         ```
@@ -174,6 +179,9 @@ may not match the access address, and is rejected by the CLI. See
               - /etc/localtime:/etc/localtime:ro
               # config directory, prepared with the auth command above
               - ./config:/config:ro
+              - denyzer_logs:/logs
+        volumes:
+          denyzer_logs:
         ```
 
         Then start the container with:
