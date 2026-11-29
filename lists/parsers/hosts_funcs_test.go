@@ -106,7 +106,7 @@ func TestNormalizeHostsListEntry_MatchesReference(t *testing.T) {
 		"XN--MNCHEN-3YA.example.de", "xn--invalid!!.example.com", "xn--",
 		// Unicode (must go through IDNA)
 		"münchen.example.de", "bücher.example.com", "пример.example.com",
-		"日本語.example.jp", "café.example.fr",
+		"\u65e5\u672c\u8a9e.example.jp", "café.example.fr",
 		"MÜNCHEN.example.de", "u\u0308ber.example.de", "ｅｘａｍｐｌｅ.com", "ẞ.example.de",
 		// mixed punycode + Unicode (the subtle case)
 		"xn--mnchen-3ya.café.com", "café.xn--mnchen-3ya.com",

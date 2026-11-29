@@ -26,7 +26,9 @@ type storageFixture struct {
 }
 
 func TestInitDBSpecialPaths(t *testing.T) {
-	for _, name := range []string{"audit?name.db", "audit#name.db", "audit name.db", "审计.db", "audit%3Fname.db"} {
+	for _, name := range []string{
+		"audit?name.db", "audit#name.db", "audit name.db", "\u5ba1\u8ba1.db", "audit%3Fname.db",
+	} {
 		t.Run(name, func(t *testing.T) {
 			if runtime.GOOS == "windows" && name == "audit?name.db" {
 				t.Skip("Windows filenames cannot contain question marks")
