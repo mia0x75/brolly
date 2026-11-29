@@ -673,7 +673,7 @@ func handleCleanupHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := storage.CleanUp(months)
+	result, err := storage.CleanUpContext(r.Context(), months)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, fmt.Sprintf("can't clean up history: %v", err))
 
