@@ -84,11 +84,12 @@ func WithCurrentWindowRollupsContext(ctx context.Context, update func(time.Time)
 	return WithWindowRollupUpdateContext(ctx, func() error {
 		now := time.Now()
 		if !WindowRollupsReady() || !windowRollupsCurrent(ctx, now) {
-			if err := maintainWindowRollups(ctx, now); err != nil {
+			if err := maintainWindowRollups(ctx, now); err != nil && ctx.Err() != nil {
 				return err
 			}
 		}
 
+		// Failed maintenance leaves rollups unavailable; the update still commits the source day buckets.
 		return update(now)
 	})
 }

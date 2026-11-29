@@ -62,8 +62,9 @@ func NewAsyncLogWriter(ctx context.Context, dbPath string, retention config.Quer
 	if batchSize <= 0 {
 		batchSize = defaultBatchSize
 	}
-	if err := storage.MaintainWindowRollupsContext(ctx, time.Now()); err != nil {
-		return nil, fmt.Errorf("initialize window rollups: %w", err)
+	rollupErr := storage.MaintainWindowRollupsContext(ctx, time.Now())
+	if rollupErr != nil && ctx.Err() != nil {
+		return nil, fmt.Errorf("initialize window rollups: %w", rollupErr)
 	}
 
 	flushCtx, cancelFlush := context.WithCancel(context.WithoutCancel(ctx))
@@ -77,6 +78,9 @@ func NewAsyncLogWriter(ctx context.Context, dbPath string, retention config.Quer
 		cancel:        cancel,
 		cancelFlush:   cancelFlush,
 		diagnostics:   make(chan slog.Record, 1),
+	}
+	if rollupErr != nil {
+		w.report(ctx, slog.LevelWarn, "window rollups unavailable; using day buckets", slog.Any("error", rollupErr))
 	}
 
 	w.workers.Go(func() { w.ttlCleanup(ctx) })
