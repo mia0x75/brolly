@@ -177,7 +177,10 @@ func (r *ParallelBestResolver) Resolve(ctx context.Context, request *model.Reque
 	for _, resolver := range resolvers {
 		logger.LogAttrs(ctx, slog.LevelDebug, "delegating to resolver", slog.Any("resolver", resolver.resolver))
 
-		go resolver.resolveToChan(ctx, request, ch)
+		// Packing EDNS messages mutates OPT headers, so parallel upstreams need private messages.
+		owned := *request
+		owned.Req = request.Req.Copy()
+		go resolver.resolveToChan(ctx, &owned, ch)
 	}
 
 	response, collectedErrors := evaluateResponses(ctx, logger, ch, resolvers)
