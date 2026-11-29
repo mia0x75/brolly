@@ -77,6 +77,7 @@ func TestLoggerInitialization(t *testing.T) {
 	overlay, err := json.Marshal(map[string]map[string]string{
 		"Replace": {
 			filepath.Join(cwd, "syslog.go"):             "",
+			filepath.Join(cwd, "syslog_tcp.go"):         "",
 			filepath.Join(cwd, "syslog_unsupported.go"): filepath.Join(dir, "syslog.go"),
 		},
 	})
