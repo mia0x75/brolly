@@ -269,7 +269,16 @@ func clearPageCookie(w http.ResponseWriter) {
 }
 
 func (a *authService) loginStatus(w http.ResponseWriter, r *http.Request) {
-	if !a.statusLimit.allow(clientKey(r)) || !a.globalStatusLimit.Allow() {
+	var token string
+	if cookie, err := r.Cookie(pageCookieName); err == nil {
+		token = cookie.Value
+	}
+	// Only a live server-side session can bypass the anonymous configuration-read budget.
+	a.mu.Lock()
+	expiresAt := a.sessions[sha256.Sum256([]byte(token))]
+	known := len(token) == base64.RawURLEncoding.EncodedLen(sessionTokenSize) && time.Now().Before(expiresAt)
+	a.mu.Unlock()
+	if !a.statusLimit.allow(clientKey(r)) || (!known && !a.globalStatusLimit.Allow()) {
 		w.Header().Set("Retry-After", "1")
 		http.Error(w, "too many status requests", http.StatusTooManyRequests)
 
@@ -287,11 +296,9 @@ func (a *authService) loginStatus(w http.ResponseWriter, r *http.Request) {
 	}{Enabled: credentials.IsEnabled()}
 	// A page request is authenticated by the HttpOnly cookie, so a new tab or a
 	// restarted browser can pick up the session the server still holds.
-	if status.Enabled {
-		if cookie, err := r.Cookie(pageCookieName); err == nil {
-			if valid, err := a.validSession(cookie.Value); err == nil && valid {
-				status.Token = cookie.Value
-			}
+	if status.Enabled && known {
+		if valid, err := a.validSession(token); err == nil && valid {
+			status.Token = token
 		}
 	}
 	writeJSON(w, status)
