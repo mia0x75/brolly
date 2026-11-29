@@ -84,6 +84,10 @@ func (r *CachingResolver) reloadCacheEntry(ctx context.Context, cacheKey string)
 		req.Req.SetEdns0(ednsUDPSize, true)
 	}
 
+	if !r.isRequestCacheable(req) {
+		return nil, 0
+	}
+
 	response, err := r.next.Resolve(ctx, req)
 	if err != nil {
 		logger.ErrorContext(ctx, fmt.Sprintf("can't prefetch '%s' %v", domainName, err))
@@ -328,6 +332,10 @@ func (r *CachingResolver) isRequestCacheable(request *model.Request) bool {
 			cacheable = false
 		}
 		if ecs, ok := next.(*ECSResolver); ok && (ecs.cfg.IPv4Mask > 0 || ecs.cfg.IPv6Mask > 0) {
+			cacheable = false
+		}
+		// A cached fallback would hide recovery of the mapped upstream.
+		if conditional, ok := next.(*ConditionalUpstreamResolver); ok && conditional.mayFallback(request) {
 			cacheable = false
 		}
 	})

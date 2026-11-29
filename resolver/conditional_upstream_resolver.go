@@ -62,20 +62,34 @@ func (r *ConditionalUpstreamResolver) processRequest(
 ) (bool, *model.Response, error) {
 	domainFromQuestion := util.ExtractDomain(request.Req.Question[0])
 
-	if strings.Contains(domainFromQuestion, ".") {
-		// try with domain with and without sub-domains
-		if domain, resolver, found := searchDomainOrParent(r.mapping, domainFromQuestion); found {
-			resp, err := r.internalResolve(ctx, resolver, domainFromQuestion, domain, request)
-
-			return true, resp, err
-		}
-	} else if resolver, found := r.mapping["."]; found {
-		resp, err := r.internalResolve(ctx, resolver, domainFromQuestion, domainFromQuestion, request)
+	if domain, resolver, found := r.matchingUpstream(domainFromQuestion); found {
+		resp, err := r.internalResolve(ctx, resolver, domainFromQuestion, domain, request)
 
 		return true, resp, err
 	}
 
 	return false, nil, nil
+}
+
+func (r *ConditionalUpstreamResolver) matchingUpstream(domain string) (string, Resolver, bool) {
+	if strings.Contains(domain, ".") {
+		return searchDomainOrParent(r.mapping, domain)
+	}
+
+	resolver, found := r.mapping["."]
+
+	return domain, resolver, found
+}
+
+func (r *ConditionalUpstreamResolver) mayFallback(request *model.Request) bool {
+	if !r.cfg.FallbackUpstream || len(r.cfg.Rewrite) == 0 || len(request.Req.Question) == 0 {
+		return false
+	}
+
+	domain, _ := rewriteDomain(util.ExtractDomain(request.Req.Question[0]), r.cfg.Rewrite)
+	_, _, found := r.matchingUpstream(util.ExtractDomainOnly(dns.Fqdn(domain)))
+
+	return found
 }
 
 // Resolve uses the conditional resolver to resolve the query
