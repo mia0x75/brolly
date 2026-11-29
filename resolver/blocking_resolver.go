@@ -951,6 +951,11 @@ func (r *BlockingResolver) queryForFQIdentifierIPs(ctx context.Context, identifi
 		)
 	}
 
+	if len(result) == 0 {
+		// Keep failed and empty lookups scheduled for refresh after upstream recovery.
+		ttl = defaultBlockingCleanUpInterval
+	}
+
 	return &result, ttl
 }
 
