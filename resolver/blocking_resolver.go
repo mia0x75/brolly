@@ -359,10 +359,11 @@ func (r *BlockingResolver) RefreshLists(ctx context.Context) error {
 func (r *BlockingResolver) retrieveAllBlockingGroups() []string {
 	result := slices.Collect(maps.Keys(r.cfg.Denylists))
 
+	result = append(result, slices.Collect(maps.Keys(r.cfg.Allowlists))...)
 	result = append(result, "default")
 	slices.Sort(result)
 
-	return result
+	return slices.Compact(result)
 }
 
 // EnableBlocking enables the blocking against the denylists
