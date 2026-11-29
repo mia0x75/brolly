@@ -14,6 +14,8 @@ func (d *NoneWriter) RecordError() {
 	// Nothing to do
 }
 
+func (d *NoneWriter) RecordDrop() {}
+
 func (d *NoneWriter) CleanUp() {
 	// Nothing to do
 }

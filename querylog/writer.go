@@ -23,5 +23,6 @@ type Writer interface {
 	// created (e.g. a resolver chain error). Writers that do not persist
 	// statistics treat it as a no-op.
 	RecordError()
+	RecordDrop()
 	CleanUp()
 }

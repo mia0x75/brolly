@@ -135,6 +135,46 @@ var _ = Describe("Client identity for queries answered at the head of the chain"
 		Entry("fqdnOnly filtering", true),
 	)
 
+	It("persists rate-limited queries as drops without detail rows", func(ctx context.Context) {
+		Expect(storage.CloseDB()).Should(Succeed())
+		srv := newServer(ctx, func(cfg *config.Config) {
+			cfg.QueryLog = config.QueryLog{
+				Type: config.QueryLogTypeSqlite, Target: config.Secret(filepath.Join(GinkgoT().TempDir(), "drops.db")),
+				Fields: config.QueryLogFieldValues(), BatchSize: 100, FlushInterval: config.Duration(time.Hour),
+			}
+			cfg.RateLimit = config.RateLimit{Enable: true, Rate: 1, Burst: 1, IPv4Prefix: 32, IPv6Prefix: 64}
+			cfg.CustomDNS = config.CustomDNS{Mapping: config.CustomDNSMapping{
+				"drop.example": {&dns.A{A: net.ParseIP("192.0.2.2")}},
+			}}
+		})
+		DeferCleanup(func() { Expect(storage.CloseDB()).Should(Succeed()) })
+		DeferCleanup(func() { Expect(srv.Stop(context.Background())).Should(Succeed()) })
+		request := func() *model.Request {
+			return &model.Request{
+				ClientIP: clientIP, Req: util.NewMsgWithQuestion("drop.example.", dns.Type(dns.TypeA)), RequestTS: time.Now(),
+			}
+		}
+		_, err := srv.queryResolver.Resolve(ctx, request())
+		Expect(err).Should(Succeed())
+		_, err = srv.queryResolver.Resolve(ctx, request())
+		Expect(err).Should(MatchError(resolver.ErrRateLimited))
+		logging, err := resolver.GetFromChainWithType[*resolver.QueryLoggingResolver](srv.queryResolver)
+		Expect(err).Should(Succeed())
+		Expect(logging.Close()).Should(Succeed())
+		provider, err := resolver.GetFromChainWithType[api.StatsProvider](srv.queryResolver)
+		Expect(err).Should(Succeed())
+		Eventually(func() int { return provider.Stats().Summary.Dropped }).Should(Equal(1))
+		metrics, err := storage.GetGlobalStats(storage.GranularityAllTime, 0)
+		Expect(err).Should(Succeed())
+		Expect(metrics.Total).Should(Equal(uint64(2)))
+		Expect(metrics.Dropped).Should(Equal(uint64(1)))
+		Expect(metrics.Errors).Should(BeZero())
+		page, err := storage.GetQueryLogsPage(ctx, "", 10, "", "", "", "")
+		Expect(err).Should(Succeed())
+		Expect(page.Entries).Should(HaveLen(1))
+		Expect(page.Entries[0].ClientName).Should(Equal(clientName))
+	})
+
 	// The rate limiter deliberately stays above the client-name lookup so that its bucket
 	// key remains the connection's source IP (see the chain in createQueryResolver), which
 	// leaves the dropped queries without a client name.

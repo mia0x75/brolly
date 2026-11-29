@@ -129,6 +129,16 @@ func (w *AsyncLogWriter) RecordError() {
 	w.failed.Add(1)
 }
 
+func (w *AsyncLogWriter) RecordDrop() {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	if w.closed {
+		return
+	}
+
+	w.dropped.Add(1)
+}
+
 // CleanUp is a no-op; TTL cleanup is handled by the background goroutine.
 func (w *AsyncLogWriter) CleanUp() {}
 
