@@ -303,8 +303,8 @@ func (w *AsyncLogWriter) flushContext(
 		}
 	}()
 
-	return storage.WithWindowRollupUpdateContext(ctx, func() error {
-		agg.aggregate(buf)
+	return storage.WithCurrentWindowRollupsContext(ctx, func(now time.Time) error {
+		agg.aggregate(buf, now)
 		agg.addFailures(dropped, failed)
 
 		batch, err := storage.NewBatchContext(ctx)
@@ -332,13 +332,11 @@ func (w *AsyncLogWriter) flushContext(
 // addWindowDeltas folds one entry into the trailing window rollups. It is a
 // no-op until the rollups have been built from the day buckets.
 func (a *aggregationMaps) addWindowDeltas(
-	entry *storage.QueryLogEntry, ts time.Time, entity, label, category string,
+	entry *storage.QueryLogEntry, ts, now time.Time, entity, label, category string,
 ) {
 	if !storage.WindowRollupsReady() {
 		return
 	}
-
-	now := time.Now()
 
 	for _, spec := range storage.WindowSpecs() {
 		if !storage.InWindow(ts, now, spec.Days) {
@@ -357,13 +355,13 @@ func (a *aggregationMaps) addWindowDeltas(
 }
 
 // aggregate accumulates all entries of a batch into the in-memory counters.
-func (a *aggregationMaps) aggregate(entries []*storage.QueryLogEntry) {
+func (a *aggregationMaps) aggregate(entries []*storage.QueryLogEntry, now time.Time) {
 	for _, entry := range entries {
-		a.addEntry(entry)
+		a.addEntry(entry, now)
 	}
 }
 
-func (a *aggregationMaps) addEntry(entry *storage.QueryLogEntry) {
+func (a *aggregationMaps) addEntry(entry *storage.QueryLogEntry, now time.Time) {
 	ts := time.UnixMilli(entry.Timestamp)
 	category := storage.StatCategory(entry.ResponseType)
 	blocked := category == storage.StatBlocked
@@ -395,7 +393,7 @@ func (a *aggregationMaps) addEntry(entry *storage.QueryLogEntry) {
 	//
 	// While the rollups are being rebuilt they are skipped: the rebuild reads
 	// the day buckets, which already contain every committed entry.
-	a.addWindowDeltas(entry, ts, entity, label, category)
+	a.addWindowDeltas(entry, ts, now, entity, label, category)
 
 	a.add(storage.DimensionGlobal, storage.GranularityAllTime, 0,
 		"", "", category, entry.DurationMs)

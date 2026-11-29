@@ -79,6 +79,20 @@ func WithWindowRollupUpdateContext(ctx context.Context, update func() error) err
 	return update()
 }
 
+// WithCurrentWindowRollupsContext advances windows and keeps the update on the same clock snapshot.
+func WithCurrentWindowRollupsContext(ctx context.Context, update func(time.Time) error) error {
+	return WithWindowRollupUpdateContext(ctx, func() error {
+		now := time.Now()
+		if !WindowRollupsReady() || !windowRollupsCurrent(ctx, now) {
+			if err := maintainWindowRollups(ctx, now); err != nil {
+				return err
+			}
+		}
+
+		return update(now)
+	})
+}
+
 // WindowRollupsReady reports whether the window rollups cover the current
 // window. Until the first successful maintenance run the dashboard falls back
 // to the day buckets.
@@ -91,13 +105,17 @@ func WindowRollupsReady() bool {
 // stale: it still holds the day that just left the window, while the dashboard
 // denominators already use the new window.
 func WindowRollupsCurrent(now time.Time) bool {
+	return windowRollupsCurrent(context.Background(), now)
+}
+
+func windowRollupsCurrent(ctx context.Context, now time.Time) bool {
 	conn, err := getDB()
 	if err != nil {
 		return false
 	}
 
 	for _, spec := range WindowSpecs() {
-		start, found, err := readWindowStart(conn, spec.Granularity)
+		start, found, err := readWindowStartContext(ctx, conn, spec.Granularity)
 		if err != nil || !found || start != WindowStart(now, spec.Days) {
 			return false
 		}
@@ -284,11 +302,6 @@ func windowStateID(granularity string) string {
 // rowQuerier is the read side shared by *sql.DB and *sql.Tx.
 type rowQuerier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-}
-
-// readWindowStart reads the first day bucket the rollup currently covers.
-func readWindowStart(q rowQuerier, granularity string) (int64, bool, error) {
-	return readWindowStartContext(context.Background(), q, granularity)
 }
 
 func readWindowStartContext(ctx context.Context, q rowQuerier, granularity string) (int64, bool, error) {

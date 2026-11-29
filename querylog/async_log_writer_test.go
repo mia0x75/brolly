@@ -133,7 +133,7 @@ var _ = Describe("AsyncLogWriter", func() {
 				agg.addEntry(&storage.QueryLogEntry{
 					Timestamp: now.UnixMilli(), Domain: "latency.test", ClientIP: "192.0.2.1",
 					QueryType: "A", ResponseType: responseType, DurationMs: durations[i],
-				})
+				}, now)
 			}
 			Expect(agg.metrics).Should(HaveLen(16))
 			for key, delta := range agg.metrics {
@@ -680,15 +680,16 @@ WHEN NEW.dimension = 'meta' BEGIN SELECT RAISE(ABORT, 'window initialization fai
 
 		It("should fold recorded failures into the error and dropped buckets", func() {
 			agg := newAggregationMaps()
+			now := time.Now()
 
 			agg.addEntry(&storage.QueryLogEntry{
-				Timestamp:    time.Now().UnixMilli(),
+				Timestamp:    now.UnixMilli(),
 				ClientIP:     "192.168.1.1",
 				Domain:       "example.com",
 				QueryType:    "A",
 				ResponseType: "RESOLVED",
 				DurationMs:   10,
-			})
+			}, now)
 
 			// 3 dropped writes and 2 recorded resolver failures.
 			agg.addFailures(3, 2)
