@@ -92,6 +92,21 @@ export async function fetchBlockingStatus(): Promise<BlockingStatus> {
   return fetchJSON<BlockingStatus>("/api/blocking/status");
 }
 
+export async function fetchServerVersion(): Promise<{ version: string }> {
+  const data = await fetchJSON<unknown>("/api/version");
+  if (
+    typeof data !== "object" ||
+    data === null ||
+    !("version" in data) ||
+    typeof data.version !== "string" ||
+    !data.version
+  ) {
+    throw new Error("Invalid server version response.");
+  }
+
+  return { version: data.version };
+}
+
 export async function enableBlocking(): Promise<void> {
   await postJSON("/api/blocking/enable");
 }
