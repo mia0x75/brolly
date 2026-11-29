@@ -141,7 +141,10 @@ export function ServerStatus() {
     if (!awaitingAutoEnable) return undefined;
 
     const timer = setInterval(() => {
-      void queryClient.invalidateQueries({ queryKey: ["blocking-status"] });
+      void queryClient.invalidateQueries(
+        { queryKey: ["blocking-status"] },
+        { cancelRefetch: false },
+      );
     }, 1000);
 
     return () => clearInterval(timer);
