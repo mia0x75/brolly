@@ -32,6 +32,63 @@ func (w *stalledLogOutput) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+func TestCloseContextStopsWaitingBeforeWorkerFinishes(t *testing.T) {
+	for _, cancelBefore := range []bool{false, true} {
+		name := "deadline"
+		if cancelBefore {
+			name = "already_canceled"
+		}
+
+		t.Run(name, func(t *testing.T) {
+			workerCtx, cancelWorker := context.WithCancel(t.Context())
+			defer cancelWorker()
+			flushCtx, cancelFlush := context.WithCancel(t.Context())
+			defer cancelFlush()
+			w := &AsyncLogWriter{
+				ch:          make(chan *storage.QueryLogEntry, 1),
+				done:        make(chan struct{}),
+				cancel:      cancelWorker,
+				cancelFlush: cancelFlush,
+			}
+			finish := sync.OnceFunc(func() { close(w.done) })
+			defer finish()
+
+			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+			defer cancel()
+			if cancelBefore {
+				cancel()
+			}
+			result := make(chan error, 1)
+			go func() { result <- w.CloseContext(ctx) }()
+
+			select {
+			case err := <-result:
+				require.Error(t, ctx.Err())
+				require.ErrorIs(t, err, ctx.Err())
+			case <-time.After(time.Second):
+				t.Fatal("CloseContext waited for unfinished storage work")
+			}
+			require.ErrorIs(t, workerCtx.Err(), context.Canceled)
+			require.ErrorIs(t, flushCtx.Err(), context.Canceled)
+			select {
+			case <-w.done:
+				t.Fatal("storage work was marked complete before it finished")
+			default:
+			}
+
+			w.Write(&LogEntry{Start: time.Now()})
+			w.RecordError()
+			require.Empty(t, w.ch)
+			require.Zero(t, w.failed.Load())
+
+			w.closeErr = context.Canceled
+			finish()
+			require.ErrorIs(t, w.Close(), context.Canceled)
+			require.ErrorIs(t, w.Close(), context.Canceled)
+		})
+	}
+}
+
 func TestAsyncLogWriterOverflowDoesNotWaitForLogOutput(t *testing.T) {
 	restore := log.SaveSettings(log.Log())
 	defer restore()
@@ -390,7 +447,7 @@ var _ = Describe("AsyncLogWriter", func() {
 	})
 
 	Describe("Window rollups", func() {
-		It("cancels a running flush waiting for the rollup lock before CloseContext returns", func() {
+		It("cancels a running flush waiting for the rollup lock at the shutdown deadline", func() {
 			w, err := NewAsyncLogWriter(ctx, sharedDBPath, config.QueryLogRetention{}, time.Hour, 1)
 			Expect(err).ShouldNot(HaveOccurred())
 			DeferCleanup(func() { _ = w.Close() })
@@ -402,7 +459,7 @@ var _ = Describe("AsyncLogWriter", func() {
 				started := time.Now()
 				Expect(w.CloseContext(stopCtx)).Should(MatchError(ContainSubstring(context.DeadlineExceeded.Error())))
 				Expect(time.Since(started)).Should(BeNumerically("<", 500*time.Millisecond))
-				Expect(w.done).Should(BeClosed())
+				Eventually(w.done).Should(BeClosed())
 
 				return nil
 			})).Should(Succeed())
@@ -411,7 +468,7 @@ var _ = Describe("AsyncLogWriter", func() {
 			Expect(page.Entries).Should(BeEmpty())
 		})
 
-		It("cancels native SQLite busy waits and joins workers before CloseContext returns", func() {
+		It("cancels native SQLite busy waits and eventually joins workers", func() {
 			w, err := NewAsyncLogWriter(ctx, sharedDBPath, config.QueryLogRetention{}, time.Hour, 1)
 			Expect(err).ShouldNot(HaveOccurred())
 			DeferCleanup(func() { _ = w.Close() })
@@ -431,7 +488,7 @@ var _ = Describe("AsyncLogWriter", func() {
 			started := time.Now()
 			Expect(w.CloseContext(stopCtx)).Should(MatchError(ContainSubstring(context.DeadlineExceeded.Error())))
 			Expect(time.Since(started)).Should(BeNumerically("<", 500*time.Millisecond))
-			Expect(w.done).Should(BeClosed())
+			Eventually(w.done).Should(BeClosed())
 			_, err = lock.ExecContext(ctx, "ROLLBACK")
 			Expect(err).ShouldNot(HaveOccurred())
 			page, err := storage.GetQueryLogsPage(ctx, "", 10, "deadline-sqlite.test", "", "", "")
