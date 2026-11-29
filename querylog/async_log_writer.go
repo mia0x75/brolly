@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -42,6 +43,7 @@ type AsyncLogWriter struct {
 	closeErr      error // published when done closes
 	dropped       atomic.Uint64
 	failed        atomic.Uint64
+	diagnostics   chan slog.Record
 }
 
 // NewAsyncLogWriter creates and starts an AsyncLogWriter. The underlying SQLite
@@ -74,10 +76,12 @@ func NewAsyncLogWriter(ctx context.Context, dbPath string, retention config.Quer
 		done:          make(chan struct{}),
 		cancel:        cancel,
 		cancelFlush:   cancelFlush,
+		diagnostics:   make(chan slog.Record, 1),
 	}
 
 	w.workers.Go(func() { w.ttlCleanup(ctx) })
 	w.workers.Go(func() { w.maintainWindows(ctx) })
+	go w.logDiagnostics(ctx)
 	go w.consume(ctx, flushCtx)
 
 	return w, nil
@@ -127,7 +131,7 @@ func (w *AsyncLogWriter) RecordError() {
 // CleanUp is a no-op; TTL cleanup is handled by the background goroutine.
 func (w *AsyncLogWriter) CleanUp() {}
 
-// Close stops admission and waits for the final flush and all workers.
+// Close stops admission and waits for the final flush and storage workers.
 // Every caller receives the same final flush error, if any.
 func (w *AsyncLogWriter) Close() error {
 	return w.CloseContext(context.Background())
@@ -168,8 +172,8 @@ func (w *AsyncLogWriter) consume(ctx, flushCtx context.Context) {
 	agg := newAggregationMaps()
 	flush := func() {
 		if err := w.flushContext(flushCtx, buf, agg); err != nil {
-			log.PrefixedLog(loggerPrefixAsyncLogWriter).ErrorContext(ctx, "query log flush failed; batch retained",
-				"error", err, "entries", len(buf))
+			w.report(ctx, slog.LevelError, "query log flush failed; batch retained",
+				slog.Any("error", err), slog.Int("entries", len(buf)))
 
 			return
 		}
@@ -199,6 +203,34 @@ func (w *AsyncLogWriter) consume(ctx, flushCtx context.Context) {
 			w.stop()
 			w.closeErr = w.drain(flushCtx, buf, agg)
 
+			return
+		}
+	}
+}
+
+func (w *AsyncLogWriter) report(ctx context.Context, level slog.Level, message string, attrs ...slog.Attr) {
+	if !log.Log().Enabled(ctx, level) {
+		return
+	}
+	record := slog.NewRecord(time.Now(), level, message, 0)
+	record.AddAttrs(attrs...)
+	select {
+	case w.diagnostics <- record:
+	default:
+	}
+}
+
+func (w *AsyncLogWriter) logDiagnostics(ctx context.Context) {
+	logger := log.PrefixedLog(loggerPrefixAsyncLogWriter)
+	// shortcut: a blocked sink retains one worker; use a cancellable sink if it must exit at shutdown.
+	for {
+		select {
+		case record := <-w.diagnostics:
+			if ctx.Err() != nil {
+				return
+			}
+			_ = logger.Handler().Handle(ctx, record)
+		case <-ctx.Done():
 			return
 		}
 	}
@@ -497,13 +529,11 @@ func (a *aggregationMaps) persist(ctx context.Context, batch storage.Batch) erro
 
 // ttlCleanup runs the TTL cleanup at startup and periodically across all tables.
 func (w *AsyncLogWriter) ttlCleanup(ctx context.Context) {
-	logger := log.PrefixedLog(loggerPrefixAsyncLogWriter)
-
 	cleanup := func() {
-		logger.DebugContext(ctx, "running history cleanup")
+		w.report(ctx, slog.LevelDebug, "running history cleanup")
 
 		if _, err := storage.CleanUpContext(ctx, w.retention.EffectiveHistoryMonths()); err != nil {
-			logger.ErrorContext(ctx, fmt.Sprintf("history cleanup failed: %v", err))
+			w.report(ctx, slog.LevelError, fmt.Sprintf("history cleanup failed: %v", err))
 		}
 	}
 
@@ -529,11 +559,9 @@ func (w *AsyncLogWriter) ttlCleanup(ctx context.Context) {
 // rebuilds them from the day buckets (an upgrade), later runs only subtract the
 // days that leave the window.
 func (w *AsyncLogWriter) maintainWindows(ctx context.Context) {
-	logger := log.PrefixedLog(loggerPrefixAsyncLogWriter)
-
 	maintain := func() {
 		if err := storage.MaintainWindowRollupsContext(ctx, time.Now()); err != nil {
-			logger.ErrorContext(ctx, fmt.Sprintf("window rollup maintenance failed: %v", err))
+			w.report(ctx, slog.LevelError, fmt.Sprintf("window rollup maintenance failed: %v", err))
 		}
 	}
 
