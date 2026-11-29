@@ -404,8 +404,8 @@ func testDashboardChartDensities(t *testing.T, _ dashboardFixture) {
 		points int
 		total  uint64
 	}{
-		{window: "1h", points: 60, total: 10},
-		{window: "24h", points: 144, total: 10},
+		{window: "1h", points: 60, total: 77},
+		{window: "24h", points: 144, total: 77},
 		{window: "7d", points: 168, total: 77},
 		{window: "30d", points: 720, total: 77},
 	}
@@ -435,7 +435,7 @@ func testDashboardChartClientFilter(t *testing.T, _ dashboardFixture) {
 	t.Helper()
 
 	var entries []TrendEntry
-	rec := apiRequest(t, http.MethodGet, "/api/stats/hourly_trend?range=1h&client=chart-client", &entries)
+	rec := apiRequest(t, http.MethodGet, "/api/stats/hourly_trend?range=1h&client=client-alpha", &entries)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET hourly_trend returned %d: %s", rec.Code, rec.Body.String())
@@ -446,13 +446,13 @@ func testDashboardChartClientFilter(t *testing.T, _ dashboardFixture) {
 	}
 
 	last := entries[len(entries)-1]
-	if last.Total != 3 || last.Blocked != 1 {
-		t.Fatalf("client point = %+v, want total 3 and blocked 1", last)
+	if last.Total != 4 || last.Blocked != 1 {
+		t.Fatalf("client point = %+v, want total 4 and blocked 1", last)
 	}
 
-	// The global bucket (10 queries) must not leak into the client chart.
+	// The global bucket must not leak into the client chart.
 	for i, entry := range entries {
-		if entry.Total > 3 {
+		if entry.Total > 4 {
 			t.Fatalf("point %d carries global data: %+v", i, entry)
 		}
 	}
@@ -548,12 +548,12 @@ func testDashboardRefresh(t *testing.T, fixture dashboardFixture) {
 
 	inputs := []storage.MetricInput{
 		{
-			Dimension: storage.DimensionGlobal, Granularity: storage.GranularityHour,
-			BucketStart: fixture.hourBucket, Delta: storage.MetricsDelta{Total: 3},
+			Dimension: storage.DimensionGlobal, Granularity: storage.GranularityMinute,
+			BucketStart: fixture.minuteBucket, Delta: storage.MetricsDelta{Total: 3},
 		},
 		{
-			Dimension: storage.DimensionDomain, Granularity: storage.GranularityHour,
-			BucketStart: fixture.hourBucket, Entity: "refreshed.test", EntityLabel: "refreshed.test",
+			Dimension: storage.DimensionDomain, Granularity: storage.GranularityMinute,
+			BucketStart: fixture.minuteBucket, Entity: "refreshed.test", EntityLabel: "refreshed.test",
 			Delta: storage.MetricsDelta{Total: 3},
 		},
 		{
@@ -730,30 +730,7 @@ func seedDashboardMetrics(t *testing.T) dashboardFixture {
 	fixture.oldDay = storage.DayBucket(old)
 
 	fixtureInputs := []storage.MetricInput{
-		// Minute granularity drives the 1h and 24h charts and the 1h lists.
-		{
-			Dimension: storage.DimensionGlobal, Granularity: storage.GranularityMinute,
-			BucketStart: fixture.minuteBucket,
-			Delta: storage.MetricsDelta{
-				Total: 10, Blocked: 4, Cached: 2, Forwarded: 6, TotalLatencyMs: 100,
-			},
-		},
-		{
-			Dimension: storage.DimensionDomain, Granularity: storage.GranularityMinute,
-			BucketStart: fixture.minuteBucket, Entity: "minute-alpha.test", EntityLabel: "minute-alpha.test",
-			Delta: storage.MetricsDelta{Total: 4, Blocked: 4},
-		},
-		{
-			Dimension: storage.DimensionDomain, Granularity: storage.GranularityMinute,
-			BucketStart: fixture.minuteBucket, Entity: "minute-beta.test", EntityLabel: "minute-beta.test",
-			Delta: storage.MetricsDelta{Total: 6},
-		},
-		{
-			Dimension: storage.DimensionClient, Granularity: storage.GranularityMinute,
-			BucketStart: fixture.minuteBucket, Entity: "chart-client", EntityLabel: "chart-client",
-			Delta: storage.MetricsDelta{Total: 3, Blocked: 1},
-		},
-		// Hour granularity drives the 24h lists and the 7d/30d charts.
+		// Hour buckets drive the 7d/30d charts.
 		{
 			Dimension: storage.DimensionGlobal, Granularity: storage.GranularityHour,
 			BucketStart: fixture.hourBucket,
@@ -844,6 +821,14 @@ func seedDashboardMetrics(t *testing.T) dashboardFixture {
 			BucketStart: fixture.hourBucket, Entity: name, EntityLabel: name,
 			Delta: storage.MetricsDelta{Total: 1},
 		})
+	}
+	// Mirror current hour data so short-range charts and rankings share the same queries.
+	for _, input := range inputs {
+		if input.Granularity == storage.GranularityHour && input.BucketStart == fixture.hourBucket {
+			input.Granularity = storage.GranularityMinute
+			input.BucketStart = fixture.minuteBucket
+			inputs = append(inputs, input)
+		}
 	}
 
 	batch, err := storage.NewBatch()
