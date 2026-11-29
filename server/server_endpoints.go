@@ -232,7 +232,7 @@ func createAdminRouter(
 	openAPIImpl api.StrictServerInterface,
 	listCounts listCountsProvider,
 	cacheEntryCount func() int,
-	pprof bool,
+	cfg *config.Config,
 ) *chi.Mux {
 	router := chi.NewRouter()
 
@@ -252,6 +252,9 @@ func createAdminRouter(
 	router.Post("/api/stats/refresh", handleRefreshStats)
 	router.Post("/api/stats/cleanup", handleCleanupHistory)
 	registerStatsListsHandler(router, listCounts)
+	router.Get("/api/dashboard/config", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]string{"scaleAlgo": cfg.Statistics.ScaleAlgo})
+	})
 	router.Get("/api/version", func(w http.ResponseWriter, _ *http.Request) {
 		version := util.Version
 		if version == "" || version == "undefined" {
@@ -262,7 +265,7 @@ func createAdminRouter(
 		}{Version: version})
 	})
 
-	if pprof {
+	if cfg.Debug.Pprof {
 		configureDebugHandler(router)
 	}
 
@@ -288,7 +291,7 @@ func (s *Server) createAdminHandler() (http.Handler, error) {
 	}
 
 	authentication := newAuthService(s.cfg)
-	router := createAdminRouter(openAPIImpl, listCounts, s.cacheEntryCount, s.cfg.Debug.Pprof)
+	router := createAdminRouter(openAPIImpl, listCounts, s.cacheEntryCount, s.cfg)
 	router.Get("/api/login", authentication.loginStatus)
 	router.Post("/api/login", authentication.login)
 	router.Post("/api/logout", authentication.logout)

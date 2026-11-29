@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { QueriesOverTimeChart } from "./queries-over-time-chart";
+import { TrendChart } from "./trend-chart";
 import { TopListTable } from "./top-list-table";
 import { TimeRangeSelector } from "./time-range-selector";
 import { TopListsSection } from "./top-list";
@@ -29,7 +29,7 @@ export function ChartsSection() {
 
   return (
     <div className="space-y-6">
-      <QueriesOverTimeChart range={chartRange} onRangeChange={setChartRange} />
+      <TrendChart range={chartRange} onRangeChange={setChartRange} />
       <TopListsSection
         description="Most active domains and clients"
         icon={ListOrdered}

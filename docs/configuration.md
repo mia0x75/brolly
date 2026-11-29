@@ -1192,13 +1192,22 @@ list and cache gauges. Disabled by default; when disabled,
 | Parameter         | Mandatory | Default value | Description                                                       |
 | ----------------- | --------- | ------------- | ----------------------------------------------------------------- |
 | statistics.enable | no        | false         | If true, enables in-memory statistics and the /api/stats endpoint |
+| statistics.scaleAlgo | no | sqrt | Vertical scale for the “Queries over time” chart: `linear`, `sqrt` or `symlog` |
 
 !!! example
 
     ```yaml
     statistics:
       enable: true
+      scaleAlgo: sqrt
     ```
+
+The dashboard uses a square-root (`sqrt`) vertical scale by default to keep low-volume nighttime activity
+visible alongside busy peaks; `linear` uses a linear scale, and `symlog` retains the existing logarithmic
+scale that supports zero values. Only plot coordinates change; axis ticks and tooltips still show raw query
+counts, and the chart has no scale-switching controls. This setting is independent of `statistics.enable`.
+Restart Denyzer and refresh the page after changing it; no frontend rebuild is required.
+Invalid scale values cause configuration loading to fail.
 
 !!! note
 

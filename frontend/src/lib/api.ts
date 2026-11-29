@@ -1,6 +1,7 @@
 import {
   type BlockingStatus,
   type CleanupResult,
+  type DashboardConfig,
   type QueriesOverTimeEntry,
   type QueryLogsOptions,
   type QueryLogsResult,
@@ -37,6 +38,22 @@ async function postJSON(url: string): Promise<Response> {
 }
 
 // --- Denyzer Server API (already served by Go server) ---
+
+export async function fetchDashboardConfig(): Promise<DashboardConfig> {
+  const data = await fetchJSON<unknown>("/api/dashboard/config");
+  if (
+    typeof data === "object" &&
+    data !== null &&
+    "scaleAlgo" in data &&
+    (data.scaleAlgo === "linear" ||
+      data.scaleAlgo === "sqrt" ||
+      data.scaleAlgo === "symlog")
+  ) {
+    return { scaleAlgo: data.scaleAlgo };
+  }
+
+  throw new Error("Invalid dashboard configuration response.");
+}
 
 async function fetchSfsDbSnapshot(): Promise<StatsSnapshot> {
   const [summary, listed] = await Promise.all([

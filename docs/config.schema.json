@@ -809,6 +809,16 @@
           "type": "boolean",
           "description": "If true, enables in-memory statistics collection and the /api/stats endpoint.",
           "default": false
+        },
+        "scaleAlgo": {
+          "type": "string",
+          "enum": [
+            "linear",
+            "sqrt",
+            "symlog"
+          ],
+          "description": "Nonlinear scales keep low-volume activity visible alongside busy periods.",
+          "default": "sqrt"
         }
       },
       "additionalProperties": false,
