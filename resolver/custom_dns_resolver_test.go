@@ -19,6 +19,29 @@ import (
 )
 
 var _ = Describe("CustomDNSResolver", func() {
+	It("matches parent domains only at real label boundaries", func(ctx context.Context) {
+		custom := NewCustomDNSResolver(config.CustomDNS{Mapping: config.CustomDNSMapping{
+			"foo.bar": {&dns.A{A: net.ParseIP("192.0.2.1")}},
+		}})
+		fallback := NewCustomDNSResolver(config.CustomDNS{Mapping: config.CustomDNSMapping{
+			`evil\.foo.bar`: {&dns.A{A: net.ParseIP("192.0.2.2")}},
+		}})
+		Chain(custom, fallback)
+		for _, tc := range []struct{ name, want string }{
+			{"sub.foo.bar.", "192.0.2.1"},
+			{`evil\.foo.bar.`, "192.0.2.2"},
+		} {
+			response, err := custom.Resolve(ctx, &Request{
+				Req: util.NewMsgWithQuestion(tc.name, dns.Type(dns.TypeA)),
+			})
+			Expect(err).Should(Succeed())
+			Expect(response.Res.Answer).Should(HaveLen(1))
+			answer, ok := response.Res.Answer[0].(*dns.A)
+			Expect(ok).Should(BeTrue())
+			Expect(answer.A.String()).Should(Equal(tc.want))
+		}
+	})
+
 	var (
 		TTL     = uint32(time.Now().Second())
 		zoneTTL = uint32(time.Now().Second() * 2)
