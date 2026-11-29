@@ -146,6 +146,16 @@ var _ = Describe("ClientResolver", Label("clientNamesResolver"), func() {
 
 			Expect(request.ClientNames).Should(ConsistOf("client7", "client8"))
 		})
+
+		It("should keep mapped client names in a stable order after cache refresh", func() {
+			request := newRequestWithClient("google.de.", dns.Type(dns.TypeA), "1.2.3.5")
+			for range 100 {
+				sut.FlushCache()
+				_, err := sut.Resolve(ctx, request)
+				Expect(err).Should(Succeed())
+				Expect(request.ClientNames).Should(Equal([]string{"client7", "client8"}))
+			}
+		})
 	})
 
 	Describe("Resolve client name via rDNS lookup", func() {
