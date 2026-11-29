@@ -245,20 +245,21 @@ export function QueriesOverTimeChart({
     });
   }, []);
 
-  const { data, isLoading, isPlaceholderData } = useQuery({
-    queryKey: [
-      "queries-over-time",
-      range,
-      filter?.type ?? "none",
-      filter?.value ?? "",
-    ],
-    queryFn: () =>
-      fetchQueriesOverTime(
+  const { data, isLoading, isPlaceholderData, isError, isFetching, refetch } =
+    useQuery({
+      queryKey: [
+        "queries-over-time",
         range,
-        filter?.type === "client" ? filter.value : undefined,
-      ),
-    placeholderData: (prev) => prev,
-  });
+        filter?.type ?? "none",
+        filter?.value ?? "",
+      ],
+      queryFn: () =>
+        fetchQueriesOverTime(
+          range,
+          filter?.type === "client" ? filter.value : undefined,
+        ),
+      placeholderData: (prev) => prev,
+    });
   const showLoading = isLoading || isPlaceholderData;
 
   const formatXAxisTick = useCallback(
@@ -313,7 +314,19 @@ export function QueriesOverTimeChart({
         </div>
       </CardHeader>
       <CardContent className="min-w-0">
-        {showLoading ? (
+        {isError ? (
+          <div role="alert" className="space-y-3 py-8 text-center text-sm">
+            <p>Unable to load query history.</p>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void refetch()}
+              disabled={isFetching}
+            >
+              Retry
+            </Button>
+          </div>
+        ) : showLoading ? (
           <ChartSkeleton />
         ) : (
           <ChartContainer
