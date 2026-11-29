@@ -1,12 +1,10 @@
 package storage
 
 import (
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func TestGlobalStatsCacheHitRate(t *testing.T) {
@@ -77,30 +75,4 @@ func TestInWindow(t *testing.T) {
 			assert.Equal(t, tc.want, InWindow(tc.ts, now, 7))
 		})
 	}
-}
-
-func TestSumGlobalStats(t *testing.T) {
-	resetStorageState()
-	t.Cleanup(resetStorageState)
-	require.NoError(t, InitDB(filepath.Join(t.TempDir(), "sum.db")))
-	conn, err := getDB()
-	require.NoError(t, err)
-
-	day := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC).Unix()
-	for offset, total := range map[int]uint64{0: 10, 1: 32} {
-		_, err := conn.ExecContext(t.Context(), `
-INSERT INTO metrics (granularity, dimension, bucket_start, entity, total, cached, total_latency_ms)
-VALUES ('day', 'global', ?, '', ?, ?, ?)`, day+int64(offset)*86400, total, total/2, total*5)
-		require.NoError(t, err)
-	}
-
-	stats, err := SumGlobalStats(GranularityDay, day, day+86400)
-	require.NoError(t, err)
-	assert.Equal(t, uint64(42), stats.Total)
-	assert.Equal(t, uint64(21), stats.Cached)
-	assert.Equal(t, uint64(210), stats.TotalLatencyMs)
-
-	empty, err := SumGlobalStats(GranularityDay, day+2*86400, day+2*86400)
-	require.NoError(t, err)
-	assert.Equal(t, GlobalStats{}, empty)
 }

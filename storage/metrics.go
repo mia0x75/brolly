@@ -500,31 +500,6 @@ func GetGlobalStats(granularity string, bucketStart int64) (GlobalStats, error) 
 	}, nil
 }
 
-// SumGlobalStats aggregates all global buckets in [start, end].
-func SumGlobalStats(granularity string, start, end int64) (GlobalStats, error) {
-	rows, err := GetMetricSeries(DimensionGlobal, granularity, "", start, end)
-	if err != nil {
-		return GlobalStats{}, err
-	}
-
-	var stats GlobalStats
-
-	for _, row := range rows {
-		stats.Total += row.Total
-		stats.Blocked += row.Blocked
-		stats.Cached += row.Cached
-		stats.Forwarded += row.Forwarded
-		stats.Filtered += row.Filtered
-		stats.Local += row.Local
-		stats.Other += row.Other
-		stats.Dropped += row.Dropped
-		stats.Errors += row.Errors
-		stats.TotalLatencyMs += row.TotalLatency
-	}
-
-	return stats, nil
-}
-
 // GetTopEntities aggregates rows for one dimension/granularity across every
 // entity in the inclusive bucket range. It never prunes entities by rank: the
 // caller receives the complete source set and decides how to rank copies.
