@@ -173,28 +173,33 @@ func MaintainWindowRollups(now time.Time) error {
 // MaintainWindowRollupsContext propagates cancellation through every maintenance statement.
 func MaintainWindowRollupsContext(ctx context.Context, now time.Time) error {
 	return WithWindowRollupUpdateContext(ctx, func() error {
-		rebuild := !WindowRollupsReady()
-		windowRollupsReady.Store(false)
-		err := withTxContext(ctx, func(tx *sql.Tx) error {
-			plan, err := planWindowRollups(ctx, tx, now, rebuild)
-			if err != nil {
-				return err
-			}
-			if err := plan.apply(ctx, tx, now); err != nil {
-				return err
-			}
-			for _, spec := range plan.specs {
-				if err := deleteZeroRollupRows(ctx, tx, spec.Granularity); err != nil {
-					return err
-				}
-			}
-
-			return nil
-		})
-		windowRollupsReady.Store(err == nil)
-
-		return err
+		return maintainWindowRollups(ctx, now)
 	})
+}
+
+// The caller holds the rollup lock through maintenance and any dependent writes.
+func maintainWindowRollups(ctx context.Context, now time.Time) error {
+	rebuild := !WindowRollupsReady()
+	windowRollupsReady.Store(false)
+	err := withTxContext(ctx, func(tx *sql.Tx) error {
+		plan, err := planWindowRollups(ctx, tx, now, rebuild)
+		if err != nil {
+			return err
+		}
+		if err := plan.apply(ctx, tx, now); err != nil {
+			return err
+		}
+		for _, spec := range plan.specs {
+			if err := deleteZeroRollupRows(ctx, tx, spec.Granularity); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	})
+	windowRollupsReady.Store(err == nil)
+
+	return err
 }
 
 // rollupPlan describes what each window needs: the day it should start at, the
