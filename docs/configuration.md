@@ -2055,11 +2055,14 @@ These download settings apply to blocking lists and hosts files and do not affec
 HTTP/HTTPS admin and DoH listeners use independent, fixed 20-second read, header-read, and write deadlines;
 HTTP/3 DoH request bodies also have a 20-second read deadline.
 
+The body is downloaded completely to a temporary file before parsing or caching. Truncated bodies and body timeouts count toward `attempts`; failed attempts never publish partial rules.
+The temporary directory (default `/tmp`, configurable through `TMPDIR`) must be writable and have enough space for concurrent downloads. With a read-only container filesystem, mount a writable temporary volume at `/tmp`.
+
 `cachePath` (default: empty): directory for an on-disk cache of downloaded sources. When set, denyzer sends HTTP
 conditional requests (`If-None-Match` / `If-Modified-Since`) and skips re-downloading unchanged lists, serves a source
 from disk when its host is temporarily unreachable, and — with `loading.strategy: fast` — seeds lists from disk on
 startup so it can answer queries immediately. Validators are kept in memory and reset on restart, so the first refresh
-after a restart re-downloads each source. When unset, downloads are fully stateless (nothing is written to disk).
+after a restart re-downloads each source. Without `cachePath`, no persistent cache is kept; temporary files are still removed after downloads complete or fail.
 Mount this directory on a persistent volume in containerized setups.
 Note: when you remove or change a source URL, its previous cache file is left on disk — denyzer does not delete orphaned cache files automatically. They are harmless and bounded; clear the cache directory manually if you want to reclaim the space.
 

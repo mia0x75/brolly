@@ -109,8 +109,7 @@ func (d *httpDownloader) DownloadFile(ctx context.Context, link string) (io.Read
 	return resp.body, nil
 }
 
-// download performs a GET (with the given optional request headers) and retries on
-// transient errors. 200 and 304 are both treated as success; any other status retries.
+// download includes EOF in the retry budget so consumers never see a failed attempt's prefix.
 func (d *httpDownloader) download(ctx context.Context, link string, reqHeader http.Header) (*downloadResponse, error) {
 	var result *downloadResponse
 
@@ -157,9 +156,9 @@ func (d *httpDownloader) download(ctx context.Context, link string, reqHeader ht
 			if d.cfg.ReadTimeout > 0 {
 				body.timer = time.AfterFunc(d.cfg.ReadTimeout.ToDuration(), func() { cancel(context.DeadlineExceeded) })
 			}
-			result.body = body
+			result.body, err = stageDownload(body)
 
-			return nil
+			return err
 		},
 		retry.Context(ctx),
 		retry.Attempts(d.cfg.Attempts),
@@ -172,6 +171,45 @@ func (d *httpDownloader) download(ctx context.Context, link string, reqHeader ht
 	}
 
 	return result, nil
+}
+
+// stageDownload bounds memory use while keeping failed attempts out of parsers and caches.
+func stageDownload(body io.ReadCloser) (io.ReadCloser, error) {
+	defer body.Close()
+
+	file, err := os.CreateTemp("", "denyzer-download-*.tmp")
+	if err != nil {
+		return nil, fmt.Errorf("create download staging file: %w", err)
+	}
+	staged := &stagedDownload{File: file}
+	if _, err := io.Copy(file, body); err != nil {
+		_ = staged.Close()
+		err = util.RedactURLError(err)
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			return nil, &TransientError{inner: err}
+		}
+
+		return nil, fmt.Errorf("read download body: %w", err)
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		_ = staged.Close()
+
+		return nil, fmt.Errorf("rewind download staging file: %w", err)
+	}
+
+	return staged, nil
+}
+
+type stagedDownload struct {
+	*os.File
+}
+
+func (s *stagedDownload) Close() error {
+	err := s.File.Close()
+	_ = os.Remove(s.Name())
+
+	return err
 }
 
 func (d *httpDownloader) requestHeaders(req *http.Request, cancel context.CancelCauseFunc) (*http.Response, error) {

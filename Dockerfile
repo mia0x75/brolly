@@ -100,6 +100,7 @@ COPY --from=build /bin/denyzer /app/denyzer
 # Writable mount points owned by the container user (see comment in build stage).
 COPY --from=build --chown=100:100 /seed-dir /app/cache
 COPY --from=build --chown=100:100 /seed-dir /logs
+COPY --from=build --chown=100:100 /seed-dir /tmp
 
 ENV DENYZER_CONFIG_FILE=/app/config.yml
 
