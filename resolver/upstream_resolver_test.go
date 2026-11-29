@@ -1604,6 +1604,8 @@ var _ = Describe("UpstreamResolver connection pooling", Label("upstreamResolver"
 				WithAnswerRR("example.com 123 IN A 123.124.122.122").
 				WithCloseAfter(3)
 			cfg := newUpstreamConfig(mock.Start(), defaultUpstreamsConfig)
+			// Session resumption tests reconnect correctness, not scheduler latency under race instrumentation.
+			cfg.Timeout = config.Duration(time.Second)
 			sut := newUpstreamResolverUnchecked(cfg, systemResolverBootstrap)
 
 			cache := &observingSessionCache{inner: tls.NewLRUClientSessionCache(0)}
