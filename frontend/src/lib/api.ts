@@ -245,7 +245,7 @@ export async function fetchQueryLogs(
 
 // fetchQueriesOverTime returns the backend-selected density for the range:
 // 60 minute points for 1h, 144 ten-minute points for 24h, 168 hourly points
-// for 7d and 720 hourly points for 30d. Passing a client narrows every series
+// for 7d and 180 four-hour points for 30d. Passing a client narrows every series
 // to that client's metric buckets.
 export async function fetchQueriesOverTime(
   range: TimeRange,

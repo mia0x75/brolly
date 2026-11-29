@@ -175,7 +175,7 @@ always a keyset scan rather than an offset scan.
 | Granularity | Bucket | Used for |
 | --- | --- | --- |
 | `minute` | minute start | 1-hour charts (60 points) and 24-hour charts (144 ten-minute points) |
-| `hour` | hour start | 7-day charts (168 points) and 30-day charts (720 points) |
+| `hour` | hour start | 7-day charts (168 hourly points) and 30-day charts (180 four-hour points) |
 | `day` | local midnight | retention, daily rollups |
 | `all_time` | 0 | lifetime totals |
 | `window_7d`, `window_30d` | 0 | dashboard Top lists |

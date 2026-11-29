@@ -31,7 +31,7 @@ import { fetchDashboardConfig, fetchQueriesOverTime } from "~/lib/api";
 import { cn } from "~/lib/utils";
 
 // The chart densities are chosen by the backend: 60 minute points for 1h, 144
-// ten-minute points for 24h, 168 hourly points for 7d and 720 hourly points
+// ten-minute points for 24h, 168 hourly points for 7d and 180 four-hour points
 // for 30d.
 //
 // `tickInterval` is recharts' XAxis interval: it skips that many data points
@@ -54,7 +54,11 @@ const timeRangeConfig: Record<
     tooltipFormat: "EEE d HH:mm",
     tickInterval: 23,
   },
-  "30d": { axisFormat: "MMM d", tooltipFormat: "MMM d", tickInterval: 60 },
+  "30d": {
+    axisFormat: "MMM d",
+    tooltipFormat: "MMM d, HH:mm",
+    tickInterval: 17,
+  },
 };
 
 const chartConfig = {
