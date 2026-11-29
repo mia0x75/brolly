@@ -66,10 +66,14 @@ func rewriteDomain(domain string, rewriteMap map[string]string) (string, string)
 
 	domain = strings.ToLower(domain)
 
-	for k, v := range rewriteMap {
-		if prefix, ok := strings.CutSuffix(domain, "."+k); ok {
-			return prefix + "." + v, k
+	var key string
+	for k := range rewriteMap {
+		if len(k) > len(key) && strings.HasSuffix(domain, "."+k) {
+			key = k
 		}
+	}
+	if key != "" {
+		return strings.TrimSuffix(domain, key) + rewriteMap[key], key
 	}
 
 	return domain, ""
