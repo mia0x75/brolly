@@ -36,7 +36,7 @@ func rewriteRequest(
 		if domainRewritten != domainOriginal {
 			rewrittenFQDN := dns.Fqdn(domainRewritten)
 
-			originalNames[rewrittenFQDN] = nameOriginal
+			originalNames[dns.CanonicalName(rewrittenFQDN)] = nameOriginal
 
 			if rewritten == nil {
 				rewritten = request.Copy()
@@ -107,14 +107,14 @@ func revertRewritesInResponse(response *dns.Msg, originalNames map[string]string
 	n := max(len(response.Question), len(response.Answer))
 	for i := range n {
 		if i < len(response.Question) {
-			original, ok := originalNames[response.Question[i].Name]
+			original, ok := originalNames[dns.CanonicalName(response.Question[i].Name)]
 			if ok {
 				response.Question[i].Name = original
 			}
 		}
 
 		if i < len(response.Answer) {
-			original, ok := originalNames[response.Answer[i].Header().Name]
+			original, ok := originalNames[dns.CanonicalName(response.Answer[i].Header().Name)]
 			if ok {
 				response.Answer[i].Header().Name = original
 			}

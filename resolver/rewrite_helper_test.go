@@ -170,6 +170,19 @@ var _ = Describe("RewriteHelper", func() {
 	})
 
 	Describe("revertRewritesInResponse", func() {
+		It("restores owners when the upstream changes their case", func() {
+			request := new(dns.Msg).SetQuestion("Sub.Original.", dns.TypeA)
+			rewritten, names := rewriteRequest(ctx, logger, request, map[string]string{"original": "Rewritten"})
+			Expect(rewritten).ShouldNot(BeNil())
+			answer, err := dns.NewRR("SUB.REWRITTEN. 60 IN A 192.0.2.1")
+			Expect(err).Should(Succeed())
+			rewritten.Question[0].Name = "SUB.REWRITTEN."
+			rewritten.Answer = []dns.RR{answer}
+			revertRewritesInResponse(rewritten, names)
+			Expect(rewritten.Question[0].Name).Should(Equal("Sub.Original."))
+			Expect(rewritten.Answer[0].Header().Name).Should(Equal("Sub.Original."))
+		})
+
 		When("response has rewritten names", func() {
 			It("should revert question names", func() {
 				resp := new(dns.Msg)
