@@ -14,9 +14,71 @@ import (
 	"github.com/mia0x75/brolly/util"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 	"github.com/stretchr/testify/require"
 )
+
+func TestHTTP3HeaderTimeoutMatchesHTTPListener(t *testing.T) {
+	t.Parallel()
+	h3 := newHTTP3Server(http.NotFoundHandler(), &tls.Config{MinVersion: tls.VersionTLS13})
+	defer h3.Close()
+	require.Positive(t, h3.inner.ReadHeaderTimeout)
+	require.Equal(t, httpListenerTimeout, h3.inner.ReadHeaderTimeout)
+}
+
+func TestHTTP3IncompleteHeadersExpire(t *testing.T) {
+	t.Parallel()
+	certificate := httptest.NewTLSServer(http.NotFoundHandler())
+	defer certificate.Close()
+	pc, err := (&net.ListenConfig{}).ListenPacket(t.Context(), "udp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer pc.Close()
+	handled := make(chan struct{}, 1)
+	h3 := newHTTP3Server(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		handled <- struct{}{}
+	}), newH3TLSConfig(certificate.TLS))
+	if h3.inner.ReadHeaderTimeout > 0 {
+		// Exercise the configured deadline without waiting for the full listener timeout.
+		h3.inner.ReadHeaderTimeout = 50 * time.Millisecond
+	}
+	defer h3.Close()
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- h3.inner.Serve(pc) }()
+	defer func() {
+		_ = h3.Close()
+		require.ErrorIs(t, <-serveDone, http.ErrServerClosed)
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	conn, err := quic.DialAddr(ctx, pc.LocalAddr().String(), &tls.Config{
+		MinVersion: tls.VersionTLS13, InsecureSkipVerify: true, NextProtos: []string{http3.NextProtoH3},
+	}, nil)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, conn.CloseWithError(0, "")) }()
+	stream, err := conn.OpenStreamSync(ctx)
+	require.NoError(t, err)
+	// HEADERS declares an 8192-byte field section, but sends no fields or FIN.
+	_, err = stream.Write([]byte{1, 0x60, 0})
+	require.NoError(t, err)
+	require.NoError(t, stream.SetReadDeadline(time.Now().Add(time.Second)))
+	_, err = io.Copy(io.Discard, stream)
+	var reset *quic.StreamError
+	require.ErrorAs(t, err, &reset, "incomplete headers must reset the stream before the test deadline")
+	require.True(t, reset.Remote)
+	require.Equal(t, quic.StreamErrorCode(http3.ErrCodeRequestIncomplete), reset.ErrorCode)
+	select {
+	case <-stream.Context().Done():
+	case <-ctx.Done():
+		t.Fatal("header timeout did not stop the client's sending direction")
+	}
+	require.NoError(t, conn.Context().Err(), "header timeout must preserve the connection")
+	select {
+	case <-handled:
+		t.Fatal("incomplete headers reached the handler")
+	default:
+	}
+}
 
 func TestHTTP3IncompleteDoHBodyExpires(t *testing.T) {
 	t.Parallel()

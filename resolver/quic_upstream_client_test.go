@@ -19,6 +19,90 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestQUICWriteTimeoutReleasesStream(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	serverTLS, client := newQUICLifecycleTestClient(t)
+	listener, err := quic.ListenAddr("127.0.0.1:0", serverTLS, &quic.Config{
+		MaxIncomingStreams: 1, InitialStreamReceiveWindow: 64, MaxStreamReceiveWindow: 64,
+	})
+	require.NoError(t, err)
+	defer listener.Close()
+	conn, release, err := client.getConnection(ctx, listener.Addr().String())
+	require.NoError(t, err)
+	defer release()
+	peer, err := listener.Accept(ctx)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, peer.CloseWithError(0, "")) }()
+	query := new(dns.Msg).SetQuestion("timeout.example.", dns.TypeA)
+	query.SetEdns0(4096, false)
+	query.IsEdns0().Option = append(query.IsEdns0().Option, &dns.EDNS0_PADDING{Padding: make([]byte, 32768)})
+	short, stop := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer stop()
+	failed := make(chan error, 1)
+	go func() {
+		_, _, exchangeErr := client.callExternal(short, query, listener.Addr().String())
+		failed <- exchangeErr
+	}()
+	stream, err := peer.AcceptStream(ctx)
+	require.NoError(t, err)
+	select {
+	case err = <-failed:
+	case <-ctx.Done():
+		t.Fatal("the query did not reach its write deadline")
+	}
+	var timeout net.Error
+	require.ErrorAs(t, err, &timeout)
+	require.True(t, timeout.Timeout())
+	require.ErrorContains(t, err, "can't write to QUIC stream")
+	require.NoError(t, conn.Context().Err(), "a failed query must keep the shared connection alive")
+	require.NoError(t, stream.SetReadDeadline(time.Now().Add(time.Second)))
+	_, err = io.Copy(io.Discard, stream)
+	var reset *quic.StreamError
+	require.ErrorAs(t, err, &reset, "the failed query must terminate its sending direction")
+	require.True(t, reset.Remote)
+	_, _ = stream.Write([]byte{0})
+	select {
+	case <-stream.Context().Done():
+	case <-ctx.Done():
+		t.Fatal("the failed query did not cancel its receiving direction")
+	}
+	// Consume STOP_SENDING so the peer can release its stream credit.
+	_, err = stream.Write([]byte{0})
+	require.ErrorAs(t, err, &reset)
+	require.True(t, reset.Remote)
+
+	answered := make(chan error, 1)
+	go func() {
+		next, acceptErr := peer.AcceptStream(ctx)
+		if acceptErr != nil {
+			answered <- acceptErr
+
+			return
+		}
+		frame, readErr := io.ReadAll(next)
+		if readErr == nil {
+			_, readErr = next.Write(frame)
+		}
+		if readErr == nil {
+			readErr = next.Close()
+		}
+		answered <- readErr
+	}()
+	query = new(dns.Msg).SetQuestion("ok.", dns.TypeA)
+	response, _, err := client.callExternal(ctx, query, listener.Addr().String())
+	require.NoError(t, err, "the next query must recover the peer's only stream credit")
+	require.Equal(t, query.Question, response.Question)
+	require.Equal(t, query.Id, response.Id)
+	require.NoError(t, <-answered)
+	same, releaseSame, err := client.getConnection(ctx, listener.Addr().String())
+	require.NoError(t, err)
+	defer releaseSame()
+	require.Same(t, conn, same, "stream cleanup must not replace the shared connection")
+	require.NoError(t, peer.Context().Err())
+}
+
 func TestQUICConcurrentDialsPublishOneConnection(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()

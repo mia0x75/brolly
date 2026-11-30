@@ -40,8 +40,9 @@ type http3Server struct {
 func newHTTP3Server(handler http.Handler, tlsCfg *tls.Config) *http3Server {
 	return &http3Server{
 		inner: &http3.Server{
-			TLSConfig: tlsCfg,
-			Handler:   withCommonMiddleware(handler),
+			TLSConfig:         tlsCfg,
+			Handler:           withCommonMiddleware(handler),
+			ReadHeaderTimeout: httpListenerTimeout,
 		},
 	}
 }

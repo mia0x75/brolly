@@ -72,6 +72,8 @@ func (r *quicUpstreamClient) callExternal(
 
 	resp, err := r.exchangeDoQ(ctx, msg, stream)
 	if err != nil {
+		stream.CancelWrite(0)
+
 		return nil, 0, fmt.Errorf("DoQ exchange with %s failed: %w", upstreamURL, err)
 	}
 
