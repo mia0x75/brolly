@@ -1,0 +1,35 @@
+package resolver
+
+import (
+	"context"
+	"strings"
+
+	"github.com/mia0x75/brolly/config"
+	"github.com/mia0x75/brolly/model"
+	"github.com/mia0x75/brolly/util"
+	"github.com/miekg/dns"
+)
+
+type FQDNOnlyResolver struct {
+	configurable[*config.FQDNOnly]
+	NextResolver
+	typed
+}
+
+func NewFQDNOnlyResolver(cfg config.FQDNOnly) *FQDNOnlyResolver {
+	return &FQDNOnlyResolver{
+		configurable: withConfig(&cfg),
+		typed:        withType("fqdn_only"),
+	}
+}
+
+func (r *FQDNOnlyResolver) Resolve(ctx context.Context, request *model.Request) (*model.Response, error) {
+	if r.IsEnabled() {
+		domainFromQuestion := util.ExtractDomain(request.Req.Question[0])
+		if !strings.Contains(domainFromQuestion, ".") {
+			return model.NewResponseWithRcode(request, dns.RcodeNameError, model.ResponseTypeNOTFQDN, "NOTFQDN"), nil
+		}
+	}
+
+	return r.next.Resolve(ctx, request)
+}

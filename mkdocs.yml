@@ -1,0 +1,89 @@
+site_name: brolly
+site_description: brolly Documentation
+theme:
+  name: material
+  features:
+    - navigation.instant
+    - navigation.instant.prefetch
+    - navigation.instant.progress
+    - navigation.tracking
+    - navigation.top
+    - toc.follow
+    - content.code.copy
+    - content.code.annotate
+    - content.tooltips
+    - content.action.edit
+    - search.suggest
+    - search.highlight
+    - search.share
+  palette:
+    # Palette toggle for light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: teal
+      accent: teal
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+
+        # Palette toggle for dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: teal
+      accent: teal
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+extra:
+  version:
+    provider: mike
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/mia0x75/brolly
+repo_url: https://github.com/mia0x75/brolly
+edit_uri: edit/main/docs/
+
+# Local agent notes are not part of the published documentation.
+exclude_docs: |
+  superpowers/
+
+# Snippet partials are appended to other pages instead of being published as
+# standalone pages.
+not_in_nav: |
+  includes/
+
+markdown_extensions:
+  - abbr
+  - attr_list
+  - md_in_html
+  - pymdownx.snippets:
+      base_path: [docs]
+      auto_append:
+        - includes/abbreviations.md
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - pymdownx.highlight
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
+  - pymdownx.keys
+  - admonition
+  - pymdownx.details
+
+nav:
+  - "Welcome": "index.md"
+  - "Configuration": "configuration.md"
+  - "Installation": "installation.md"
+  - "Interfaces": "interfaces.md"
+  - "Network configuration": "network_configuration.md"
+  - "Additional information": "additional_information.md"
+  - "Decisions":
+      - "SQLite driver and release pipeline": "sqlite-driver.md"
