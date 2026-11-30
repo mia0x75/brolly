@@ -126,9 +126,34 @@ When doing so, be careful with the --overwrite flag, since some components may h
 
 The dashboard is a static export served at `/` on Brolly's separate HTTPS management listener (`ports.admin`), with login at `/login/`. It talks to `/api/logs/query` and `/api/stats/...` on the same origin. The public HTTP/HTTPS/HTTP3 DoH listeners do not serve management routes. No environment variables or runtime config are required.
 
-Authentication uses an in-memory, fixed seven-day Bearer session. Keep the token in `sessionStorage` and use `~/lib/auth.ts` for authenticated fetches and centralized 401 handling. `GET /api/login` returns the token held by the page cookie, so a new tab or a restarted browser adopts the existing session. Only a 401 clears the session; transport failures, HTTP server errors and cancelled requests keep it. Do not retry mutations. The Secure, HttpOnly page cookie authenticates page requests only, never API/debug requests, and lives as long as the session. The dashboard guard signs out only when the status requires a token or never answered; the login page must not redirect to itself.
+The dashboard uses a Secure, HttpOnly, SameSite=Strict session cookie named `__Host-brolly_session`, with `Path=/` and no Domain, Expires or Max-Age. Browser restoration may retain session cookies; the server independently enforces a fixed seven-day lifetime. Never put authentication credentials in Web Storage or query-cache results. Use `~/lib/auth.ts` for same-origin Cookie requests and centralized 401 handling.
+
+`POST /api/login` with `X-Brolly-Session: cookie` and `X-Brolly-CSRF: 1` creates the browser session and returns 204 without a credential body. `GET /api/login` returns only the `enabled` and `authenticated` booleans, allowing new tabs to use the shared Cookie without exposing it to JavaScript. Browser API/debug writes require `X-Brolly-CSRF: 1`. Cross-origin management requests, including same-site requests from another origin, are rejected; do not enable CORS without revisiting this CSRF design.
+
+CLI clients keep the existing Bearer login response and Authorization header. Cookie and Bearer sessions are distinct and cannot be exchanged. An explicit Authorization header always selects Bearer validation, with no Cookie fallback on failure. Transport errors, HTTP server errors and cancelled requests keep the current page. Recheck authentication after an API 401 or logout so a late response cannot sign out a newer shared session; never retry mutations. Successful login sends only a non-secret `changed` notification over `BroadcastChannel`, invalidating in-flight status checks in other tabs without storing credentials. Keep logout controls usable when a newer shared session prevents navigation. The dashboard guard uses server authentication state, and the login page must not redirect to itself.
 
 Never commit secrets.
+
+### Content security policy
+
+Production HTML is served with per-page SHA-256 script hashes computed from the
+trusted embedded export at handler initialization. Keep inline event handlers
+and string evaluation out of application code. Do not add `unsafe-inline` or
+`unsafe-eval` to script policy to work around a build or dependency change.
+
+The static layout's `brolly-style-nonce` bootstrap is hash-authorized. Go replaces
+only its `nonce="__BROLLY_STYLE_NONCE__"` attribute with a fresh style-only nonce;
+the script text and serialized component data stay unchanged. The existing
+scroll-lock dependency reads `globalThis.__webpack_nonce__`. Keep this nonce out
+of `script-src`; do not stamp it on arbitrary scripts or styles.
+
+Use application CSS variables for chart colors so generated ChartStyle does not
+emit a different stylesheet per chart ID. Fixed Sonner, Radix viewport and local
+RapiDoc styles have explicit hashes in `server/content_security.go`; their empty
+staging style is authorized separately. Dependency or theme updates require a
+real browser check of login, charts, popovers, selects, scroll lock, toasts and
+API documentation, including CSP violation events and injection rejection.
+Dynamic style attributes remain allowed for positioning and chart geometry.
 
 ## Git Workflow
 

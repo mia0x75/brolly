@@ -46,6 +46,17 @@ export default function RootLayout({
       className={cn(geist.variable, jersey15.variable, "dark", "font-sans")}
       lang="en"
     >
+      <head>
+        <script
+          id="brolly-style-nonce"
+          nonce="__BROLLY_STYLE_NONCE__"
+          suppressHydrationWarning
+          dangerouslySetInnerHTML={{
+            __html:
+              "globalThis.__webpack_nonce__ = document.currentScript.nonce",
+          }}
+        />
+      </head>
       <body>
         <QueryProvider>
           {children}

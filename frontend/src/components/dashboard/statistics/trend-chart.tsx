@@ -64,15 +64,12 @@ const timeRangeConfig: Record<
 const chartConfig = {
   total: {
     label: "Total",
-    color: "var(--chart-1)",
   },
   blocked: {
     label: "Blocked",
-    color: "var(--chart-5-muted)",
   },
   cached: {
     label: "Cached",
-    color: "var(--chart-2)",
   },
 } satisfies ChartConfig;
 
@@ -119,7 +116,7 @@ function InteractiveLegend({
           >
             <div
               className="h-2 w-2 shrink-0 rounded-full"
-              style={{ backgroundColor: config.color }}
+              style={{ backgroundColor: `var(--color-${key})` }}
             />
             <span className="text-xs">{config.label}</span>
           </Button>
@@ -339,7 +336,7 @@ export function TrendChart({ range, onRangeChange }: TrendChartProps) {
         ) : (
           <ChartContainer
             config={chartConfig}
-            className="h-[220px] min-h-[220px] w-full min-w-0 sm:h-[250px]"
+            className="h-[220px] min-h-[220px] w-full min-w-0 [--color-blocked:var(--chart-5-muted)] [--color-cached:var(--chart-2)] [--color-total:var(--chart-1)] sm:h-[250px]"
           >
             <AreaChart
               data={data ?? []}

@@ -56,7 +56,7 @@ func TestUnknownSessionsSkipConfigurationReads(t *testing.T) {
 		assert.Equal(t, http.StatusUnauthorized, authTestRequest(handler, http.MethodGet, "/api/status", token).Code)
 	}
 	assert.Zero(t, reads)
-	service.sessions[sha256.Sum256([]byte(unknown))] = time.Now().Add(time.Hour)
+	service.sessions[sha256.Sum256([]byte(unknown))] = authSession{expiresAt: time.Now().Add(time.Hour)}
 	assert.Equal(t, http.StatusOK, authTestRequest(handler, http.MethodGet, "/api/status", unknown).Code)
 	assert.Equal(t, 1, reads)
 	credentials.Username = "replacement"
@@ -96,7 +96,7 @@ func TestSessionStatusSurvivesAnonymousBudget(t *testing.T) {
 				service := newAuthService(&config.Config{Auth: credentials})
 				service.load = func() (config.Auth, error) { return credentials, nil }
 				token := base64.RawURLEncoding.EncodeToString(make([]byte, sessionTokenSize))
-				service.sessions[sha256.Sum256([]byte(token))] = time.Now().Add(time.Hour)
+				service.sessions[sha256.Sum256([]byte(token))] = authSession{expiresAt: time.Now().Add(time.Hour), browser: true}
 				handler := authTestHandler(service)
 				for i := range globalLoginBurst {
 					request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/login", nil)
@@ -118,12 +118,13 @@ func TestSessionStatusSurvivesAnonymousBudget(t *testing.T) {
 					}
 					require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 					var status struct {
-						Enabled bool   `json:"enabled"`
-						Token   string `json:"token"`
+						Enabled       bool `json:"enabled"`
+						Authenticated bool `json:"authenticated"`
 					}
 					require.NoError(t, json.Unmarshal(response.Body.Bytes(), &status))
 					require.True(t, status.Enabled)
-					require.Equal(t, token, status.Token)
+					require.True(t, status.Authenticated)
+					require.NotContains(t, response.Body.String(), token)
 				}
 				credentials.Username = "MOCK_REPLACEMENT"
 				request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/login", nil)
@@ -132,7 +133,7 @@ func TestSessionStatusSurvivesAnonymousBudget(t *testing.T) {
 				response := httptest.NewRecorder()
 				handler.ServeHTTP(response, request)
 				require.Equal(t, http.StatusOK, response.Code)
-				require.JSONEq(t, `{"enabled":true}`, response.Body.String())
+				require.JSONEq(t, `{"enabled":true,"authenticated":false}`, response.Body.String())
 				response = httptest.NewRecorder()
 				handler.ServeHTTP(response, request)
 				require.Equal(t, http.StatusTooManyRequests, response.Code, "revoked sessions must use the anonymous budget")
@@ -155,7 +156,7 @@ func TestInvalidStatusSessionsUseAnonymousBudget(t *testing.T) {
 				}
 				token := base64.RawURLEncoding.EncodeToString(make([]byte, sessionTokenSize))
 				if expired {
-					service.sessions[sha256.Sum256([]byte(token))] = time.Now().Add(-time.Second)
+					service.sessions[sha256.Sum256([]byte(token))] = authSession{expiresAt: time.Now().Add(-time.Second), browser: true}
 				}
 				for i := range globalLoginBurst + 1 {
 					request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/login", nil)
@@ -165,7 +166,7 @@ func TestInvalidStatusSessionsUseAnonymousBudget(t *testing.T) {
 					service.loginStatus(response, request)
 					if i < globalLoginBurst {
 						require.Equal(t, http.StatusOK, response.Code)
-						require.JSONEq(t, `{"enabled":true}`, response.Body.String())
+						require.JSONEq(t, `{"enabled":true,"authenticated":false}`, response.Body.String())
 					} else {
 						require.Equal(t, http.StatusTooManyRequests, response.Code)
 					}

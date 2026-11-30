@@ -187,10 +187,57 @@ if [[ ! "$TOKEN" =~ ^[A-Za-z0-9_-]{43}$ ]]; then
   fail "management login did not return a valid token"
 fi
 
+COOKIE_JAR="$WORKDIR/cookies"
+# Bash 3.2 misparses the escaped JSON quotes inside a nested test substitution.
+LOGIN_STATUS=$(curl -ksS --max-time 15 "$ADMIN/api/login" \
+  -H 'content-type: application/json' -H 'X-Brolly-Session: cookie' -H 'X-Brolly-CSRF: 1' \
+  --data "{\"username\":\"admin\",\"password\":\"$SMOKE_PASSWORD\"}" \
+  -c "$COOKIE_JAR" -D "$WORKDIR/login-headers" -o "$WORKDIR/login-body" -w '%{http_code}') ||
+  fail "browser login request failed"
+if [ "$LOGIN_STATUS" != 204 ]; then
+  fail "browser login did not create a Cookie session"
+fi
+[ ! -s "$WORKDIR/login-body" ] || fail "browser login exposed a response body"
+COOKIE_HEADER=$(grep -i '^set-cookie:' "$WORKDIR/login-headers" | tr -d '\r')
+for ATTRIBUTE in '__Host-brolly_session=' 'Path=/' 'Secure' 'HttpOnly' 'SameSite=Strict'; do
+  [[ "$COOKIE_HEADER" == *"$ATTRIBUTE"* ]] || fail "browser Cookie is missing $ATTRIBUTE"
+done
+if printf '%s' "$COOKIE_HEADER" | grep -Eqi 'Domain=|Expires=|Max-Age='; then
+  fail "browser Cookie is not a host-only session Cookie"
+fi
+STATUS=$(curl -kfsS --max-time 5 "$ADMIN/api/login" -b "$COOKIE_JAR") || fail "browser status failed"
+if [[ "$STATUS" != *'"enabled":true'* || "$STATUS" != *'"authenticated":true'* || "$STATUS" == *'"token"'* ]]; then
+  fail "browser status did not return authentication booleans without credentials"
+fi
+curl -kfsS --max-time 5 "$API" -b "$COOKIE_JAR" >/dev/null || fail "Cookie API authentication failed"
+if [ "$(curl -ksS --max-time 5 "$ADMIN/api/logout" -X POST -b "$COOKIE_JAR" -o /dev/null -w '%{http_code}')" != 403 ]; then
+  fail "Cookie write without the CSRF header was allowed"
+fi
+if [ "$(curl -ksS --max-time 5 "$API" -b "$COOKIE_JAR" -H 'Authorization: Bearer MOCK_TOKEN' -o /dev/null -w '%{http_code}')" != 401 ]; then
+  fail "invalid Bearer authorization fell back to the Cookie"
+fi
+
 # A placeholder embed can pass the API checks while shipping no usable dashboard.
-curl -kfsS --max-time 5 "$ADMIN/" -H "Authorization: Bearer $TOKEN" -o "$WORKDIR/dashboard.html" ||
+curl -kfsS --max-time 5 "$ADMIN/" -b "$COOKIE_JAR" -D "$WORKDIR/dashboard-headers" -o "$WORKDIR/dashboard.html" ||
   fail "dashboard HTML is missing"
 grep -qi '<html' "$WORKDIR/dashboard.html" || fail "dashboard response is not HTML"
+# The policy must execute, and its per-response style nonce must never authorize scripts.
+CSP=$(sed -n 's/^[Cc]ontent-[Ss]ecurity-[Pp]olicy: //p' "$WORKDIR/dashboard-headers" | tr -d '\r')
+SCRIPT_POLICY=$(printf '%s' "$CSP" | tr ';' '\n' | sed -n 's/^ *script-src //p')
+STYLE_POLICY=$(printf '%s' "$CSP" | tr ';' '\n' | sed -n 's/^ *style-src-elem //p')
+[[ "$SCRIPT_POLICY" == *"'sha256-"* ]] || fail "dashboard scripts have no CSP hashes"
+[[ "$SCRIPT_POLICY" != *unsafe-inline* && "$SCRIPT_POLICY" != *unsafe-eval* && "$SCRIPT_POLICY" != *nonce-* ]] ||
+  fail "dashboard CSP permits untrusted script execution"
+[[ "$CSP" == *"script-src-attr 'none'"* && "$STYLE_POLICY" != *unsafe-inline* ]] ||
+  fail "dashboard CSP permits inline events or arbitrary style elements"
+STYLE_NONCE=$(printf '%s' "$STYLE_POLICY" | sed -n "s/.*'nonce-\([^']*\)'.*/\1/p")
+[ -n "$STYLE_NONCE" ] || fail "dashboard has no runtime style nonce"
+grep -q "nonce=\"$STYLE_NONCE\"" "$WORKDIR/dashboard.html" || fail "dashboard style nonce does not match its CSP"
+curl -kfsS --max-time 5 "$ADMIN/" -b "$COOKIE_JAR" -D "$WORKDIR/dashboard-second-headers" -o /dev/null ||
+  fail "second dashboard request failed"
+if grep -q "nonce-$STYLE_NONCE" "$WORKDIR/dashboard-second-headers"; then
+  fail "dashboard reused its runtime style nonce"
+fi
 grep -oE 'src="/_next/static/[^"<> ]+\.js"' "$WORKDIR/dashboard.html" |
   cut -d '"' -f 2 | sort -u >"$WORKDIR/dashboard-scripts" || fail "dashboard has no JavaScript assets"
 [ -s "$WORKDIR/dashboard-scripts" ] || fail "dashboard has no JavaScript assets"
@@ -243,4 +290,17 @@ if [ "$FOUND" != 1 ]; then
   fail "the query was not written to the SQLite query log"
 fi
 
-echo "smoke-test: OK - dashboard, HTTPS login, listener isolation, public DoH and SQLite query logging"
+if [ "$(curl -ksS --max-time 5 "$ADMIN/api/logout" -X POST -b "$COOKIE_JAR" \
+  -H 'X-Brolly-CSRF: 1' -D "$WORKDIR/logout-headers" -o /dev/null -w '%{http_code}')" != 204 ]; then
+  fail "browser logout failed"
+fi
+if grep -qi '^set-cookie:' "$WORKDIR/logout-headers"; then
+  fail "logout could overwrite a newer browser Cookie"
+fi
+if [ "$(curl -ksS --max-time 5 "$API" -b "$COOKIE_JAR" -o /dev/null -w '%{http_code}')" != 401 ]; then
+  fail "browser logout did not revoke the session"
+fi
+curl -kfsS --max-time 5 "$API" -H "Authorization: Bearer $TOKEN" >/dev/null ||
+  fail "browser logout revoked the independent CLI session"
+
+echo "smoke-test: OK - dashboard CSP, Bearer/Cookie login, CSRF, logout, listener isolation, public DoH and SQLite query logging"

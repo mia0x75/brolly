@@ -24,6 +24,7 @@ export function LogoutButton() {
         description:
           error instanceof Error ? error.message : "Please try again.",
       });
+    } finally {
       setPending(false);
     }
   }

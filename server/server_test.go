@@ -1117,14 +1117,25 @@ var _ = Describe("Running DNS server", func() {
 				Expect(err).Should(Succeed())
 				Expect(certificate).Should(Equal(expected.Certificate[0]))
 			}
-			cookies := loginResponse.Cookies()
+			Expect(loginResponse.Cookies()).Should(BeEmpty())
+			var login authTestLogin
+			Expect(json.NewDecoder(loginResponse.Body).Decode(&login)).Should(Succeed())
+			browserRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, addresses["admin"]+"/api/login",
+				strings.NewReader(`{"username":"admin","password":"`+authTestPassword+`"}`))
+			Expect(err).Should(Succeed())
+			browserRequest.Header.Set("Content-Type", jsonContentType)
+			browserRequest.Header.Set("X-Brolly-Session", "cookie")
+			browserRequest.Header.Set("X-Brolly-Csrf", "1")
+			browserResponse, err := client.Do(browserRequest)
+			Expect(err).Should(Succeed())
+			DeferCleanup(browserResponse.Body.Close)
+			Expect(browserResponse.StatusCode).Should(Equal(http.StatusNoContent))
+			cookies := browserResponse.Cookies()
 			Expect(cookies).Should(HaveLen(1))
 			Expect(cookies[0].Secure).Should(BeTrue())
 			Expect(cookies[0].HttpOnly).Should(BeTrue())
-			var login authTestLogin
-			Expect(json.NewDecoder(loginResponse.Body).Decode(&login)).Should(Succeed())
 			for path, status := range map[string]int{
-				"/": http.StatusOK, "/api/blocking/status": http.StatusUnauthorized, "/debug/pprof/": http.StatusUnauthorized,
+				"/": http.StatusOK, "/api/blocking/status": http.StatusOK, "/debug/pprof/": http.StatusOK,
 			} {
 				req, err := http.NewRequestWithContext(ctx, http.MethodGet, addresses["admin"]+path, nil)
 				Expect(err).Should(Succeed())

@@ -126,17 +126,15 @@ func authTestLoginAttempt(t *testing.T, handler http.Handler, peer, password str
 	return recorder
 }
 
-func authTestSignIn(t *testing.T, handler http.Handler, password string) (authTestLogin, *http.Cookie) {
+func authTestSignIn(t *testing.T, handler http.Handler, password string) authTestLogin {
 	t.Helper()
 	recorder := authTestLoginAttempt(t, handler, "192.0.2.1:1234", password)
 	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
 	var result authTestLogin
 	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &result))
-	response := http.Response{Header: recorder.Header()}
-	cookies := response.Cookies()
-	require.Len(t, cookies, 1)
+	require.Empty(t, recorder.Header().Get("Set-Cookie"))
 
-	return result, cookies[0]
+	return result
 }
 
 //nolint:gocognit // Keep the authentication security cases and their shared password hash fixture together.
@@ -145,26 +143,27 @@ func TestAuthService(t *testing.T) {
 	require.NoError(t, err)
 	credentials := config.Auth{Username: "admin", PasswordHash: hash}
 
-	t.Run("login and Bearer versus page cookie", func(t *testing.T) {
+	t.Run("CLI login and independent browser cookie", func(t *testing.T) {
 		service := newAuthService(&config.Config{Auth: credentials})
 		handler := authTestHandler(service)
 		status := authTestRequest(handler, http.MethodGet, "/api/login", "")
-		assert.JSONEq(t, `{"enabled":true}`, status.Body.String())
+		assert.JSONEq(t, `{"enabled":true,"authenticated":false}`, status.Body.String())
 		assert.Equal(t, "no-store", status.Header().Get("Cache-Control"))
 		before := time.Now()
-		login, cookie := authTestSignIn(t, handler, authTestPassword)
+		login := authTestSignIn(t, handler, authTestPassword)
+		cookie := authTestBrowserSignIn(t, handler)
 		random, err := base64.RawURLEncoding.DecodeString(login.Token)
 		require.NoError(t, err)
 		assert.Len(t, random, sessionTokenSize)
 		assert.WithinDuration(t, before.Add(7*24*time.Hour), login.ExpiresAt, 5*time.Second)
 		assert.Equal(t, pageCookieName, cookie.Name)
-		assert.Equal(t, login.Token, cookie.Value)
+		assert.NotEqual(t, login.Token, cookie.Value)
 		assert.Equal(t, "/", cookie.Path)
 		assert.True(t, cookie.HttpOnly)
 		assert.Equal(t, http.SameSiteStrictMode, cookie.SameSite)
 		assert.True(t, cookie.Secure)
-		assert.Equal(t, int(sessionTTL.Seconds()), cookie.MaxAge,
-			"the page cookie must outlive a browser restart for the session lifetime")
+		assert.Zero(t, cookie.MaxAge)
+		assert.True(t, cookie.Expires.IsZero())
 		for _, path := range []string{"/", "/docs/config.schema.json", "/api/status", "/debug/pprof", "/metrics"} {
 			t.Run(path, func(t *testing.T) {
 				assert.Equal(t, http.StatusOK, authTestRequest(handler, http.MethodGet, path, login.Token).Code)
@@ -177,18 +176,14 @@ func TestAuthService(t *testing.T) {
 				request.AddCookie(cookie)
 				recorder := httptest.NewRecorder()
 				handler.ServeHTTP(recorder, request)
-				if isManagementAPI(path) {
-					assert.Equal(t, http.StatusUnauthorized, recorder.Code, "API and debug must never accept cookies")
-				} else {
-					assert.Equal(t, http.StatusOK, recorder.Code)
-				}
+				assert.Equal(t, http.StatusOK, recorder.Code)
 			})
 		}
 	})
 
-	t.Run("status hands the page session to a new tab", func(t *testing.T) {
+	t.Run("status authenticates a new tab without exporting the session", func(t *testing.T) {
 		handler := authTestHandler(newAuthService(&config.Config{Auth: credentials}))
-		login, cookie := authTestSignIn(t, handler, authTestPassword)
+		cookie := authTestBrowserSignIn(t, handler)
 
 		status := func(cookie *http.Cookie) *httptest.ResponseRecorder {
 			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/login", nil)
@@ -201,17 +196,17 @@ func TestAuthService(t *testing.T) {
 			return recorder
 		}
 
-		assert.JSONEq(t, `{"enabled":true,"token":"`+login.Token+`"}`, status(cookie).Body.String())
+		assert.JSONEq(t, `{"enabled":true,"authenticated":true}`, status(cookie).Body.String())
 
 		forged := *cookie
 		forged.Value = "not-a-session-token"
-		assert.JSONEq(t, `{"enabled":true}`, status(&forged).Body.String())
-		assert.JSONEq(t, `{"enabled":true}`, status(nil).Body.String())
+		assert.JSONEq(t, `{"enabled":true,"authenticated":false}`, status(&forged).Body.String())
+		assert.JSONEq(t, `{"enabled":true,"authenticated":false}`, status(nil).Body.String())
 
 		require.Equal(t, http.StatusNoContent,
-			authTestRequest(handler, http.MethodPost, "/api/logout", login.Token).Code)
-		assert.JSONEq(t, `{"enabled":true}`, status(cookie).Body.String(),
-			"a revoked session must not be handed to a new tab")
+			authTestBrowserRequest(t, handler, http.MethodPost, "/api/logout", cookie).Code)
+		assert.JSONEq(t, `{"enabled":true,"authenticated":false}`, status(cookie).Body.String(),
+			"a revoked session must not authenticate a new tab")
 	})
 
 	t.Run("anonymous whitelist and traversal", func(t *testing.T) {
@@ -296,7 +291,7 @@ func TestAuthService(t *testing.T) {
 
 	t.Run("Bearer parsing and no query token", func(t *testing.T) {
 		handler := authTestHandler(newAuthService(&config.Config{Auth: credentials}))
-		login, _ := authTestSignIn(t, handler, authTestPassword)
+		login := authTestSignIn(t, handler, authTestPassword)
 		for _, tc := range []struct {
 			name    string
 			headers []string
@@ -326,27 +321,17 @@ func TestAuthService(t *testing.T) {
 		}
 	})
 
-	t.Run("logout and restart revoke the same navigation session", func(t *testing.T) {
+	t.Run("logout and restart revoke Bearer sessions", func(t *testing.T) {
 		cfg := &config.Config{Auth: credentials}
 		handler := authTestHandler(newAuthService(cfg))
-		first, cookie := authTestSignIn(t, handler, authTestPassword)
-		second, _ := authTestSignIn(t, handler, authTestPassword)
+		first := authTestSignIn(t, handler, authTestPassword)
+		second := authTestSignIn(t, handler, authTestPassword)
 		assert.NotEqual(t, first.Token, second.Token)
 		result := authTestRequest(handler, http.MethodPost, "/api/logout", first.Token)
 		assert.Equal(t, http.StatusNoContent, result.Code)
 		assert.Empty(t, result.Header().Get("Set-Cookie"))
 		assert.Equal(t, http.StatusUnauthorized, authTestRequest(handler, http.MethodGet, "/api/status", first.Token).Code)
 		assert.Equal(t, http.StatusOK, authTestRequest(handler, http.MethodGet, "/api/status", second.Token).Code)
-		request := httptest.NewRequestWithContext(
-			t.Context(),
-			http.MethodGet,
-			"/",
-			nil,
-		)
-		request.AddCookie(cookie)
-		recorder := httptest.NewRecorder()
-		handler.ServeHTTP(recorder, request)
-		assert.Equal(t, http.StatusSeeOther, recorder.Code)
 		restarted := authTestHandler(newAuthService(cfg))
 		assert.Equal(t, http.StatusUnauthorized, authTestRequest(restarted, http.MethodGet, "/api/status", second.Token).Code)
 	})
@@ -354,9 +339,11 @@ func TestAuthService(t *testing.T) {
 	t.Run("fixed seven day expiry never slides", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			handler := authTestHandler(newAuthService(&config.Config{Auth: credentials}))
-			login, cookie := authTestSignIn(t, handler, authTestPassword)
+			login := authTestSignIn(t, handler, authTestPassword)
+			cookie := authTestBrowserSignIn(t, handler)
 			time.Sleep(24 * time.Hour)
 			assert.Equal(t, http.StatusOK, authTestRequest(handler, http.MethodGet, "/api/status", login.Token).Code)
+			assert.Equal(t, http.StatusOK, authTestBrowserRequest(t, handler, http.MethodGet, "/api/status", cookie).Code)
 			time.Sleep(time.Until(login.ExpiresAt) - time.Nanosecond)
 			assert.Equal(t, http.StatusOK, authTestRequest(handler, http.MethodGet, "/api/status", login.Token).Code)
 			time.Sleep(time.Nanosecond)
@@ -380,7 +367,8 @@ func TestAuthService(t *testing.T) {
 		cfg, err := config.LoadConfig(path, true)
 		require.NoError(t, err)
 		handler := authTestHandler(newAuthService(cfg))
-		login, cookie := authTestSignIn(t, handler, authTestPassword)
+		login := authTestSignIn(t, handler, authTestPassword)
+		cookie := authTestBrowserSignIn(t, handler)
 		newHash, err := auth.HashPassword([]byte("replacement-secret"))
 		require.NoError(t, err)
 		require.NoError(t, config.SetAuth(path, config.Auth{Username: "admin", PasswordHash: newHash}))
@@ -406,7 +394,7 @@ func TestAuthService(t *testing.T) {
 		recorder = httptest.NewRecorder()
 		handler.ServeHTTP(recorder, request)
 		assert.Equal(t, http.StatusUnauthorized, recorder.Code)
-		fresh, _ := authTestSignIn(t, handler, "replacement-secret")
+		fresh := authTestSignIn(t, handler, "replacement-secret")
 		assert.Equal(t, http.StatusOK, authTestRequest(handler, http.MethodGet, "/api/status", fresh.Token).Code)
 	})
 
@@ -432,7 +420,7 @@ func TestAuthService(t *testing.T) {
 				cfg, err := config.LoadConfig(path, true)
 				require.NoError(t, err)
 				handler := authTestHandler(newAuthService(cfg))
-				login, _ := authTestSignIn(t, handler, authTestPassword)
+				login := authTestSignIn(t, handler, authTestPassword)
 				if tc.remove {
 					require.NoError(t, os.Remove(path))
 				} else {
@@ -478,11 +466,11 @@ func TestAuthService(t *testing.T) {
 	t.Run("disabled loopback authentication can be enabled live", func(t *testing.T) {
 		cfg := &config.Config{}
 		handler := authTestHandler(newAuthService(cfg))
-		assert.JSONEq(t, `{"enabled":false}`, authTestRequest(handler, http.MethodGet, "/api/login", "").Body.String())
+		assert.JSONEq(t, `{"enabled":false,"authenticated":false}`, authTestRequest(handler, http.MethodGet, "/api/login", "").Body.String())
 		assert.Equal(t, http.StatusOK, authTestRequest(handler, http.MethodGet, "/api/status", "").Code)
 		cfg.Auth = credentials
 		assert.Equal(t, http.StatusUnauthorized, authTestRequest(handler, http.MethodGet, "/api/status", "").Code)
-		assert.JSONEq(t, `{"enabled":true}`, authTestRequest(handler, http.MethodGet, "/api/login", "").Body.String())
+		assert.JSONEq(t, `{"enabled":true,"authenticated":false}`, authTestRequest(handler, http.MethodGet, "/api/login", "").Body.String())
 	})
 
 	t.Run("login rate limit is per client", func(t *testing.T) {
@@ -568,7 +556,7 @@ func TestAuthService(t *testing.T) {
 	t.Run("bounded sessions and expiry cleanup", func(t *testing.T) {
 		service := newAuthService(&config.Config{Auth: credentials})
 		for i := range maxSessions {
-			service.sessions[sha256.Sum256([]byte{byte(i)})] = time.Now().Add(time.Hour)
+			service.sessions[sha256.Sum256([]byte{byte(i)})] = authSession{expiresAt: time.Now().Add(time.Hour)}
 		}
 		handler := authTestHandler(service)
 		body := `{"username":"admin","password":"` + authTestPassword + `"}`
@@ -583,8 +571,8 @@ func TestAuthService(t *testing.T) {
 		handler.ServeHTTP(recorder, request)
 		assert.Equal(t, http.StatusTooManyRequests, recorder.Code)
 		assert.Empty(t, recorder.Header().Get("Set-Cookie"))
-		service.sessions[sha256.Sum256([]byte{0})] = time.Now().Add(-time.Second)
-		login, _ := authTestSignIn(t, handler, authTestPassword)
+		service.sessions[sha256.Sum256([]byte{0})] = authSession{expiresAt: time.Now().Add(-time.Second)}
+		login := authTestSignIn(t, handler, authTestPassword)
 		assert.Equal(t, http.StatusOK, authTestRequest(handler, http.MethodGet, "/api/status", login.Token).Code)
 	})
 }
@@ -698,7 +686,7 @@ func TestLoginConfigReadBudget(t *testing.T) {
 				}}
 				service := newAuthService(cfg)
 				handler := authTestHandler(service)
-				login, _ := authTestSignIn(t, handler, authTestPassword)
+				login := authTestSignIn(t, handler, authTestPassword)
 				time.Sleep(time.Minute)
 				reads := 0
 				service.load = func() (config.Auth, error) {
@@ -789,11 +777,7 @@ func TestTrustedLoginIPs(t *testing.T) {
 				_, handler := newHandler(t)
 				response := authTestLoginAttempt(t, handler, tc.peer, tc.password)
 				require.Equal(t, tc.status, response.Code, response.Body.String())
-				if tc.status == http.StatusOK {
-					assert.NotEmpty(t, response.Header().Get("Set-Cookie"))
-				} else {
-					assert.Empty(t, response.Header().Get("Set-Cookie"))
-				}
+				assert.Empty(t, response.Header().Get("Set-Cookie"))
 			})
 		})
 	}

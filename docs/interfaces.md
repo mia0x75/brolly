@@ -22,28 +22,75 @@ Configure the single administrator with `brolly auth --username admin`
 `https://<brolly-host>:<admin-port>/login/` to log in; the dashboard is at `/`
 on the same HTTPS origin. Use a trusted certificate matching this hostname/IP.
 
-`GET /api/login` returns `{"enabled":true}` or `{"enabled":false}` without
-authentication. When the request carries a valid page cookie it also returns that
-session's `token`, so a second tab or a restarted browser continues the same
-session. `POST /api/login` accepts `application/json` with `username` and
-`password`, and returns `token` and `expiresAt`. Wrong usernames and passwords
-both return `401 invalid credentials`.
+`GET /api/login` returns `enabled` and `authenticated` booleans without
+exporting any credential. `authenticated` indicates a valid browser Cookie
+session; it is false without one, including when authentication is disabled.
 
-Include `Authorization: Bearer <token>` on all other API and debug requests.
-`POST /api/logout` revokes the current token and returns
-`204`. Tokens expire seven days after login without renewal, and all tokens are
-invalidated by a password reset or server restart. Cookies authenticate pages
-only; the dashboard keeps its API token in `sessionStorage` and clears it before
-returning to `/login/` on a `401`. Transport failures, HTTP server errors and
-cancelled requests keep the session: a network blip does not sign the
-administrator out, and a regenerated self-signed certificate surfaces as a
-connection error telling the user to reload. Cross-origin management requests are rejected with `403`.
-An unreadable or invalid auth configuration fails closed with `503`.
+`POST /api/login` accepts `application/json` with `username` and `password`.
+CLI clients keep the default response: `200` with `token` and `expiresAt`.
+Use `Authorization: Bearer <token>` for subsequent API and debug requests.
+This login does not set a browser Cookie. Wrong usernames and passwords both
+return `401 invalid credentials`.
 
-Logout revokes only the request's session, and the dashboard clears its local token only if it still belongs to that request. Logout and expired-page responses leave the shared page cookie unchanged, so a late response cannot overwrite a newer login in another tab. A revoked session's cookie no longer authenticates requests; the next login replaces it, or it expires on its own.
+The dashboard uses the same login endpoint with `X-Brolly-Session: cookie`
+and `X-Brolly-CSRF: 1`. Success returns `204` and sets
+`__Host-brolly_session` with Secure, HttpOnly, SameSite=Strict and Path=/;
+Domain, Expires and Max-Age are absent. The browser automatically sends this
+Cookie for page, API and debug requests. The UI never receives or stores the
+session secret. New tabs share the browser session. Session restoration may
+preserve the Cookie, so closing a browser is not a guaranteed logout.
+
+Cookie-authenticated API/debug writes require `X-Brolly-CSRF: 1`; GET, HEAD
+and OPTIONS are read-only. This fixed custom header, strict Origin/Fetch
+Metadata validation, and the absence of CORS authorization prevent cross-origin
+form submissions from acting as authenticated browser writes. Same-site requests
+from a different origin are also rejected. An explicit Authorization header
+selects Bearer validation; an invalid header never falls back to a Cookie.
+Cookie session secrets cannot be used as Bearer tokens or exchanged for them.
+
+`POST /api/logout` revokes only the request's session and returns `204`.
+Both session types expire seven days after login without renewal; a password
+reset or server restart invalidates all sessions. Logout and expired-page
+responses leave the shared Cookie unchanged so a late response cannot overwrite
+a newer login in another tab. A revoked Cookie no longer authenticates requests.
+
+The UI rechecks the current shared session after an API `401` or logout rather
+than discarding a newer login. Successful login broadcasts a non-secret change
+notification to other tabs, invalidating status checks still in flight.
+Transport failures, HTTP server errors and
+cancelled requests do not sign the administrator out; mutations are never
+automatically retried. Cross-origin management requests and missing browser
+write headers return `403`. Unreadable or invalid auth configuration fails
+closed with `503`. HttpOnly prevents direct script access to the credential;
+active same-origin XSS can still issue requests and read application data.
 
 Authentication can be disabled only for explicit loopback management binds,
 with a startup warning. Public DoH remains unauthenticated and separate.
+
+### Dashboard content security policy
+
+The management listener enforces CSP for the dashboard, login, error pages and
+local API documentation. Scripts allow same-origin files and SHA-256 hashes of
+trusted inline code; `unsafe-inline`, `unsafe-eval` and inline event handlers
+are not permitted. The file handler computes page-specific hashes once from the
+embedded HTML during initialization. Rebuild the dashboard and Go binary after
+changing those assets; no Node server or separate hash manifest is required.
+
+Style elements allow same-origin files, trusted content hashes and, on dashboard
+pages, a fresh response-specific nonce. A hash-authorized bootstrap supplies
+that nonce to the existing scroll-lock dependency, whose stylesheet depends on
+the device's scrollbar width. This nonce authorizes styles only, never scripts.
+Only its explicit attribute placeholder in trusted embedded HTML is substituted;
+script contents and other attributes are unchanged. Fixed Sonner, Radix Select
+and RapiDoc styles have pinned hashes in `server/content_security.go`. Recheck
+their browser behavior when updating dependencies or the documentation theme.
+
+`style-src-attr 'unsafe-inline'` is retained for measured component positioning,
+chart dimensions and animations. It does not permit arbitrary `<style>` elements
+or scripts. Fonts and API connections remain same-origin; API documentation does
+not fetch external fonts. CSP reduces injection risk, but does not replace input
+validation, output escaping or the existing Cookie and CSRF controls. JavaScript
+that already executes with the application's authority can still make requests.
 
 ### Common endpoints
 
@@ -56,9 +103,9 @@ progress in the error message.
 
 | Method | Path                  | Purpose                                              |
 | ------ | --------------------- | ---------------------------------------------------- |
-| GET    | `/api/login`            | Check whether authentication is enabled.           |
-| POST   | `/api/login`            | Create a seven-day administrator session.          |
-| POST   | `/api/logout`           | Revoke the current Bearer session.                 |
+| GET    | `/api/login`            | Read authentication and browser-session status.    |
+| POST   | `/api/login`            | Create a Bearer or browser Cookie session.         |
+| POST   | `/api/logout`           | Revoke the current authenticated session.          |
 | POST   | `/api/blocking/enable`  | Enable blocking globally.                          |
 | POST   | `/api/blocking/disable` | Disable blocking globally (optional `duration`, `groups` query params). |
 | GET    | `/api/blocking/status`  | Return current blocking status as JSON.            |

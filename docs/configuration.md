@@ -180,14 +180,20 @@ Only the socket peer IP is used; `X-Forwarded-For`, `X-Real-IP` and `Forwarded`
 headers are ignored. Do not trust a shared proxy IP or a network containing
 untrusted clients: all such clients would share the exemption.
 
-Tokens exist only in memory and expire exactly seven days after login, without
-renewal. Restarting the server invalidates every token. The dashboard keeps its
-Bearer token in `sessionStorage`; a Secure, HttpOnly, SameSite=Strict page cookie
-containing the same token authenticates page requests only and is kept for the
-same seven days, so a restarted browser can continue the session. `GET /api/login`
-hands that token to a new tab once the cookie has authenticated it. API and debug
-requests accept Bearer tokens, not cookies. See [Interfaces](interfaces.md) for
-login, logout and CLI usage.
+Sessions are stored in server memory and expire exactly seven days after login,
+without renewal. Restarting the server invalidates every session. The dashboard
+uses a Secure, HttpOnly, SameSite=Strict Cookie named `__Host-brolly_session`
+for page, API and debug requests. It has Path=/ and no Domain, Expires or Max-Age.
+Browsers may restore session cookies after restarting; server-side expiration
+and logout remain authoritative. The UI does not receive or store authentication
+secrets, and `GET /api/login` returns only authentication-status booleans.
+
+The CLI retains Bearer tokens from the default `POST /api/login` response.
+Browser login uses the same endpoint with `X-Brolly-Session: cookie` and
+`X-Brolly-CSRF: 1`, returning 204 and a Cookie instead of a token body.
+Cookie-authenticated writes require the CSRF header. The two credential types
+cannot be exchanged; invalid explicit Bearer authorization never falls back to
+a Cookie. See [Interfaces](interfaces.md) for login, logout and CLI usage.
 
 !!! warning "TLS and container mounts"
 

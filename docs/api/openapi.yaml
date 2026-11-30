@@ -7,16 +7,21 @@ info:
 
     Served only over HTTPS on ports.admin. The public HTTP, HTTPS and HTTP/3
     DoH listeners do not expose this API. When authentication is enabled,
-    every operation except GET/POST /login requires an Authorization: Bearer
-    token obtained from POST /login. Cookies authenticate pages only, not API
-    or debug requests. Tokens expire seven days after login without renewal;
+    every operation except GET/POST /login requires a Bearer or browser Cookie
+    session. POST /login returns a Bearer token by default. With the headers
+    X-Brolly-Session: cookie and X-Brolly-CSRF: 1, it instead sets an HttpOnly
+    session Cookie and returns 204 without a credential body. Browser API/debug
+    writes require X-Brolly-CSRF: 1. Explicit Authorization never falls back
+    to Cookie authentication, and the credential types cannot be exchanged.
+    Sessions expire seven days after login without renewal;
     logout revokes the current session, while a password reset or restart
     invalidates all sessions. Authentication may be disabled only on explicit
     loopback management addresses.
 
 
-    Protected operations return 401 for missing, expired or invalid tokens.
-    Cross-origin management requests return 403, and unavailable or invalid
+    Protected operations return 401 for missing, expired or invalid sessions.
+    Cross-origin management requests and Cookie writes without the CSRF header
+    return 403, and unavailable or invalid
     authentication configuration returns 503.
 
 
@@ -34,6 +39,7 @@ servers:
   - url: /api
 security:
   - bearerAuth: []
+  - browserSession: []
 paths:
   /login:
     get:
@@ -41,7 +47,7 @@ paths:
       tags:
         - auth
       security: []
-      summary: Check whether administrator authentication is enabled
+      summary: Read authentication and browser-session status without exporting credentials
       responses:
         '200':
           description: Authentication status
@@ -52,8 +58,12 @@ paths:
                 properties:
                   enabled:
                     type: boolean
+                  authenticated:
+                    type: boolean
+                    description: Whether the request carries a valid browser session Cookie
                 required:
                   - enabled
+                  - authenticated
         '403':
           $ref: '#/components/responses/ForbiddenOrigin'
         '503':
@@ -68,6 +78,24 @@ paths:
         Accepts a JSON body up to 8 KiB. Invalid usernames and passwords both
         return 401 invalid credentials. Login attempts are rate-limited and
         at most 128 sessions can be active. The token is opaque, not a JWT.
+        Without X-Brolly-Session, the existing Bearer response is returned
+        and no Cookie is set. Cookie mode requires X-Brolly-CSRF: 1 and
+        creates a distinct browser session without exposing its secret.
+      parameters:
+        - name: X-Brolly-Session
+          in: header
+          required: false
+          description: Omit for CLI Bearer login; use cookie for browser login
+          schema:
+            type: string
+            enum: [cookie]
+        - name: X-Brolly-CSRF
+          in: header
+          required: false
+          description: Required with value 1 for Cookie login and Cookie-authenticated writes
+          schema:
+            type: string
+            enum: ['1']
       requestBody:
         required: true
         content:
@@ -89,14 +117,6 @@ paths:
       responses:
         '200':
           description: Session created; the token expires in exactly seven days
-          headers:
-            Set-Cookie:
-              description: >-
-                brolly_page_session contains the same token, with Path=/,
-                Secure, HttpOnly and SameSite=Strict. It is a browser-session
-                cookie and is not accepted for API or debug authentication.
-              schema:
-                type: string
           content:
             application/json:
               schema:
@@ -111,8 +131,18 @@ paths:
                 required:
                   - token
                   - expiresAt
+        '204':
+          description: Browser session created; no authentication credential is returned in the body
+          headers:
+            Set-Cookie:
+              description: >-
+                __Host-brolly_session uses Secure, HttpOnly, SameSite=Strict
+                and Path=/, without Domain, Expires or Max-Age. Browser session
+                restoration may retain this Cookie; the server enforces expiry.
+              schema:
+                type: string
         '400':
-          description: Invalid JSON, unknown fields, multiple values or an oversized body
+          description: Invalid JSON, unknown fields, multiple values, an oversized body or an unsupported or repeated session-mode header
         '401':
           $ref: '#/components/responses/InvalidCredentials'
         '403':
@@ -128,15 +158,10 @@ paths:
       operationId: logout
       tags:
         - auth
-      summary: Revoke the current Bearer session
+      summary: Revoke the current Bearer or browser Cookie session
       responses:
         '204':
-          description: Session revoked and page cookie cleared
-          headers:
-            Set-Cookie:
-              description: Clears brolly_page_session with the same secure cookie attributes
-              schema:
-                type: string
+          description: Session revoked; no Set-Cookie header is sent so a late response preserves a newer login
         '401':
           $ref: '#/components/responses/InvalidCredentials'
         '403':
@@ -686,6 +711,11 @@ components:
       type: http
       scheme: bearer
       description: In-memory opaque token returned by POST /login; expires after seven days
+    browserSession:
+      type: apiKey
+      in: cookie
+      name: __Host-brolly_session
+      description: HttpOnly browser session; Cookie-authenticated writes also require X-Brolly-CSRF with value 1
   responses:
     InvalidCredentials:
       description: Missing, expired or invalid credentials

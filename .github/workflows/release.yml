@@ -333,6 +333,7 @@ jobs:
         if: matrix.os != 'linux' || matrix.arch == 'amd64'
         shell: bash
         run: |
+          SMOKE_TEST_BASH="$BASH" python3 scripts/test-smoke-login.py
           bash "${{ github.workspace }}/scripts/smoke-test.sh" \
             "${{ github.workspace }}/${{ matrix.distdir }}/${{ matrix.bindir }}/${{ matrix.binary }}"
 

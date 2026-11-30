@@ -1,4 +1,19 @@
-const TOKEN_KEY = "brolly_token";
+let sessionVersion = 0;
+let sessionChanges: BroadcastChannel | undefined;
+
+function currentSessionVersion(): number {
+  if (
+    typeof window !== "undefined" &&
+    !sessionChanges &&
+    typeof window.BroadcastChannel === "function"
+  ) {
+    sessionChanges = new window.BroadcastChannel("brolly-session");
+    sessionChanges.onmessage = ({ data }: MessageEvent<unknown>) => {
+      if (data === "changed") sessionVersion++;
+    };
+  }
+  return sessionVersion;
+}
 
 export class UnauthorizedError extends Error {
   constructor() {
@@ -7,30 +22,20 @@ export class UnauthorizedError extends Error {
   }
 }
 
-function readToken(): string | null {
-  if (typeof window === "undefined") return null;
-  return window.sessionStorage.getItem(TOKEN_KEY);
-}
-
-export function requiresLogin(enabled: boolean): boolean {
-  return enabled && !readToken();
-}
-
 /**
- * Sign out only on a definite answer: authentication enabled without a token,
+ * Sign out only on a definite answer: authentication enabled without a session,
  * or no status at all because the check failed. A failed background refresh
  * keeps the last answer, so a network blip does not end a valid session.
  */
 export function shouldSignOut(
-  status: { enabled: boolean } | undefined,
+  status: { enabled: boolean; authenticated: boolean } | undefined,
   statusFailed: boolean,
 ): boolean {
-  return status ? requiresLogin(status.enabled) : statusFailed;
+  return status ? status.enabled && !status.authenticated : statusFailed;
 }
 
 export function redirectToLogin(): void {
   if (typeof window === "undefined") return;
-  window.sessionStorage.removeItem(TOKEN_KEY);
   const path = window.location.pathname;
   if (path !== "/login" && !path.startsWith("/login/")) {
     window.location.replace("/login/");
@@ -42,8 +47,13 @@ export async function apiFetch(
   options: RequestInit = {},
 ): Promise<Response> {
   const headers = new Headers(options.headers);
-  const token = readToken();
-  if (token) headers.set("Authorization", `Bearer ${token}`);
+  if (
+    !["GET", "HEAD", "OPTIONS"].includes(
+      (options.method ?? "GET").toUpperCase(),
+    )
+  )
+    headers.set("X-Brolly-CSRF", "1");
+  const version = currentSessionVersion();
   let response: Response;
   try {
     response = await fetch(url, {
@@ -60,7 +70,12 @@ export async function apiFetch(
     );
   }
   if (response.status === 401) {
-    if (token === readToken()) redirectToLogin();
+    if (version === sessionVersion) {
+      // Another tab may have replaced the shared cookie after this request began.
+      const status = await fetchAuthStatus().catch(() => undefined);
+      if (version === sessionVersion && status && shouldSignOut(status, false))
+        redirectToLogin();
+    }
     throw new UnauthorizedError();
   }
   if (!response.ok) {
@@ -85,45 +100,48 @@ export async function fetchAuthStatus(): Promise<{
   enabled: boolean;
   authenticated: boolean;
 }> {
-  const token = readToken();
+  const version = currentSessionVersion();
   try {
-    const response = await fetch("/api/login", { cache: "no-store" });
+    const response = await fetch("/api/login", {
+      cache: "no-store",
+      credentials: "same-origin",
+    });
     // Recheck the current session instead of publishing a previous session's status.
-    if (token !== readToken()) return fetchAuthStatus();
+    if (version !== sessionVersion) return fetchAuthStatus();
     if (response.status === 401) {
       redirectToLogin();
       throw new UnauthorizedError();
     }
     if (!response.ok) throw new Error("Unable to check authentication status.");
     const data: unknown = await response.json();
-    if (token !== readToken()) return fetchAuthStatus();
+    if (version !== sessionVersion) return fetchAuthStatus();
     if (
       typeof data !== "object" ||
       data === null ||
       !("enabled" in data) ||
-      typeof data.enabled !== "boolean"
+      typeof data.enabled !== "boolean" ||
+      !("authenticated" in data) ||
+      typeof data.authenticated !== "boolean"
     ) {
       throw new Error("Invalid authentication status response.");
     }
-    // A page load is authenticated by the HttpOnly cookie, so a new tab or a
-    // restarted browser can continue the session the server still holds.
-    const pageToken =
-      "token" in data && typeof data.token === "string" ? data.token : "";
-    if (pageToken) {
-      window.sessionStorage.setItem(TOKEN_KEY, pageToken);
-    }
-    return { enabled: data.enabled, authenticated: Boolean(pageToken) };
+    return { enabled: data.enabled, authenticated: data.authenticated };
   } catch (error) {
-    if (!(error instanceof UnauthorizedError) && token !== readToken())
+    if (!(error instanceof UnauthorizedError) && version !== sessionVersion)
       return fetchAuthStatus();
     throw error;
   }
 }
 
 export async function login(username: string, password: string): Promise<void> {
+  currentSessionVersion();
   const response = await fetch("/api/login", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      "X-Brolly-Session": "cookie",
+      "X-Brolly-CSRF": "1",
+    },
     body: JSON.stringify({ username, password }),
     cache: "no-store",
     credentials: "same-origin",
@@ -134,21 +152,16 @@ export async function login(username: string, password: string): Promise<void> {
   }
   if (!response.ok)
     throw new Error("Sign-in is unavailable. Please try again.");
-  const data: unknown = await response.json();
-  if (
-    typeof data !== "object" ||
-    data === null ||
-    !("token" in data) ||
-    typeof data.token !== "string" ||
-    !data.token
-  ) {
-    throw new Error("Invalid sign-in response.");
-  }
-  window.sessionStorage.setItem(TOKEN_KEY, data.token);
+  if (response.status !== 204) throw new Error("Invalid sign-in response.");
+  sessionVersion++;
+  sessionChanges?.postMessage("changed");
 }
 
 export async function logout(): Promise<void> {
-  const token = readToken();
+  const version = currentSessionVersion();
   await apiFetch("/api/logout", { method: "POST" });
-  if (token === readToken()) redirectToLogin();
+  if (version !== sessionVersion) return;
+  const status = await fetchAuthStatus();
+  if (version === sessionVersion && shouldSignOut(status, false))
+    redirectToLogin();
 }

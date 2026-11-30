@@ -28,7 +28,6 @@ test("footer shows the running version, release links, and unavailable states", 
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  browser.sessionStorage.setItem("brolly_token", "MOCK_TOKEN");
   const cases = [
     {
       name: "release",
@@ -75,10 +74,8 @@ test("footer shows the running version, release links, and unavailable states", 
       globalThis.fetch = async (input, init) => {
         requested = true;
         assert.equal(String(input), "/api/version");
-        assert.equal(
-          new Headers(init?.headers).get("Authorization"),
-          "Bearer MOCK_TOKEN",
-        );
+        assert.equal(new Headers(init?.headers).has("Authorization"), false);
+        assert.equal(init?.credentials, "same-origin");
         return Response.json(entry.payload, { status: entry.status ?? 200 });
       };
       await act(async () =>

@@ -21,8 +21,10 @@ func TestLogoutDoesNotChangeSharedPageCookie(t *testing.T) {
 			handler := authTestHandler(newAuthService(&config.Config{
 				Auth: config.Auth{Username: "admin", PasswordHash: hash},
 			}))
-			first, firstCookie := authTestSignIn(t, handler, authTestPassword)
-			second, secondCookie := authTestSignIn(t, handler, authTestPassword)
+			first := authTestSignIn(t, handler, authTestPassword)
+			firstCookie := &http.Cookie{Name: pageCookieName, Value: first.Token}
+			second := authTestSignIn(t, handler, authTestPassword)
+			secondCookie := authTestBrowserSignIn(t, handler)
 			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/logout", nil)
 			request.Header.Set("Authorization", "Bearer "+first.Token)
 			switch cookieSession {
@@ -52,15 +54,15 @@ func TestLateLogoutResponsePreservesNewPageCookie(t *testing.T) {
 	handler := authTestHandler(newAuthService(&config.Config{
 		Auth: config.Auth{Username: "admin", PasswordHash: hash},
 	}))
-	first, firstCookie := authTestSignIn(t, handler, authTestPassword)
+	firstCookie := authTestBrowserSignIn(t, handler)
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/logout", nil)
-	request.Header.Set("Authorization", "Bearer "+first.Token)
+	request.Header.Set("X-Brolly-Csrf", "1")
 	request.AddCookie(firstCookie)
 	logoutResponse := httptest.NewRecorder()
 	handler.ServeHTTP(logoutResponse, request)
 	require.Equal(t, http.StatusNoContent, logoutResponse.Code)
 
-	second, secondCookie := authTestSignIn(t, handler, authTestPassword)
+	secondCookie := authTestBrowserSignIn(t, handler)
 	jar, err := cookiejar.New(nil)
 	require.NoError(t, err)
 	origin := &url.URL{Scheme: "https", Host: "management.example"}
@@ -75,7 +77,8 @@ func TestLateLogoutResponsePreservesNewPageCookie(t *testing.T) {
 	}
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, status)
-	assert.JSONEq(t, `{"enabled":true,"token":"`+second.Token+`"}`, recorder.Body.String())
+	assert.JSONEq(t, `{"enabled":true,"authenticated":true}`, recorder.Body.String())
+	assert.Equal(t, http.StatusOK, authTestBrowserRequest(t, handler, http.MethodGet, "/api/status", secondCookie).Code)
 }
 
 func TestLateExpiredPageResponsePreservesNewPageCookie(t *testing.T) {
@@ -84,9 +87,9 @@ func TestLateExpiredPageResponsePreservesNewPageCookie(t *testing.T) {
 	handler := authTestHandler(newAuthService(&config.Config{
 		Auth: config.Auth{Username: "admin", PasswordHash: hash},
 	}))
-	first, firstCookie := authTestSignIn(t, handler, authTestPassword)
+	firstCookie := authTestBrowserSignIn(t, handler)
 	require.Equal(t, http.StatusNoContent,
-		authTestRequest(handler, http.MethodPost, "/api/logout", first.Token).Code)
+		authTestBrowserRequest(t, handler, http.MethodPost, "/api/logout", firstCookie).Code)
 
 	page := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	page.AddCookie(firstCookie)
@@ -94,7 +97,7 @@ func TestLateExpiredPageResponsePreservesNewPageCookie(t *testing.T) {
 	handler.ServeHTTP(pageResponse, page)
 	require.Equal(t, http.StatusSeeOther, pageResponse.Code)
 
-	second, secondCookie := authTestSignIn(t, handler, authTestPassword)
+	secondCookie := authTestBrowserSignIn(t, handler)
 	jar, err := cookiejar.New(nil)
 	require.NoError(t, err)
 	origin := &url.URL{Scheme: "https", Host: "management.example"}
@@ -109,5 +112,6 @@ func TestLateExpiredPageResponsePreservesNewPageCookie(t *testing.T) {
 	}
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, status)
-	assert.JSONEq(t, `{"enabled":true,"token":"`+second.Token+`"}`, recorder.Body.String())
+	assert.JSONEq(t, `{"enabled":true,"authenticated":true}`, recorder.Body.String())
+	assert.Equal(t, http.StatusOK, authTestBrowserRequest(t, handler, http.MethodGet, "/api/status", secondCookie).Code)
 }

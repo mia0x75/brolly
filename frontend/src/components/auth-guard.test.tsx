@@ -11,16 +11,26 @@ const loadingDashboard =
   '<main class="container mx-auto max-w-5xl px-4 py-6 sm:py-8"><p class="sr-only" role="status">Loading dashboard…</p></main>';
 
 for (const scenario of [
-  { name: "loading", enabled: undefined, token: null, visible: false },
+  { name: "loading", enabled: undefined, authenticated: false, visible: false },
   {
     name: "refreshing",
     enabled: undefined,
-    token: "test-token",
+    authenticated: true,
     visible: false,
   },
-  { name: "unauthenticated", enabled: true, token: null, visible: false },
-  { name: "signed in", enabled: true, token: "test-token", visible: true },
-  { name: "loopback without auth", enabled: false, token: null, visible: true },
+  {
+    name: "unauthenticated",
+    enabled: true,
+    authenticated: false,
+    visible: false,
+  },
+  { name: "signed in", enabled: true, authenticated: true, visible: true },
+  {
+    name: "loopback without auth",
+    enabled: false,
+    authenticated: false,
+    visible: true,
+  },
 ]) {
   test(`dashboard guard: ${scenario.name}`, () => {
     const originalWindow = Object.getOwnPropertyDescriptor(
@@ -29,11 +39,14 @@ for (const scenario of [
     );
     Object.defineProperty(globalThis, "window", {
       configurable: true,
-      value: { sessionStorage: { getItem: () => scenario.token } },
+      value: {},
     });
     const client = new QueryClient();
     if (scenario.enabled !== undefined) {
-      client.setQueryData(["authentication"], { enabled: scenario.enabled });
+      client.setQueryData(["authentication"], {
+        enabled: scenario.enabled,
+        authenticated: scenario.authenticated,
+      });
     }
     try {
       const html = renderToStaticMarkup(
@@ -64,7 +77,6 @@ test("old API and initial status 401s do not sign out a newer login", async () =
   const globals = {
     window: {
       document: window.document,
-      sessionStorage: window.sessionStorage,
       location: {
         pathname: "/",
         replace: (path: string) => redirects.push(path),
@@ -93,16 +105,15 @@ test("old API and initial status 401s do not sign out a newer login", async () =
   const oldStatus = Promise.withResolvers<Response>();
   const oldAPI = Promise.withResolvers<Response>();
   let statusRequests = 0;
-  window.sessionStorage.setItem("brolly_token", "old-token");
   globalThis.fetch = async (input, options) => {
     if (options?.method === "POST") {
-      return Response.json({ token: "new-token" });
+      return new Response(null, { status: 204 });
     }
     if (String(input) === "/api/stats") return oldAPI.promise;
     assert.equal(String(input), "/api/login");
     return ++statusRequests === 1
       ? oldStatus.promise
-      : Response.json({ enabled: true, token: "new-token" });
+      : Response.json({ enabled: true, authenticated: true });
   };
   try {
     await act(async () => {
@@ -124,7 +135,7 @@ test("old API and initial status 401s do not sign out a newer login", async () =
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     assert.equal(container.textContent, "Protected dashboard");
-    assert.equal(window.sessionStorage.getItem("brolly_token"), "new-token");
+    assert.equal(window.sessionStorage.length, 0);
     assert.deepEqual(redirects, []);
     assert.deepEqual(client.getQueryData(["authentication"]), {
       enabled: true,
@@ -146,7 +157,7 @@ for (const scenario of [
   { name: "without an answer", data: undefined, visible: false },
   {
     name: "after a background failure",
-    data: { enabled: true },
+    data: { enabled: true, authenticated: true },
     visible: true,
   },
 ]) {
@@ -157,14 +168,14 @@ for (const scenario of [
     );
     Object.defineProperty(globalThis, "window", {
       configurable: true,
-      value: { sessionStorage: { getItem: () => "test-token" } },
+      value: {},
     });
     const client = new QueryClient({
       defaultOptions: { queries: { retryOnMount: false } },
     });
     const query = client.getQueryCache().build(client, {
       queryKey: ["authentication"],
-      queryFn: async () => ({ enabled: true }),
+      queryFn: async () => ({ enabled: true, authenticated: true }),
       retry: false,
     });
     query.setState({

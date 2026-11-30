@@ -13,7 +13,10 @@ for (const status of ["loading", "failed", "enabled"] as const) {
       defaultOptions: { queries: { retryOnMount: false } },
     });
     if (status === "enabled") {
-      client.setQueryData(["authentication"], { enabled: true });
+      client.setQueryData(["authentication"], {
+        enabled: true,
+        authenticated: false,
+      });
     }
     if (status === "failed") {
       const query = client.getQueryCache().build(client, {
@@ -49,18 +52,26 @@ for (const status of ["loading", "failed", "enabled"] as const) {
 
 for (const scenario of [
   {
-    name: "a valid page cookie",
-    body: { enabled: true, token: "MOCK_TOKEN" },
+    name: "a valid browser cookie",
+    body: { enabled: true, authenticated: true },
     redirect: true,
   },
-  { name: "no page session", body: { enabled: true }, redirect: false },
+  {
+    name: "no browser session",
+    body: { enabled: true, authenticated: false },
+    redirect: false,
+  },
   {
     name: "a stale stored token without a page session",
-    body: { enabled: true },
+    body: { enabled: true, authenticated: false },
     initialToken: "MOCK_STALE_TOKEN",
     redirect: false,
   },
-  { name: "disabled authentication", body: { enabled: false }, redirect: true },
+  {
+    name: "disabled authentication",
+    body: { enabled: false, authenticated: false },
+    redirect: true,
+  },
 ]) {
   test(`the login page handles ${scenario.name} without a redirect loop`, async () => {
     const browser = new Window({ url: "https://localhost/login/" });
@@ -115,9 +126,7 @@ for (const scenario of [
       assert.deepEqual(redirects, scenario.redirect ? ["/"] : []);
       assert.equal(
         browser.sessionStorage.getItem("brolly_token"),
-        "token" in scenario.body
-          ? scenario.body.token
-          : (scenario.initialToken ?? null),
+        scenario.initialToken ?? null,
       );
     } finally {
       await act(async () => root.unmount());

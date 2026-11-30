@@ -31,14 +31,19 @@ const (
 	globalLoginBurst = 20
 	loginReadBurst   = 2 * globalLoginBurst
 	maxLoginClients  = 1024
-	pageCookieName   = "brolly_page_session"
+	pageCookieName   = "__Host-brolly_session"
 )
+
+type authSession struct {
+	expiresAt time.Time
+	browser   bool
+}
 
 type authService struct {
 	mu                sync.Mutex
 	credentials       config.Auth
 	load              func() (config.Auth, error)
-	sessions          map[[sha256.Size]byte]time.Time
+	sessions          map[[sha256.Size]byte]authSession
 	loginLimit        loginLimiters
 	globalLoginLimit  *rate.Limiter
 	loginReadLimit    *rate.Limiter
@@ -91,7 +96,7 @@ func newAuthService(cfg *config.Config) *authService {
 	return &authService{
 		credentials:       cfg.Auth,
 		load:              cfg.ReadAuth,
-		sessions:          make(map[[sha256.Size]byte]time.Time),
+		sessions:          make(map[[sha256.Size]byte]authSession),
 		loginLimit:        loginLimiters{buckets: make(map[string]*rate.Limiter)},
 		globalLoginLimit:  rate.NewLimiter(rate.Every(time.Second), globalLoginBurst),
 		loginReadLimit:    rate.NewLimiter(rate.Every(time.Second), loginReadBurst),
@@ -130,13 +135,14 @@ func (a *authService) current() (config.Auth, error) {
 	return a.currentLocked()
 }
 
-func (a *authService) validSession(token string) (bool, error) {
+func (a *authService) validSession(token string, browser bool) (bool, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
 	key := sha256.Sum256([]byte(token))
 	if a.credentials.IsEnabled() {
-		if _, known := a.sessions[key]; !known || len(token) != base64.RawURLEncoding.EncodedLen(sessionTokenSize) {
+		if session, known := a.sessions[key]; !known || session.browser != browser ||
+			len(token) != base64.RawURLEncoding.EncodedLen(sessionTokenSize) {
 			return false, nil
 		}
 	}
@@ -152,8 +158,8 @@ func (a *authService) validSession(token string) (bool, error) {
 		return false, nil
 	}
 
-	expiresAt, ok := a.sessions[key]
-	if !ok || !time.Now().Before(expiresAt) {
+	session, ok := a.sessions[key]
+	if !ok || session.browser != browser || !time.Now().Before(session.expiresAt) {
 		delete(a.sessions, key)
 
 		return false, nil
@@ -165,8 +171,7 @@ func (a *authService) validSession(token string) (bool, error) {
 func (a *authService) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; "+
-			"style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		w.Header().Set("Content-Security-Policy", contentSecurityPolicy)
 		if !sameOrigin(r) {
 			http.Error(w, "cross-origin management requests are not allowed", http.StatusForbidden)
 
@@ -178,14 +183,9 @@ func (a *authService) middleware(next http.Handler) http.Handler {
 			return
 		}
 
-		token := bearerToken(r)
+		token, browser := requestSession(r)
 		isAPI := isManagementAPI(r.URL.Path)
-		if !isAPI && token == "" {
-			if cookie, err := r.Cookie(pageCookieName); err == nil {
-				token = cookie.Value
-			}
-		}
-		valid, err := a.validSession(token)
+		valid, err := a.validSession(token, browser)
 		if err != nil {
 			logger().ErrorContext(r.Context(), "authentication configuration unavailable", "error", err)
 			http.Error(w, "authentication unavailable", http.StatusServiceUnavailable)
@@ -200,6 +200,11 @@ func (a *authService) middleware(next http.Handler) http.Handler {
 				w.Header().Set("WWW-Authenticate", "Bearer")
 				http.Error(w, "invalid credentials", http.StatusUnauthorized)
 			}
+
+			return
+		}
+		if browser && token != "" && isAPI && !validBrowserRequest(r) {
+			http.Error(w, "missing browser request header", http.StatusForbidden)
 
 			return
 		}
@@ -240,8 +245,39 @@ func bearerToken(r *http.Request) string {
 	return token
 }
 
+func requestSession(r *http.Request) (token string, browser bool) {
+	if len(r.Header.Values("Authorization")) != 0 {
+		return bearerToken(r), false
+	}
+	found := false
+	for _, cookie := range r.Cookies() {
+		if cookie.Name == pageCookieName {
+			if found {
+				return "", true
+			}
+			found = true
+			token = cookie.Value
+		}
+	}
+
+	return token, true
+}
+
+func validBrowserRequest(r *http.Request) bool {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
+		return true
+	}
+	// Cross-origin forms cannot set this header; CORS never authorizes management requests.
+	values := r.Header.Values("X-Brolly-Csrf")
+
+	return len(values) == 1 && values[0] == "1"
+}
+
 func sameOrigin(r *http.Request) bool {
-	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+	if site := r.Header.Get("Sec-Fetch-Site"); site == "cross-site" || site == "same-site" {
+		return false
+	}
+	if len(r.Header.Values("Origin")) > 1 {
 		return false
 	}
 	origin := r.Header.Get("Origin")
@@ -259,20 +295,18 @@ func sameOrigin(r *http.Request) bool {
 
 func setPageCookie(w http.ResponseWriter, token string) {
 	http.SetCookie(w, &http.Cookie{
-		Name: pageCookieName, Value: token, Path: "/", MaxAge: int(sessionTTL.Seconds()),
+		Name: pageCookieName, Value: token, Path: "/",
 		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
 	})
 }
 
 func (a *authService) loginStatus(w http.ResponseWriter, r *http.Request) {
-	var token string
-	if cookie, err := r.Cookie(pageCookieName); err == nil {
-		token = cookie.Value
-	}
+	token, browser := requestSession(r)
 	// Only a live server-side session can bypass the anonymous configuration-read budget.
 	a.mu.Lock()
-	expiresAt := a.sessions[sha256.Sum256([]byte(token))]
-	known := len(token) == base64.RawURLEncoding.EncodedLen(sessionTokenSize) && time.Now().Before(expiresAt)
+	session := a.sessions[sha256.Sum256([]byte(token))]
+	known := browser && session.browser && len(token) == base64.RawURLEncoding.EncodedLen(sessionTokenSize) &&
+		time.Now().Before(session.expiresAt)
 	a.mu.Unlock()
 	if !a.statusLimit.allow(clientKey(r)) || (!known && !a.globalStatusLimit.Allow()) {
 		w.Header().Set("Retry-After", "1")
@@ -287,20 +321,38 @@ func (a *authService) loginStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	status := struct {
-		Enabled bool   `json:"enabled"`
-		Token   string `json:"token,omitempty"`
+		Enabled       bool `json:"enabled"`
+		Authenticated bool `json:"authenticated"`
 	}{Enabled: credentials.IsEnabled()}
-	// A page request is authenticated by the HttpOnly cookie, so a new tab or a
-	// restarted browser can pick up the session the server still holds.
 	if status.Enabled && known {
-		if valid, err := a.validSession(token); err == nil && valid {
-			status.Token = token
+		valid, err := a.validSession(token, true)
+		if err != nil {
+			http.Error(w, "authentication unavailable", http.StatusServiceUnavailable)
+
+			return
 		}
+		status.Authenticated = valid
 	}
 	writeJSON(w, status)
 }
 
 func (a *authService) login(w http.ResponseWriter, r *http.Request) {
+	mode := r.Header.Values("X-Brolly-Session")
+	if len(mode) > 1 || (len(mode) == 1 && mode[0] != "cookie") {
+		http.Error(w, "invalid session mode", http.StatusBadRequest)
+
+		return
+	}
+	browser := len(mode) == 1
+	if browser && !validBrowserRequest(r) {
+		http.Error(w, "missing browser request header", http.StatusForbidden)
+
+		return
+	}
+	a.authenticate(w, r, browser)
+}
+
+func (a *authService) authenticate(w http.ResponseWriter, r *http.Request, browser bool) {
 	client := clientKey(r)
 	if !a.loginLimit.allow(client) {
 		w.Header().Set("Retry-After", "1")
@@ -364,22 +416,28 @@ func (a *authService) login(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
-	a.startSession(w, credentials)
+	a.startSession(w, credentials, browser)
 }
 
-func (a *authService) startSession(w http.ResponseWriter, credentials config.Auth) {
+func (a *authService) startSession(w http.ResponseWriter, credentials config.Auth, browser bool) {
 	a.mu.Lock()
 	current, err := a.currentLocked()
 	credentialsChanged := current.Username != credentials.Username || current.PasswordHash != credentials.PasswordHash
-	if err != nil || credentialsChanged {
+	if err != nil {
+		a.mu.Unlock()
+		http.Error(w, "authentication unavailable", http.StatusServiceUnavailable)
+
+		return
+	}
+	if credentialsChanged {
 		a.mu.Unlock()
 		http.Error(w, "invalid credentials", http.StatusUnauthorized)
 
 		return
 	}
 	now := time.Now()
-	for key, expiresAt := range a.sessions {
-		if !now.Before(expiresAt) {
+	for key, session := range a.sessions {
+		if !now.Before(session.expiresAt) {
 			delete(a.sessions, key)
 		}
 	}
@@ -398,9 +456,14 @@ func (a *authService) startSession(w http.ResponseWriter, credentials config.Aut
 	}
 	token := base64.RawURLEncoding.EncodeToString(random[:])
 	expiresAt := now.Add(sessionTTL)
-	a.sessions[sha256.Sum256([]byte(token))] = expiresAt
+	a.sessions[sha256.Sum256([]byte(token))] = authSession{expiresAt: expiresAt, browser: browser}
 	a.mu.Unlock()
-	setPageCookie(w, token)
+	if browser {
+		setPageCookie(w, token)
+		w.WriteHeader(http.StatusNoContent)
+
+		return
+	}
 	writeJSON(w, struct {
 		Token     string    `json:"token"`
 		ExpiresAt time.Time `json:"expiresAt"`
@@ -408,8 +471,9 @@ func (a *authService) startSession(w http.ResponseWriter, credentials config.Aut
 }
 
 func (a *authService) logout(w http.ResponseWriter, r *http.Request) {
+	token, _ := requestSession(r)
 	a.mu.Lock()
-	delete(a.sessions, sha256.Sum256([]byte(bearerToken(r))))
+	delete(a.sessions, sha256.Sum256([]byte(token)))
 	a.mu.Unlock()
 	// A delayed logout response must not clear a newer login's shared cookie.
 	w.WriteHeader(http.StatusNoContent)

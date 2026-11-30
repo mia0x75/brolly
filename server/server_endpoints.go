@@ -323,7 +323,8 @@ func configureStaticAssetsHandler(router *chi.Mux) {
 	assets, err := web.Assets()
 	util.FatalOnError("unable to load static asset files", err)
 
-	fs := http.FileServer(http.FS(assets))
+	fs, err := newSecureFileServer(assets)
+	util.FatalOnError("unable to initialize static content security policy", err)
 	router.Handle("/static/*", http.StripPrefix("/static/", fs))
 }
 
@@ -331,7 +332,8 @@ func configureDashboardHandler(router *chi.Mux) {
 	fsys, err := web.DashboardFS()
 	util.FatalOnError("unable to load embedded dashboard files", err)
 
-	dashboardFS := http.FileServer(http.FS(fsys))
+	dashboardFS, err := newSecureFileServer(fsys)
+	util.FatalOnError("unable to initialize dashboard content security policy", err)
 
 	router.Handle("/*", dashboardFS)
 }

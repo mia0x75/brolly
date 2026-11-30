@@ -73,6 +73,11 @@ test("failed trend requests show an error and retry recovers", async () => {
     await act(async () => retry.click());
     await waitFor(() => client.getQueryState(key)?.status === "success");
     assert.equal(container.querySelector('[role="alert"]'), null);
+    assert.equal(
+      container.querySelector("[data-chart] style") !== null,
+      false,
+      "chart colors must work without injecting a runtime stylesheet",
+    );
   } finally {
     await act(async () => root.unmount());
     client.clear();

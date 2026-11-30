@@ -15,8 +15,9 @@ is not available on Windows.
 [pprof](https://golang.org/pkg/net/http/pprof/) is disabled by default. Enable
 `debug.pprof: true` to serve `/debug/pprof/` on the HTTPS management listener
 (`ports.admin`). It is never served on public HTTP, HTTPS or HTTP/3 DoH.
-When authentication is enabled, profiling requests require a Bearer token;
-the dashboard's page cookie is not accepted.
+When authentication is enabled, profiling requests accept a CLI Bearer token
+or a browser session Cookie. Cookie-authenticated writes also require
+`X-Brolly-CSRF: 1`; the CLI Bearer example remains unchanged.
 
 ```sh
 curl https://<brolly-host>:<admin-port>/debug/pprof/ \
