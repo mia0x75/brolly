@@ -68,6 +68,9 @@ func TestDashboardMetricsHandlers(t *testing.T) {
 	t.Run("charts can be filtered by client", func(t *testing.T) {
 		testDashboardChartClientFilter(t, fixture)
 	})
+	t.Run("30d charts aggregate hourly rows without losing counts", func(t *testing.T) {
+		testDashboardChartFourHourBuckets(t, fixture)
+	})
 	t.Run("query type breakdown uses the day metric", func(t *testing.T) {
 		testDashboardQueryTypes(t, fixture)
 	})
@@ -403,11 +406,12 @@ func testDashboardChartDensities(t *testing.T, _ dashboardFixture) {
 		window string
 		points int
 		total  uint64
+		step   time.Duration
 	}{
-		{window: "1h", points: 60, total: 77},
-		{window: "24h", points: 144, total: 77},
-		{window: "7d", points: 168, total: 77},
-		{window: "30d", points: 720, total: 77},
+		{window: "1h", points: 60, total: 77, step: time.Minute},
+		{window: "24h", points: 144, total: 77, step: 10 * time.Minute},
+		{window: "7d", points: 168, total: 77, step: time.Hour},
+		{window: "30d", points: 180, total: 77, step: 4 * time.Hour},
 	}
 
 	for _, tc := range cases {
@@ -420,6 +424,16 @@ func testDashboardChartDensities(t *testing.T, _ dashboardFixture) {
 
 		if len(entries) != tc.points {
 			t.Fatalf("%s returned %d points, want %d", tc.window, len(entries), tc.points)
+		}
+		for i, entry := range entries {
+			bucket, err := time.Parse(time.RFC3339, entry.Time)
+			require.NoError(t, err)
+			require.True(t, bucket.Equal(bucket.Truncate(tc.step)), "unaligned bucket: %s", entry.Time)
+			if i > 0 {
+				previous, err := time.Parse(time.RFC3339, entries[i-1].Time)
+				require.NoError(t, err)
+				require.Equal(t, tc.step, bucket.Sub(previous))
+			}
 		}
 
 		// The newest bucket carries the fixture data.
@@ -474,6 +488,50 @@ func testDashboardChartClientFilter(t *testing.T, _ dashboardFixture) {
 			t.Fatalf("point %d is not empty: %+v", i, entry)
 		}
 	}
+}
+
+func testDashboardChartFourHourBuckets(t *testing.T, fixture dashboardFixture) {
+	t.Helper()
+
+	start := time.Unix(fixture.hourBucket, 0).Truncate(4 * time.Hour).Add(-8 * time.Hour)
+	deltas := []storage.MetricsDelta{
+		{Total: 2, Blocked: 1, Cached: 1, TotalLatencyMs: 20},
+		{Total: 4, Blocked: 1, Cached: 2, TotalLatencyMs: 80},
+		{Total: 6, Blocked: 1, Cached: 3, TotalLatencyMs: 180},
+		{Total: 8, Blocked: 1, Cached: 4, TotalLatencyMs: 320},
+		{Total: 9, Blocked: 2, Cached: 3, TotalLatencyMs: 450},
+	}
+	inputs := make([]storage.MetricInput, 0, len(deltas))
+	for i, delta := range deltas {
+		inputs = append(inputs, storage.MetricInput{
+			Dimension: storage.DimensionClient, Granularity: storage.GranularityHour,
+			Entity: "four-hour-client", BucketStart: start.Add(time.Duration(i) * time.Hour).Unix(),
+			Delta: delta,
+		})
+	}
+	batch, err := storage.NewBatch()
+	require.NoError(t, err)
+	require.NoError(t, storage.UpsertMetrics(batch, inputs))
+	require.NoError(t, storage.CommitBatch(batch))
+
+	var entries []TrendEntry
+	response := apiRequest(t, http.MethodGet, "/api/stats/hourly_trend?range=30d&client=four-hour-client", &entries)
+	require.Equal(t, http.StatusOK, response.Code)
+	require.Len(t, entries, 180)
+	var populated []TrendEntry
+	for _, entry := range entries {
+		if entry.Total > 0 {
+			populated = append(populated, entry)
+		} else {
+			require.Zero(t, entry.Blocked)
+			require.Zero(t, entry.Cached)
+			require.Zero(t, entry.AverageLatency)
+		}
+	}
+	require.Equal(t, []TrendEntry{
+		{Time: start.Format(time.RFC3339), Total: 20, Blocked: 4, Cached: 10, AverageLatency: 30},
+		{Time: start.Add(4 * time.Hour).Format(time.RFC3339), Total: 9, Blocked: 2, Cached: 3, AverageLatency: 50},
+	}, populated)
 }
 
 // testDashboardQueryTypes covers the "query type breakdown uses the day metric" scenario.

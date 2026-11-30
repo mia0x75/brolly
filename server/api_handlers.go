@@ -222,8 +222,9 @@ const (
 	trendPointsOneHour   = 60
 	trendPoints24Hours   = 144
 	trendPoints7Days     = 168
-	trendPoints30Days    = 720
+	trendPoints30Days    = 180
 	trendStep24Hours     = 10 * time.Minute
+	trendStep30Days      = 4 * time.Hour
 	trendGranularityHour = storage.GranularityHour
 )
 
@@ -244,7 +245,7 @@ func trendSpecFor(window string) trendSpec {
 	case window30Days:
 		return trendSpec{
 			granularity: trendGranularityHour,
-			step:        time.Hour,
+			step:        trendStep30Days,
 			points:      trendPoints30Days,
 		}
 	default: // 24h
@@ -261,7 +262,7 @@ func trendSpecFor(window string) trendSpec {
 //   - 1h: 60 one-minute points
 //   - 24h: 144 ten-minute points
 //   - 7d: 168 hourly points
-//   - 30d: 720 hourly points
+//   - 30d: 180 four-hour points
 func handleHourlyTrend(w http.ResponseWriter, r *http.Request) {
 	window := normalizeWindow(
 		queryString(r, "range"),
