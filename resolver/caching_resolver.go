@@ -303,6 +303,16 @@ func (r *CachingResolver) setTTLInCachedResponse(resp *dns.Msg, ttl time.Duratio
 
 // isRequestCacheable returns true if the request should be cached
 func (r *CachingResolver) isRequestCacheable(request *model.Request) bool {
+	// The shared key represents IN answers; unsigned cache fills cannot serve DNSSEC records.
+	for _, question := range request.Req.Question {
+		if question.Qclass != dns.ClassINET {
+			return false
+		}
+	}
+	if opt := request.Req.IsEdns0(); opt != nil && opt.Do() && !r.prefetchDO {
+		return false
+	}
+
 	// don't cache response if name ends with any exclution
 	if questionsMatchAnyExcludedElement(request.Req.Question, r.compiledExclusions) {
 		return false
