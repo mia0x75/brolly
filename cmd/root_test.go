@@ -4,7 +4,9 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 
+	"github.com/mia0x75/brolly/api"
 	"github.com/mia0x75/brolly/config"
 	"github.com/mia0x75/brolly/log"
 
@@ -41,8 +43,9 @@ var _ = Describe("root command", func() {
 
 	When("Config provided", func() {
 		var (
-			tmpDir  *TmpFolder
-			tmpFile *TmpFile
+			tmpDir        *TmpFolder
+			tmpFile       *TmpFile
+			dohOnlyConfig *TmpFile
 		)
 
 		BeforeEach(func() {
@@ -63,13 +66,39 @@ var _ = Describe("root command", func() {
 				"      - ads",
 				"port: 5333",
 			)
+			dohOnlyConfig = tmpDir.CreateStringFile("config_without_admin",
+				"upstreams:", "  groups:", "    default:", "      - 1.1.1.1",
+				"ports:", "  http: 4000",
+			)
+		})
+
+		It("rejects API commands when ports.admin is not configured", func() {
+			keepGlobals()
+			command := NewRootCommand()
+			command.SetArgs([]string{"refresh", "--config", dohOnlyConfig.Path})
+
+			Expect(command.Execute()).Should(MatchError("ports.admin is not configured"))
+		})
+
+		It("allows an explicit API address without ports.admin", func() {
+			keepGlobals()
+			command := NewRootCommand()
+			server := testHTTPAPIServer(func(http.ResponseWriter, *http.Request) {})
+			DeferCleanup(server.Close)
+			command.SetArgs([]string{
+				"refresh", "--config", dohOnlyConfig.Path,
+				"--apiHost", apiHost, "--apiPort", strconv.Itoa(int(apiPort)),
+			})
+
+			Expect(command.Execute()).Should(Succeed())
 		})
 
 		It("should accept old env var", func() {
 			os.Setenv(configFileEnvVarOld, tmpFile.Path)
 			DeferCleanup(func() { os.Unsetenv(configFileEnvVarOld) })
 
-			Expect(initConfig()).Should(Succeed())
+			_, err := initConfig()
+			Expect(err).Should(Succeed())
 
 			Expect(configPath).Should(Equal(tmpFile.Path))
 		})
@@ -78,7 +107,8 @@ var _ = Describe("root command", func() {
 			os.Setenv(configFileEnvVar, tmpFile.Path)
 			DeferCleanup(func() { os.Unsetenv(configFileEnvVar) })
 
-			Expect(initConfig()).Should(Succeed())
+			_, err := initConfig()
+			Expect(err).Should(Succeed())
 
 			Expect(configPath).Should(Equal(tmpFile.Path))
 		})
@@ -98,43 +128,62 @@ var _ = Describe("root command", func() {
 
 			configPath = syslogConfig.Path
 
-			Expect(initConfig()).Should(Succeed())
+			_, err := initConfig()
+			Expect(err).Should(Succeed())
 			logCfg := commandLogConfig(&config.Config{Log: log.Config{Target: log.TargetTypeSyslog}})
 			Expect(logCfg.Target).Should(Equal(log.TargetTypeStdout))
 		})
 
-		It("should handle config with HTTP port", func() {
-			configWithHTTP := tmpDir.CreateStringFile("config_with_http",
+		It("should handle config with management port", func() {
+			configWithAdmin := tmpDir.CreateStringFile("config_with_admin",
 				"upstreams:",
 				"  groups:",
 				"    default:",
 				"      - 1.1.1.1",
 				"ports:",
-				"  http:",
+				"  admin:",
 				"    - 127.0.0.1:8080",
 			)
 
-			configPath = configWithHTTP.Path
+			configPath = configWithAdmin.Path
 
-			Expect(initConfig()).Should(Succeed())
+			_, err := initConfig()
+			Expect(err).Should(Succeed())
 			Expect(apiHost).Should(Equal("127.0.0.1"))
 			Expect(apiPort).Should(Equal(uint16(8080)))
 		})
 
-		It("should handle config with invalid HTTP port", func() {
-			configWithInvalidHTTP := tmpDir.CreateStringFile("config_with_invalid_http",
+		DescribeTable("explicit management flags override configuration", func(flags []string, expectedURL string) {
+			configWithAdmin := tmpDir.CreateStringFile("config_with_admin",
+				"upstreams:", "  groups:", "    default:", "      - 1.1.1.1",
+				"ports:", "  admin: 127.0.0.1:8080",
+			)
+			command := NewRootCommand()
+			Expect(command.ParseFlags(append([]string{"--config", configWithAdmin.Path}, flags...))).Should(Succeed())
+			Expect(initConfigPreRun(command, nil)).Should(Succeed())
+			Expect(apiURL()).Should(Equal(expectedURL))
+		},
+			Entry("defaults use config", []string{}, "https://127.0.0.1:8080/api"),
+			Entry("certificate hostname", []string{"--apiHost", "admin.example"}, "https://admin.example:8080/api"),
+			Entry("explicit default hostname", []string{"--apiHost", "localhost"}, "https://localhost:8080/api"),
+			Entry("explicit port", []string{"--apiPort", "8443"}, "https://127.0.0.1:8443/api"),
+			Entry("both flags", []string{"--apiHost", "admin.example", "--apiPort", "8443"}, "https://admin.example:8443/api"),
+		)
+
+		It("should handle config with invalid management port", func() {
+			configWithInvalidAdmin := tmpDir.CreateStringFile("config_with_invalid_admin",
 				"upstreams:",
 				"  groups:",
 				"    default:",
 				"      - 1.1.1.1",
 				"ports:",
-				"  http:",
+				"  admin:",
 				"    - 127.0.0.1:invalid",
 			)
 
-			configPath = configWithInvalidHTTP.Path
+			configPath = configWithInvalidAdmin.Path
 
-			err := initConfig()
+			_, err := initConfig()
 			Expect(err).Should(HaveOccurred())
 			Expect(err.Error()).Should(ContainSubstring("can't convert port"))
 		})
@@ -146,7 +195,7 @@ var _ = Describe("root command", func() {
 			apiPort = defaultPort
 
 			url := apiURL()
-			Expect(url).Should(Equal("http://localhost:4000/api"))
+			Expect(url).Should(Equal("https://localhost:4000/api"))
 		})
 
 		It("should return correct URL with custom values", func() {
@@ -154,8 +203,49 @@ var _ = Describe("root command", func() {
 			apiPort = 8080
 
 			url := apiURL()
-			Expect(url).Should(Equal("http://127.0.0.1:8080/api"))
+			Expect(url).Should(Equal("https://127.0.0.1:8080/api"))
 		})
+	})
+
+	DescribeTable("HTTPS management clients share Bearer authorization", func(token, expected string) {
+		GinkgoT().Setenv("BROLLY_API_TOKEN", token)
+		requests := make(chan *http.Request, 2)
+		ts := testHTTPAPIServer(func(w http.ResponseWriter, r *http.Request) {
+			defer GinkgoRecover()
+			requests <- r
+			writeTestJSON(w, api.ApiBlockingStatus{Enabled: true})
+		})
+		DeferCleanup(ts.Close)
+		client, err := newAPIClient()
+		Expect(err).Should(Succeed())
+		response, err := client.BlockingStatusWithResponse(GinkgoT().Context())
+		Expect(err).Should(Succeed())
+		Expect(response.StatusCode()).Should(Equal(http.StatusOK))
+		var summary statsSummary
+		Expect(getJSON(GinkgoT().Context(), "/api/stats/summary", nil, &summary)).Should(Succeed())
+		for range 2 {
+			request := <-requests
+			Expect(request.TLS).ShouldNot(BeNil())
+			Expect(request.Header.Get("Authorization")).Should(Equal(expected))
+		}
+	}, Entry("with a token", "test-only-token", "Bearer test-only-token"), Entry("without a token", "", ""))
+
+	It("does not skip management certificate verification", func() {
+		ts := testHTTPAPIServer(func(_ http.ResponseWriter, _ *http.Request) {
+			defer GinkgoRecover()
+			Fail("an untrusted TLS connection must not reach the API")
+		})
+		DeferCleanup(ts.Close)
+		transport := &http.Transport{}
+		DeferCleanup(transport.CloseIdleConnections)
+		http.DefaultTransport = transport
+		client, err := newAPIClient()
+		Expect(err).Should(Succeed())
+		_, err = client.BlockingStatusWithResponse(GinkgoT().Context())
+		Expect(err).Should(MatchError(ContainSubstring("certificate signed by unknown authority")))
+		var summary statsSummary
+		Expect(getJSON(GinkgoT().Context(), "/api/stats/summary", nil, &summary)).Should(
+			MatchError(ContainSubstring("certificate signed by unknown authority")))
 	})
 
 	Describe("printOkOrError function", func() {
@@ -201,7 +291,7 @@ var _ = Describe("root command", func() {
 
 			expectedCmds := []string{
 				"refresh", "query", "version", "serve",
-				"blocking", "lists", "healthcheck", "cache", "validate",
+				"blocking", "lists", "healthcheck", "cache", "validate", "auth",
 			}
 			for _, expected := range expectedCmds {
 				Expect(subCmdNames).Should(ContainElement(expected))

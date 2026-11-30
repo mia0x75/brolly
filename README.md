@@ -10,8 +10,8 @@ Brolly is a DNS proxy and ad-blocker for the local network written in Go.
 
 ## Screenshots
 
-The dashboard is served by the Brolly binary itself at `/dashboard/` - no
-separate web server and no external database.
+The dashboard is served by the Brolly binary itself at `/` on the HTTPS
+management listener (`ports.admin`) - no separate web server or external database.
 
 ### Overview
 
@@ -45,6 +45,8 @@ response reasons and durations, and enable automatic refresh.
 - **Protocols:** UDP, TCP, DNS over HTTPS, TLS and QUIC, including HTTP/3.
 - **Security and privacy:** DNSSEC validation, EDNS support, configurable
   blocklists and upstream resolvers, and no telemetry.
+- **Management security:** Single-administrator login with Argon2id passwords
+  on an HTTPS listener separate from public DoH.
 - **Dashboard and API:** Embedded dashboard, SQLite query logs with configurable
   retention, REST endpoints and a CLI. No external database is required.
 - **Configuration:** One or more YAML files.

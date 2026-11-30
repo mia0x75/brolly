@@ -3,6 +3,8 @@ package cmd
 import (
 	"log/slog"
 
+	"github.com/mia0x75/brolly/auth"
+	"github.com/mia0x75/brolly/config"
 	"github.com/mia0x75/brolly/helpertest"
 	"github.com/mia0x75/brolly/log"
 	. "github.com/onsi/ginkgo/v2"
@@ -37,6 +39,48 @@ var _ = Describe("Validate command", func() {
 			Expect(c.Execute()).Should(Succeed())
 		})
 	})
+
+	DescribeTable("management authentication rules", func(admin string, authenticated, valid bool) {
+		keepGlobals()
+		hook, cleanup := log.Capture(log.Log())
+		DeferCleanup(cleanup)
+
+		cfgFile := tmpDir.CreateStringFile("config.yaml",
+			"upstreams:",
+			"  groups:",
+			"    default:",
+			"      - 1.1.1.1",
+			"ports:",
+			"  admin: "+admin,
+		)
+		if authenticated {
+			hash, err := auth.HashPassword([]byte("test-only-validate-secret"))
+			Expect(err).Should(Succeed())
+			Expect(config.SetAuth(cfgFile.Path, config.Auth{Username: "admin", PasswordHash: hash})).Should(Succeed())
+		}
+
+		c := NewRootCommand()
+		c.SetArgs([]string{"validate", "--config", cfgFile.Path})
+		err := c.Execute()
+		if valid {
+			Expect(err).Should(Succeed())
+			Expect(hook.LastRecord().Message).Should(Equal("Configuration is valid"))
+		} else {
+			Expect(err).Should(MatchError(
+				ContainSubstring("ports.admin without authentication requires an explicit loopback IP")))
+			Expect(hook.Messages()).ShouldNot(ContainElement("Configuration is valid"))
+		}
+	},
+		Entry("unauthenticated wildcard", "4000", false, false),
+		Entry("unauthenticated IPv4 wildcard", "0.0.0.0:4000", false, false),
+		Entry("unauthenticated IPv6 wildcard", "'[::]:4000'", false, false),
+		Entry("unauthenticated hostname", "localhost:4000", false, false),
+		Entry("unauthenticated non-loopback", "192.0.2.1:4000", false, false),
+		Entry("later unauthenticated non-loopback", "['127.0.0.1:4000', '192.0.2.1:4001']", false, false),
+		Entry("unauthenticated IPv4 loopback", "127.0.0.1:4000", false, true),
+		Entry("unauthenticated IPv6 loopback", "'[::1]:4000'", false, true),
+		Entry("authenticated wildcard", "4000", true, true),
+	)
 
 	When("Validate is called with a configuration file that only logs errors", func() {
 		It("should still report the configuration's warnings", func() {
