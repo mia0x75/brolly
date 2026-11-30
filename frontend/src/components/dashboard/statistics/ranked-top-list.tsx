@@ -23,6 +23,7 @@ interface RankedTopListProps {
   filter: TopListFilter;
   onFilterChange: (filter: TopListFilter) => void;
   limit: number;
+  error?: { onRetry: () => void; isRetrying: boolean };
 }
 
 function TopListDetails({
@@ -130,6 +131,7 @@ export function RankedTopList({
   filter,
   onFilterChange,
   limit,
+  error,
 }: RankedTopListProps) {
   const maxCount = items[0]?.count ?? 0;
 
@@ -142,6 +144,7 @@ export function RankedTopList({
       isLoading={isLoading}
       isEmpty={items.length === 0}
       skeletonRows={limit}
+      error={error}
     >
       <div className="-my-1.5">
         {items.map((item) => (
