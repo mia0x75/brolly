@@ -20,6 +20,9 @@ management listener (`ports.admin`) - no separate web server or external databas
 Query totals, blocking controls, cache statistics and traffic charts for 1h,
 24h, 7d and 30d, with per-client filtering.
 
+Average response time excludes dropped queries, errors and DNSSEC failures;
+query logs retain individual response durations.
+
 ### Top lists
 
 ![Top lists with the most active domains and clients](https://raw.githubusercontent.com/mia0x75/brolly/main/screenshots/top-lists.png)
