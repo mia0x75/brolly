@@ -35,6 +35,9 @@ export const BROLLY_RESPONSE_TYPES = [
   "SPECIAL",
   "FILTERED",
   "NOTFQDN",
+  "BOGUS",
+  "REBIND",
+  "SYNTHESIZED",
 ] as const;
 export type ResponseType = (typeof BROLLY_RESPONSE_TYPES)[number];
 
