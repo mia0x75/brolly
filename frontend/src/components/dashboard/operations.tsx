@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { subMonths } from "date-fns";
 import { Activity, Eraser, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import {
@@ -48,8 +49,7 @@ function formatCount(value: number): string {
 // number of months of history. It mirrors the server side cutoff, which is
 // calculated as "now minus the requested months".
 function formatCutoff(months: number): string {
-  const cutoff = new Date();
-  cutoff.setMonth(cutoff.getMonth() - months);
+  const cutoff = subMonths(new Date(), months);
 
   return cutoff.toLocaleDateString("en-US", {
     year: "numeric",
