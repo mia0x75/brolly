@@ -29,6 +29,7 @@ const (
 	loginBodyLimit   = 8 * 1024
 	loginBurst       = 5
 	globalLoginBurst = 20
+	loginReadBurst   = 2 * globalLoginBurst
 	maxLoginClients  = 1024
 	pageCookieName   = "brolly_page_session"
 )
@@ -40,6 +41,7 @@ type authService struct {
 	sessions          map[[sha256.Size]byte]time.Time
 	loginLimit        loginLimiters
 	globalLoginLimit  *rate.Limiter
+	loginReadLimit    *rate.Limiter
 	statusLimit       loginLimiters
 	globalStatusLimit *rate.Limiter
 	loginSlots        chan struct{}
@@ -92,6 +94,7 @@ func newAuthService(cfg *config.Config) *authService {
 		sessions:          make(map[[sha256.Size]byte]time.Time),
 		loginLimit:        loginLimiters{buckets: make(map[string]*rate.Limiter)},
 		globalLoginLimit:  rate.NewLimiter(rate.Every(time.Second), globalLoginBurst),
+		loginReadLimit:    rate.NewLimiter(rate.Every(time.Second), loginReadBurst),
 		statusLimit:       loginLimiters{buckets: make(map[string]*rate.Limiter)},
 		globalStatusLimit: rate.NewLimiter(rate.Every(time.Second), globalLoginBurst),
 		// A global cap bounds concurrent Argon2 hashes (64 MiB each).
@@ -330,6 +333,13 @@ func (a *authService) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Bound configuration I/O before taking the session lock, including for trusted peers.
+	if !a.loginReadLimit.Allow() {
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, "too many login attempts", http.StatusTooManyRequests)
+
+		return
+	}
 	credentials, err := a.current()
 	if err != nil {
 		http.Error(w, "authentication unavailable", http.StatusServiceUnavailable)
@@ -361,7 +371,6 @@ func (a *authService) login(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
-
 	a.startSession(w, credentials)
 }
 

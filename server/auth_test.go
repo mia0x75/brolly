@@ -683,6 +683,59 @@ func TestGlobalLoginLimiterBoundsRotatingClients(t *testing.T) {
 	})
 }
 
+func TestLoginConfigReadBudget(t *testing.T) {
+	hash, err := auth.HashPassword([]byte(authTestPassword))
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name       string
+		trustedIPs []string
+		attempts   int
+	}{
+		{name: "untrusted clients", attempts: 20},
+		{name: "trusted clients", trustedIPs: []string{"2001:db8::/32"}, attempts: 40},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				cfg := &config.Config{Auth: config.Auth{
+					Username: "admin", PasswordHash: hash, TrustedIPs: tc.trustedIPs,
+				}}
+				service := newAuthService(cfg)
+				handler := authTestHandler(service)
+				login, _ := authTestSignIn(t, handler, authTestPassword)
+				time.Sleep(time.Minute)
+				reads := 0
+				service.load = func() (config.Auth, error) {
+					reads++
+
+					return cfg.ReadAuth()
+				}
+				for i := range maxLoginClients + 10 {
+					peer := fmt.Sprintf("[2001:db8::%x]:1234", i+1)
+					response := authTestLoginAttempt(t, handler, peer, "")
+					status := http.StatusTooManyRequests
+					if i < tc.attempts {
+						status = http.StatusUnauthorized
+					}
+					require.Equal(t, status, response.Code)
+					assert.Empty(t, response.Header().Get("Set-Cookie"))
+					if status == http.StatusTooManyRequests {
+						require.Equal(t, "1", response.Header().Get("Retry-After"))
+					}
+				}
+				assert.Equal(t, 40, reads, "rotating clients must not cause unbounded configuration reads")
+				assert.Empty(t, service.loginSlots)
+				assert.Equal(t, http.StatusOK, authTestRequest(handler, http.MethodGet, "/api/login", "").Code)
+				assert.Equal(t, http.StatusOK, authTestRequest(handler, http.MethodGet, "/api/status", login.Token).Code)
+				time.Sleep(time.Second)
+				response := authTestLoginAttempt(t, handler, "[2001:db8::ffff]:1234", authTestPassword)
+				assert.Equal(t, http.StatusOK, response.Code, response.Body.String())
+				response = authTestLoginAttempt(t, handler, "[2001:db8::fffe]:1234", "")
+				assert.Equal(t, http.StatusTooManyRequests, response.Code)
+			})
+		})
+	}
+}
+
 func TestTrustedLoginIPs(t *testing.T) {
 	hash, err := auth.HashPassword([]byte(authTestPassword))
 	require.NoError(t, err)
