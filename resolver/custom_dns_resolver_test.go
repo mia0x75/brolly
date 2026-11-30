@@ -11,6 +11,7 @@ import (
 	. "github.com/mia0x75/brolly/helpertest"
 	"github.com/mia0x75/brolly/log"
 	. "github.com/mia0x75/brolly/model"
+	"github.com/mia0x75/brolly/util"
 	"github.com/miekg/dns"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -329,6 +330,37 @@ var _ = Describe("CustomDNSResolver", func() {
 			})
 		})
 		When("A CNAME record is defined for custom domain ", func() {
+			It("preserves target EDNS and request metadata without mutating the alias", func() {
+				request := newRequestWithClientID("cname.example.", A, "192.0.2.1", "laptop")
+				request.ClientNames = []string{"laptop"}
+				request.Protocol = RequestProtocolTCP
+				request.RequestTS = time.Now()
+				request.AskedAgain = true
+				request.Req.CheckingDisabled = true
+				request.Req.SetEdns0(1232, true)
+				addEcsOption(request.Req, net.ParseIP("192.0.2.0"), 24)
+				original := request.Req.Copy()
+				m.ResolveFn = func(_ context.Context, target *Request) (*Response, error) {
+					Expect(target.ClientNames).Should(Equal(request.ClientNames))
+					Expect(target.ClientIP).Should(Equal(request.ClientIP))
+					Expect(target.RequestClientID).Should(Equal(request.RequestClientID))
+					Expect(target.Protocol).Should(Equal(request.Protocol))
+					Expect(target.RequestTS).Should(Equal(request.RequestTS))
+					Expect(target.AskedAgain).Should(BeTrue())
+					Expect(target.Req.Question[0].Name).Should(Equal("example.com."))
+					Expect(target.Req.CheckingDisabled).Should(BeTrue())
+					Expect(target.Req.IsEdns0()).ShouldNot(BeNil())
+					Expect(target.Req.IsEdns0().Do()).Should(BeTrue())
+					Expect(util.GetEdns0Option[*dns.EDNS0_SUBNET](target.Req)).ShouldNot(BeNil())
+					target.Req.IsEdns0().SetDo(false)
+
+					return &Response{Res: new(dns.Msg).SetReply(target.Req)}, nil
+				}
+				_, err := sut.Resolve(ctx, request)
+				Expect(err).Should(Succeed())
+				Expect(request.Req.Copy()).Should(Equal(original))
+			})
+
 			It("should not recurse if the request is strictly a CNAME request", func() {
 				By("CNAME query", func() {
 					Expect(sut.Resolve(ctx, newRequest("cname.domain", CNAME))).

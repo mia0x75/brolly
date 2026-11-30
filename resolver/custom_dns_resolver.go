@@ -376,14 +376,15 @@ func (r *CustomDNSResolver) processCNAME(
 	cnames := resolvedCnames
 	cnames = append(cnames, targetWithoutDot)
 
-	clientIP := request.ClientIP.String()
-	clientID := request.RequestClientID
-	targetRequest := newRequestWithClientID(targetWithoutDot, dns.Type(question.Qtype), clientIP, clientID)
-	// Client-specific upstream and blocking groups must also apply to the target.
-	targetRequest.ClientNames = request.ClientNames
+	// Target resolution must preserve the client's view and DNS options without mutating the alias.
+	targetRequest := *request
+	targetRequest.Req = request.Req.Copy()
+	targetRequest.Req.Question = []dns.Question{
+		{Name: dns.Fqdn(targetWithoutDot), Qtype: question.Qtype, Qclass: question.Qclass},
+	}
 
 	// resolve the target recursively
-	handled, targetResp, err := r.processRequest(ctx, logger, targetRequest, cnames)
+	handled, targetResp, err := r.processRequest(ctx, logger, &targetRequest, cnames)
 	if err != nil {
 		return nil, err
 	}
@@ -392,7 +393,7 @@ func (r *CustomDNSResolver) processCNAME(
 		// the target is outside the mapping: resolve it via the rest of the chain
 		logger.LogAttrs(ctx, log.LevelTrace, "go to next resolver", slog.Any("next_resolver", Name(r.next)))
 
-		if targetResp, err = r.next.Resolve(ctx, targetRequest); err != nil {
+		if targetResp, err = r.next.Resolve(ctx, &targetRequest); err != nil {
 			return nil, err
 		}
 	}
