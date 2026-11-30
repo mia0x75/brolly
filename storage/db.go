@@ -38,7 +38,7 @@ const (
 
 	// schemaVersion is stored in PRAGMA user_version. A database created by a
 	// newer version of brolly is refused instead of being silently used.
-	schemaVersion = 1
+	schemaVersion = 2
 
 	// writeConnections bounds the pool. SQLite allows one writer at a time and
 	// any number of readers under WAL, so a small pool is enough.
@@ -70,7 +70,7 @@ var (
 //nolint:gochecknoglobals // immutable schema definition
 var schemaStatements = []string{
 	`CREATE TABLE IF NOT EXISTS query_logs (
-		id            INTEGER PRIMARY KEY,
+		id            INTEGER PRIMARY KEY AUTOINCREMENT,
 		timestamp     INTEGER NOT NULL,
 		client_ip     TEXT    NOT NULL,
 		client_name   TEXT    NOT NULL,
@@ -278,9 +278,14 @@ func dsn(path string) string {
 // ensureSchema creates the tables and validates the schema version.
 func ensureSchema(conn *sql.DB) error {
 	ctx := context.Background()
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("can't begin SQLite schema transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
 
 	var version int
-	if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return fmt.Errorf("can't read SQLite schema version: %w", err)
 	}
 
@@ -289,16 +294,26 @@ func ensureSchema(conn *sql.DB) error {
 			version, schemaVersion)
 	}
 
+	if version < 2 {
+		if err := migrateQueryLogIDs(ctx, tx); err != nil {
+			return err
+		}
+	}
+
 	for _, statement := range schemaStatements {
-		if _, err := conn.ExecContext(ctx, statement); err != nil {
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return fmt.Errorf("can't create SQLite schema: %w", err)
 		}
 	}
 
 	if version < schemaVersion {
-		if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
 			return fmt.Errorf("can't set SQLite schema version: %w", err)
 		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("can't commit SQLite schema transaction: %w", err)
 	}
 
 	return nil
