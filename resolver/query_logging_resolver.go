@@ -352,7 +352,7 @@ func (r *QueryLoggingResolver) createLogEntry(request *model.Request, response *
 
 		case config.QueryLogFieldQuestion:
 			entry.QuestionName = util.Obfuscate(request.Req.Question[0].Name)
-			entry.QuestionType = dns.TypeToString[request.Req.Question[0].Qtype]
+			entry.QuestionType = dns.Type(request.Req.Question[0].Qtype).String()
 
 		case config.QueryLogFieldDuration:
 			entry.DurationMs = durationMs

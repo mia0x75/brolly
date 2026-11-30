@@ -6,13 +6,16 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"testing"
 	"time"
 
 	. "github.com/mia0x75/brolly/helpertest"
 	"github.com/mia0x75/brolly/log"
 	"github.com/mia0x75/brolly/querylog"
+	"github.com/mia0x75/brolly/stats"
 	"github.com/mia0x75/brolly/storage"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 
 	"github.com/mia0x75/brolly/cache/stringcache"
 	"github.com/mia0x75/brolly/config"
@@ -23,6 +26,41 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+func TestNumericQueryTypesRemainDistinct(t *testing.T) {
+	require.NoError(t, storage.CloseDB())
+	t.Cleanup(func() { require.NoError(t, storage.CloseDB()) })
+	writer, err := querylog.NewAsyncLogWriter(t.Context(), filepath.Join(t.TempDir(), "numeric-types.db"),
+		config.QueryLogRetention{}, time.Hour, 100)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, writer.Close()) })
+	logging := &QueryLoggingResolver{configurable: withConfig(&config.QueryLog{
+		Fields: []config.QueryLogField{config.QueryLogFieldQuestion},
+	})}
+	collector := stats.NewCollector()
+	for _, code := range []uint16{65400, 65401} {
+		request := &Request{Req: &dns.Msg{Question: []dns.Question{{
+			Name: "numeric-type.test.", Qtype: code, Qclass: dns.ClassINET,
+		}}}}
+		response := &Response{RType: ResponseTypeRESOLVED, Res: new(dns.Msg)}
+		entry := logging.createLogEntry(request, response, time.Now(), 1)
+		writer.Write(entry)
+		collector.Record(buildSample(request, response, nil))
+	}
+	require.NoError(t, writer.Close())
+	counts, err := storage.GetQueryTypeCounts(storage.GranularityAllTime, 0, 0)
+	require.NoError(t, err)
+	require.Equal(t, map[string]uint64{"TYPE65400": 1, "TYPE65401": 1}, counts)
+	require.Equal(t, map[string]int{"TYPE65400": 1, "TYPE65401": 1}, collector.Snapshot().ByQueryType)
+	for _, name := range []string{"TYPE65400", "TYPE65401"} {
+		t.Run(name, func(t *testing.T) {
+			page, err := storage.GetQueryLogsPage(t.Context(), "", 10, "", "", "", name)
+			require.NoError(t, err)
+			require.Len(t, page.Entries, 1)
+			require.Equal(t, name, page.Entries[0].QueryType)
+		})
+	}
+}
 
 type SlowMockWriter struct {
 	entries []*querylog.LogEntry

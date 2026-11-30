@@ -20,7 +20,10 @@ import (
 
 // statsChannelBuffer bounds the in-flight sample queue. A full buffer drops
 // samples rather than blocking DNS resolution.
-const statsChannelBuffer = 1024
+const (
+	statsChannelBuffer      = 1024
+	statsDropReportInterval = time.Second
+)
 
 // busSubscription remembers a handler registered on the global event bus so it
 // can be detached when the resolver is stopped.
@@ -73,6 +76,9 @@ func NewStatsResolver(ctx context.Context, cfg config.Statistics) *StatsResolver
 // detaches the event-bus handlers so the resolver can be garbage-collected.
 func (r *StatsResolver) consume(ctx context.Context) {
 	defer r.unsubscribeEvents()
+	ticker := time.NewTicker(statsDropReportInterval)
+	defer ticker.Stop()
+	var reported uint64
 
 	for {
 		select {
@@ -80,6 +86,18 @@ func (r *StatsResolver) consume(ctx context.Context) {
 			return
 		case s := <-r.samples:
 			r.collector.Record(s)
+		case <-ticker.C:
+			if ctx.Err() != nil {
+				return
+			}
+			if dropped := r.dropped.Load(); dropped != reported {
+				_, logger := r.log(ctx)
+				logger.WarnContext(ctx, fmt.Sprintf(
+					"statistics sample buffer (%d) full; dropped %d sample(s) so far, stats undercount under load",
+					statsChannelBuffer, dropped,
+				))
+				reported = dropped
+			}
 		}
 	}
 }
@@ -133,44 +151,21 @@ func (r *StatsResolver) Resolve(ctx context.Context, request *model.Request) (*m
 	resp, err := r.next.Resolve(ctx, request)
 
 	if r.collector != nil {
-		r.send(ctx, buildSample(request, resp, err))
+		r.send(buildSample(request, resp, err))
 	}
 
 	return resp, err
 }
 
 // send performs a non-blocking enqueue; a full buffer drops the sample so
-// resolution is never delayed by statistics. Drops are counted and logged at
-// exponentially growing milestones (1, 10, 100, ... drops) so that sustained
-// undercounting stays visible without flooding the log on the hot path.
-func (r *StatsResolver) send(ctx context.Context, s stats.Sample) {
+// resolution is never delayed by statistics or log output. The consumer reports
+// cumulative drops at most once per interval.
+func (r *StatsResolver) send(s stats.Sample) {
 	select {
 	case r.samples <- s:
 	default:
-		if n := r.dropped.Add(1); isPowerOfTen(n) {
-			_, logger := r.log(ctx)
-			logger.WarnContext(ctx, fmt.Sprintf(
-				"statistics sample buffer (%d) full; dropped %d sample(s) so far, stats undercount under load",
-				statsChannelBuffer,
-				n,
-			))
-		}
+		r.dropped.Add(1)
 	}
-}
-
-// isPowerOfTen reports whether n is 1, 10, 100, 1000, ... It is used to
-// throttle drop logging to O(log n) lines while always reporting the latest
-// cumulative count.
-func isPowerOfTen(n uint64) bool {
-	for n >= 10 {
-		if n%10 != 0 {
-			return false
-		}
-
-		n /= 10
-	}
-
-	return n == 1
 }
 
 func buildSample(request *model.Request, resp *model.Response, err error) stats.Sample {
@@ -185,7 +180,7 @@ func buildSample(request *model.Request, resp *model.Response, err error) stats.
 	}
 
 	if request.Req != nil && len(request.Req.Question) > 0 {
-		s.QType = dns.TypeToString[request.Req.Question[0].Qtype]
+		s.QType = dns.Type(request.Req.Question[0].Qtype).String()
 		s.Domain = util.ExtractDomain(request.Req.Question[0])
 	}
 

@@ -3,6 +3,10 @@ package resolver
 import (
 	"context"
 	"errors"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/mia0x75/brolly/config"
 	"github.com/mia0x75/brolly/evt"
@@ -17,7 +21,112 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 )
+
+type statsBlockingOutput struct {
+	entered chan string
+	release chan struct{}
+}
+
+func (w statsBlockingOutput) Write(p []byte) (int, error) {
+	w.entered <- string(p)
+	<-w.release
+
+	return len(p), nil
+}
+
+func TestStatsOverflowDoesNotBlockDNS(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		output := statsBlockingOutput{entered: make(chan string, 2), release: make(chan struct{})}
+		release := sync.OnceFunc(func() { close(output.release) })
+		defer release()
+		logger := log.NewLogger(log.DefaultConfig())
+		log.SetOutput(logger, output)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		ctx, _ = log.NewCtx(ctx, logger)
+		r := &StatsResolver{typed: withType("stats"), collector: stats.NewCollector(),
+			samples: make(chan stats.Sample, 1)}
+		r.samples <- stats.Sample{}
+		backend := &mockResolver{}
+		backend.On("Resolve", mock.Anything).Return(&Response{Res: new(dns.Msg), RType: ResponseTypeCACHED}, nil)
+		r.Next(backend)
+		finished := make(chan error, 1)
+		go func() {
+			_, err := r.Resolve(ctx, &Request{})
+			finished <- err
+		}()
+		synctest.Wait()
+		select {
+		case err := <-finished:
+			require.NoError(t, err)
+		default:
+			t.Error("DNS resolution blocked on the statistics overflow log")
+			release()
+			require.NoError(t, <-finished)
+		}
+		require.Equal(t, uint64(1), r.dropped.Load())
+		// The consumer may wait on a slow sink, but producers must still return.
+		done := make(chan struct{})
+		go func() {
+			r.consume(ctx)
+			close(done)
+		}()
+		time.Sleep(time.Second)
+		synctest.Wait()
+		select {
+		case line := <-output.entered:
+			require.Contains(t, line, "dropped 1 sample(s)")
+		default:
+			t.Error("the consumer did not report the cumulative drop count")
+		}
+		for range 10 {
+			_, err := r.Resolve(ctx, &Request{})
+			require.NoError(t, err)
+		}
+		require.Equal(t, uint64(10), r.dropped.Load())
+		cancel()
+		release()
+		<-done
+	})
+}
+
+func TestStatsOverflowReportsCumulativeDrops(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logger, records := log.NewMockLogger()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		ctx, _ = log.NewCtx(ctx, logger)
+		r := &StatsResolver{typed: withType("stats"), collector: stats.NewCollector(),
+			samples: make(chan stats.Sample, 1)}
+		r.dropped.Add(17)
+		done := make(chan struct{})
+		go func() {
+			r.consume(ctx)
+			close(done)
+		}()
+		synctest.Wait()
+		time.Sleep(time.Second)
+		synctest.Wait()
+		require.Len(t, records.Messages(), 1)
+		require.Contains(t, records.Messages()[0], "dropped 17 sample(s)")
+		r.dropped.Add(6)
+		time.Sleep(time.Second / 2)
+		synctest.Wait()
+		require.Len(t, records.Messages(), 1)
+		time.Sleep(time.Second / 2)
+		synctest.Wait()
+		require.Len(t, records.Messages(), 2)
+		require.Contains(t, records.Messages()[1], "dropped 23 sample(s)")
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
+		require.Len(t, records.Messages(), 2)
+		require.Equal(t, uint64(23), r.dropped.Load())
+		cancel()
+		<-done
+	})
+}
 
 var _ = Describe("StatsResolver", func() {
 	var (
@@ -31,21 +140,6 @@ var _ = Describe("StatsResolver", func() {
 			expectValidResolverType(sut)
 		})
 	})
-
-	DescribeTable("isPowerOfTen (drop-log throttle)",
-		func(n uint64, expected bool) {
-			Expect(isPowerOfTen(n)).Should(Equal(expected))
-		},
-		Entry("0 does not log", uint64(0), false),
-		Entry("1 logs (first drop)", uint64(1), true),
-		Entry("9 does not log", uint64(9), false),
-		Entry("10 logs", uint64(10), true),
-		Entry("11 does not log", uint64(11), false),
-		Entry("50 does not log", uint64(50), false),
-		Entry("100 logs", uint64(100), true),
-		Entry("1000 logs", uint64(1000), true),
-		Entry("1024 does not log", uint64(1024), false),
-	)
 
 	Context("when enabled", func() {
 		// start builds the SUT with the spec's context so Ginkgo tears down the
