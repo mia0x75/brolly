@@ -1,5 +1,9 @@
 export type TimeRange = "1h" | "24h" | "7d" | "30d";
 
+export interface DashboardConfig {
+  scaleAlgo: "linear" | "sqrt" | "symlog";
+}
+
 export interface LogEntry {
   requestTs: string | null;
   clientIp: string | null;

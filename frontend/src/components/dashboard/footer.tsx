@@ -11,7 +11,7 @@ function releaseURL(version: string): string | null {
     : null;
 }
 
-export function DashboardFooter() {
+export function Footer() {
   const { data, isError } = useQuery({
     queryKey: ["server-version"],
     queryFn: fetchServerVersion,

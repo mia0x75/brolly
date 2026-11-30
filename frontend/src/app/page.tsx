@@ -1,7 +1,7 @@
 import { Dashboard } from "~/components/dashboard/dashboard";
 import { AuthGuard } from "~/components/auth-guard";
 import { LogoutButton } from "~/components/logout-button";
-import { DashboardFooter } from "~/components/dashboard/dashboard-footer";
+import { Footer } from "~/components/dashboard/footer";
 
 export default function HomePage() {
   return (
@@ -23,7 +23,7 @@ export default function HomePage() {
           <Dashboard />
         </main>
       </div>
-      <DashboardFooter />
+      <Footer />
     </AuthGuard>
   );
 }

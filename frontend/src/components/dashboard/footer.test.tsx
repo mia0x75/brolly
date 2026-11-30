@@ -19,7 +19,7 @@ test("footer shows the running version, release links, and unavailable states", 
   }
   const originalFetch = globalThis.fetch;
   const { createRoot } = await import("react-dom/client");
-  const { DashboardFooter } = await import("./dashboard-footer");
+  const { Footer } = await import("./footer");
   const container = browser.document.createElement("div");
   browser.document.body.append(container);
   const root = createRoot(
@@ -84,7 +84,7 @@ test("footer shows the running version, release links, and unavailable states", 
       await act(async () =>
         root.render(
           <QueryClientProvider client={client}>
-            <DashboardFooter key={entry.name} />
+            <Footer key={entry.name} />
           </QueryClientProvider>,
         ),
       );

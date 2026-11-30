@@ -28,7 +28,7 @@ func TestManagementVersion(t *testing.T) {
 	hash, err := auth.HashPassword([]byte(authTestPassword))
 	require.NoError(t, err)
 	service := newAuthService(&config.Config{Auth: config.Auth{Username: "admin", PasswordHash: hash}})
-	router := createAdminRouter(nil, nil, nil, false)
+	router := createAdminRouter(nil, nil, nil, &config.Config{})
 	router.Post("/api/login", service.login)
 	handler := service.middleware(router)
 	require.Equal(t, http.StatusUnauthorized, authTestRequest(handler, http.MethodGet, "/api/version", "").Code)
@@ -55,6 +55,36 @@ func TestManagementVersion(t *testing.T) {
 			require.Equal(t, "application/json", response.Header().Get(contentTypeHeader))
 			require.Equal(t, "no-store", response.Header().Get(cacheControlHeader))
 			require.JSONEq(t, tc.want, response.Body.String())
+		})
+	}
+}
+
+func TestDashboardConfig(t *testing.T) {
+	hash, err := auth.HashPassword([]byte(authTestPassword))
+	require.NoError(t, err)
+	for _, scale := range []string{"sqrt", "linear", "symlog"} {
+		t.Run(scale, func(t *testing.T) {
+			cfg := &config.Config{
+				Auth:       config.Auth{Username: "admin", PasswordHash: hash},
+				Statistics: config.Statistics{ScaleAlgo: scale},
+			}
+			service := newAuthService(cfg)
+			router := createAdminRouter(nil, nil, nil, cfg)
+			router.Post("/api/login", service.login)
+			handler := service.middleware(router)
+			const path = "/api/dashboard/config"
+			require.Equal(t, http.StatusUnauthorized, authTestRequest(handler, http.MethodGet, path, "").Code)
+			login, cookie := authTestSignIn(t, handler, authTestPassword)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+			request.AddCookie(cookie)
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+			require.Equal(t, http.StatusUnauthorized, recorder.Code)
+			response := authTestRequest(handler, http.MethodGet, path, login.Token)
+			require.Equal(t, http.StatusOK, response.Code)
+			require.Equal(t, "application/json", response.Header().Get(contentTypeHeader))
+			require.Equal(t, "no-store", response.Header().Get(cacheControlHeader))
+			require.JSONEq(t, fmt.Sprintf(`{"scaleAlgo":%q}`, scale), response.Body.String())
 		})
 	}
 }

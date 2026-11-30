@@ -1,7 +1,44 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
-import { executeQuery, fetchQueryLogs, fetchStatsSnapshot } from "~/lib/api";
+import {
+  executeQuery,
+  fetchDashboardConfig,
+  fetchQueryLogs,
+  fetchStatsSnapshot,
+} from "~/lib/api";
+
+test("dashboard configuration accepts supported chart scales", async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    for (const scale of ["linear", "sqrt", "symlog"]) {
+      globalThis.fetch = async (input) => {
+        assert.equal(String(input), "/api/dashboard/config");
+        return Response.json({ scaleAlgo: scale });
+      };
+      assert.deepEqual(await fetchDashboardConfig(), {
+        scaleAlgo: scale,
+      });
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("dashboard configuration rejects invalid chart scales", async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    for (const data of [null, [], {}, { scaleAlgo: "log" }, { scaleAlgo: 2 }]) {
+      globalThis.fetch = async () => Response.json(data);
+      await assert.rejects(
+        fetchDashboardConfig(),
+        /Invalid dashboard configuration response/,
+      );
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 
 test("query answers keep MX and TXT record boundaries", async () => {
   const originalFetch = globalThis.fetch;

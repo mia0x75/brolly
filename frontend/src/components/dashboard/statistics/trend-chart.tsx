@@ -27,7 +27,7 @@ import {
   type ChartFilter,
 } from "./chart-filter-combobox";
 import { useQuery } from "@tanstack/react-query";
-import { fetchQueriesOverTime } from "~/lib/api";
+import { fetchDashboardConfig, fetchQueriesOverTime } from "~/lib/api";
 import { cn } from "~/lib/utils";
 
 // The chart densities are chosen by the backend: 60 minute points for 1h, 144
@@ -73,7 +73,6 @@ const chartConfig = {
 } satisfies ChartConfig;
 
 type SeriesKey = keyof typeof chartConfig;
-type ChartScale = "linear" | "symlog";
 const SERIES_KEYS: SeriesKey[] = ["total", "blocked", "cached"];
 const SKELETON_GRID_LINES = [32, 86, 140, 194] as const;
 const SKELETON_AXIS_LABELS = [
@@ -218,20 +217,23 @@ function ChartSkeleton() {
   );
 }
 
-interface QueriesOverTimeChartProps {
+interface TrendChartProps {
   range: TimeRange;
   onRangeChange: (range: TimeRange) => void;
 }
 
-export function QueriesOverTimeChart({
-  range,
-  onRangeChange,
-}: QueriesOverTimeChartProps) {
+export function TrendChart({ range, onRangeChange }: TrendChartProps) {
   const [visibleSeries, setVisibleSeries] = useState<Set<SeriesKey>>(
     () => new Set(SERIES_KEYS),
   );
   const [filter, setFilter] = useState<ChartFilter>(null);
-  const [scale, setScale] = useState<ChartScale>("symlog");
+  const { data: dashboardConfig, isLoading: isConfigLoading } = useQuery({
+    queryKey: ["dashboard-config"],
+    queryFn: fetchDashboardConfig,
+    staleTime: Infinity,
+    retry: false,
+  });
+  const scale = dashboardConfig?.scaleAlgo ?? "sqrt";
 
   const handleToggle = useCallback((key: SeriesKey) => {
     setVisibleSeries((prev) => {
@@ -262,7 +264,7 @@ export function QueriesOverTimeChart({
         ),
       placeholderData: (prev) => prev,
     });
-  const showLoading = isLoading || isPlaceholderData;
+  const showLoading = isLoading || isPlaceholderData || isConfigLoading;
 
   const formatXAxisTick = useCallback(
     (value: string) =>
@@ -292,9 +294,7 @@ export function QueriesOverTimeChart({
                 Queries over time
               </CardTitle>
               <CardDescription>
-                {scale === "symlog"
-                  ? "Log scale reveals low-volume activity while preserving zero"
-                  : "DNS query volume and blocking activity"}
+                DNS query volume and blocking activity
               </CardDescription>
             </div>
             <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
@@ -303,28 +303,6 @@ export function QueriesOverTimeChart({
                 onChange={setFilter}
                 range={range}
               />
-              <div className="flex items-center gap-2">
-                <span className="text-muted-foreground text-xs">Scale</span>
-                <div className="flex gap-1">
-                  {(
-                    [
-                      ["linear", "Linear"],
-                      ["symlog", "Log"],
-                    ] as const
-                  ).map(([value, label]) => (
-                    <Button
-                      key={value}
-                      variant={scale === value ? "default" : "outline"}
-                      size="sm"
-                      aria-pressed={scale === value}
-                      onClick={() => setScale(value)}
-                      className="h-8 px-2.5 text-xs"
-                    >
-                      {label}
-                    </Button>
-                  ))}
-                </div>
-              </div>
               <TimeRangeSelector value={range} onChange={onRangeChange} />
             </div>
           </div>
