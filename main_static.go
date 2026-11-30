@@ -8,16 +8,10 @@ import (
 	_ "time/tzdata"
 
 	_ "github.com/breml/rootcerts"
-
-	reaper "github.com/ramr/go-reaper"
 )
 
 //nolint:gochecknoinits
 func init() {
-	go reaper.Start(reaper.Config{
-		DisablePid1Check: true,
-	})
-
 	setLocaltime()
 }
 
