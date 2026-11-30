@@ -11,10 +11,5 @@ var _ = Describe("NoneWriter", func() {
 				NewNoneWriter().Write(nil)
 			})
 		})
-		When("cleanUp is called", func() {
-			It("should do nothing", func() {
-				NewNoneWriter().CleanUp()
-			})
-		})
 	})
 })

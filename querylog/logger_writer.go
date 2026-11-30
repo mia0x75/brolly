@@ -31,10 +31,6 @@ func (d *LoggerWriter) RecordError() {
 
 func (d *LoggerWriter) RecordDrop() {}
 
-func (d *LoggerWriter) CleanUp() {
-	// Nothing to do
-}
-
 func LogEntryFields(entry *LogEntry) []slog.Attr {
 	return withoutZeroes([]slog.Attr{
 		slog.String("client_ip", entry.ClientIP),
