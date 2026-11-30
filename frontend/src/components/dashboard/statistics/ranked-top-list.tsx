@@ -155,6 +155,19 @@ export function RankedTopList({
             details={<TopListDetails item={item} filter={filter} />}
           >
             <TopListBar item={item} maxCount={maxCount} filter={filter} />
+            <div className="text-muted-foreground flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs tabular-nums">
+              <span>
+                Blocked: {formatCount(item.blocked)} (
+                {formatPercent(
+                  item.total > 0 ? (item.blocked / item.total) * 100 : 0,
+                )}
+                %)
+              </span>
+              <span>
+                {formatPercent(item.percentage)}% of all{" "}
+                {filter === "blocked" ? "blocked queries" : "queries"}
+              </span>
+            </div>
           </TopListEntry>
         ))}
       </div>
