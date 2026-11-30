@@ -29,6 +29,7 @@ type quicUpstreamClient struct {
 
 	mu   sync.Mutex
 	conn *quic.Conn
+	addr string
 }
 
 func newQuicUpstreamClient(tlsConfig *tls.Config, cfg config.QUICConfig) *quicUpstreamClient {
@@ -58,15 +59,11 @@ func (r *quicUpstreamClient) callExternal(
 ) (*dns.Msg, time.Duration, error) {
 	start := time.Now()
 
-	conn, err := r.getConnection(ctx, upstreamURL)
-	if err != nil {
-		return nil, 0, fmt.Errorf("QUIC connection to %s failed: %w", upstreamURL, err)
-	}
-
-	stream, err := r.openStream(ctx, conn, upstreamURL)
+	stream, release, err := r.openStream(ctx, upstreamURL)
 	if err != nil {
 		return nil, 0, err
 	}
+	defer release()
 
 	// Ensure the stream read side is cancelled on any failure path
 	defer stream.CancelRead(0)
@@ -81,42 +78,35 @@ func (r *quicUpstreamClient) callExternal(
 
 // openStream opens a QUIC stream, handling 0-RTT rejection and stale connections.
 func (r *quicUpstreamClient) openStream(
-	ctx context.Context, conn *quic.Conn, upstreamURL string,
-) (*quic.Stream, error) {
-	stream, err := conn.OpenStreamSync(ctx)
-	if err == nil {
-		return stream, nil
-	}
-	if ctx.Err() != nil {
-		return nil, fmt.Errorf("QUIC stream open to %s failed: %w", upstreamURL, ctx.Err())
-	}
-
-	if errors.Is(err, quic.Err0RTTRejected) {
-		// Server rejected 0-RTT, but the connection is transitioning to 1-RTT.
-		// NextConnection waits for handshake completion and re-enables streams.
-		// Do NOT reset the connection — it is still alive.
-		conn, err = conn.NextConnection(ctx)
+	ctx context.Context, upstreamURL string,
+) (*quic.Stream, func(), error) {
+	var streamErr error
+	for range 2 {
+		conn, release, err := r.getConnection(ctx, upstreamURL)
 		if err != nil {
-			return nil, fmt.Errorf("QUIC handshake after 0-RTT rejection failed: %w", err)
+			return nil, nil, err
 		}
-	} else {
-		// Connection may be stale, reset and retry once.
-		// resetConnection is safe against races: it only closes the specific
-		// connection we got, so concurrent goroutines won't double-reset.
+		stream, err := conn.OpenStreamSync(ctx)
+		if errors.Is(err, quic.Err0RTTRejected) && ctx.Err() == nil {
+			// A rejected early stream can continue after the handshake without closing shared streams.
+			var next *quic.Conn
+			next, err = conn.NextConnection(ctx)
+			if err == nil {
+				stream, err = next.OpenStreamSync(ctx)
+			}
+		}
+		if err == nil {
+			return stream, release, nil
+		}
+		release()
+		if ctx.Err() != nil {
+			return nil, nil, fmt.Errorf("QUIC stream open to %s failed: %w", upstreamURL, ctx.Err())
+		}
 		r.resetConnection(conn)
-
-		conn, err = r.getConnection(ctx, upstreamURL)
-		if err != nil {
-			return nil, fmt.Errorf("QUIC reconnection to %s failed: %w", upstreamURL, err)
-		}
+		streamErr = err
 	}
 
-	stream, err = conn.OpenStreamSync(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("QUIC stream open to %s failed: %w", upstreamURL, err)
-	}
-
-	return stream, nil
+	return nil, nil, fmt.Errorf("QUIC stream open to %s failed: %w", upstreamURL, streamErr)
 }
 
 // exchangeDoQ performs a single DNS-over-QUIC exchange on a QUIC stream.
@@ -189,7 +179,7 @@ func (r *quicUpstreamClient) exchangeDoQ(
 
 // getConnection returns an existing QUIC connection or creates a new one.
 // Uses DialAddrEarly for 0-RTT support on reconnection.
-func (r *quicUpstreamClient) getConnection(ctx context.Context, addr string) (*quic.Conn, error) {
+func (r *quicUpstreamClient) getConnection(ctx context.Context, addr string) (*quic.Conn, func(), error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -209,18 +199,24 @@ func (r *quicUpstreamClient) getConnection(ctx context.Context, addr string) (*q
 
 			r.conn = nil
 		default:
-			return r.conn, nil
+			if r.addr == addr {
+				return r.conn, func() {}, nil
+			}
 		}
 	}
 
 	conn, err := quic.DialAddrEarly(ctx, addr, r.tlsConfig, r.quicConfig)
 	if err != nil {
-		return nil, fmt.Errorf("QUIC dial failed: %w", err)
+		return nil, nil, fmt.Errorf("QUIC dial failed: %w", err)
 	}
 
-	r.conn = conn
+	if r.conn != nil {
+		// Keep other queries' streams alive while trying an alternate address.
+		return conn, func() { _ = conn.CloseWithError(0, "") }, nil
+	}
+	r.conn, r.addr = conn, addr
 
-	return conn, nil
+	return conn, func() {}, nil
 }
 
 // resetConnection closes the given stale connection only if it is still the active one.
