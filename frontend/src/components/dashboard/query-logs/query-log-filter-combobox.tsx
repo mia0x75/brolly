@@ -49,6 +49,16 @@ export function QueryLogFilterCombobox({
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (
+      e.ctrlKey ||
+      e.metaKey ||
+      e.altKey ||
+      e.nativeEvent.isComposing ||
+      e.nativeEvent.keyCode === 229
+    ) {
+      return;
+    }
+
     if (value && e.key !== "Tab") {
       e.preventDefault();
       if (e.key === "Backspace" || e.key === "Delete") {
