@@ -203,7 +203,7 @@ func getJSON(ctx context.Context, path string, query url.Values, out any) error 
 		return err
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := apiHTTPClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("can't execute %w", err)
 	}

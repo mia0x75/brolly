@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/mia0x75/brolly/api"
 	"github.com/mia0x75/brolly/config"
@@ -18,11 +19,12 @@ import (
 
 //nolint:gochecknoglobals
 var (
-	configPath string
-	apiHost    string
-	apiPort    uint16
-	dnsHost    = defaultIPAddress
-	dnsPort    = uint16(defaultDNSPort)
+	configPath    string
+	apiHost       string
+	apiPort       uint16
+	dnsHost       = defaultIPAddress
+	dnsPort       = uint16(defaultDNSPort)
+	apiHTTPClient = &http.Client{Timeout: apiRequestTimeout}
 )
 
 const (
@@ -31,6 +33,7 @@ const (
 	defaultConfigPath   = "./config.yml"
 	configFileEnvVar    = "BROLLY_CONFIG_FILE"
 	configFileEnvVarOld = "CONFIG_FILE"
+	apiRequestTimeout   = 10 * time.Second
 )
 
 // NewRootCommand creates a new root cli command instance
@@ -78,7 +81,8 @@ func apiURL() string {
 
 // newAPIClient creates a new API client with the configured URL
 func newAPIClient() (*api.ClientWithResponses, error) {
-	client, err := api.NewClientWithResponses(apiURL(), api.WithRequestEditorFn(authorizeAPIRequest))
+	client, err := api.NewClientWithResponses(apiURL(), api.WithHTTPClient(apiHTTPClient),
+		api.WithRequestEditorFn(authorizeAPIRequest))
 	if err != nil {
 		return nil, fmt.Errorf("can't create client: %w", err)
 	}

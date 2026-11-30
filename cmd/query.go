@@ -51,6 +51,9 @@ func query(cmd *cobra.Command, args []string) error {
 	if resp.StatusCode() != http.StatusOK {
 		return fmt.Errorf("response NOK, %s %s", resp.Status(), string(resp.Body))
 	}
+	if resp.JSON200 == nil {
+		return fmt.Errorf("can't read query response: expected a JSON response, got %q", resp.ContentType())
+	}
 
 	log.Log().Info(fmt.Sprintf("Query result for '%s' (%s):", req.Query, req.Type))
 	log.Log().Info(fmt.Sprintf("\treason:        %20s", resp.JSON200.Reason))

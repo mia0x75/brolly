@@ -92,6 +92,21 @@ var _ = Describe("Blocking command", func() {
 		})
 	})
 	Describe("status blocking", func() {
+		When("the server returns an HTML success response", func() {
+			BeforeEach(func() {
+				mockFn = func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "text/html")
+					_, err := w.Write([]byte("<html>management proxy</html>"))
+					Expect(err).Should(Succeed())
+				}
+			})
+			It("returns a blocking status error without panicking", func() {
+				var err error
+				Expect(func() { err = statusBlocking(withContext(newBlockingCommand()), nil) }).ShouldNot(Panic())
+				Expect(err).Should(MatchError(ContainSubstring("blocking status")))
+				Expect(err).Should(MatchError(ContainSubstring("JSON")))
+			})
+		})
 		When("status blocking is called via REST and blocking is enabled", func() {
 			BeforeEach(func() {
 				mockFn = func(w http.ResponseWriter, _ *http.Request) {

@@ -1,11 +1,15 @@
 package cmd
 
 import (
+	"context"
+	"errors"
 	"io"
 	"net/http"
 	"os"
 	"strconv"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/mia0x75/brolly/api"
 	"github.com/mia0x75/brolly/config"
@@ -18,6 +22,97 @@ import (
 
 	. "github.com/mia0x75/brolly/helpertest"
 )
+
+type managementRoundTrip func(*http.Request) (*http.Response, error)
+
+func (fn managementRoundTrip) RoundTrip(request *http.Request) (*http.Response, error) {
+	return fn(request)
+}
+
+func TestManagementRequestsHaveOverallTimeout(t *testing.T) {
+	for _, name := range []string{"generated client", "stats client"} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				original := http.DefaultTransport
+				t.Cleanup(func() { http.DefaultTransport = original })
+				http.DefaultTransport = managementRoundTrip(func(request *http.Request) (*http.Response, error) {
+					<-request.Context().Done()
+
+					return nil, request.Context().Err()
+				})
+				// A generous caller deadline also bounds the pre-fix failure.
+				ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+				defer cancel()
+				start := time.Now()
+				err := runManagementRequest(ctx, name)
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				require.Less(t, time.Since(start), 30*time.Second, "the CLI must set its own overall request timeout")
+			})
+		})
+	}
+}
+
+func TestManagementRequestsHonorCallerCancellation(t *testing.T) {
+	for _, name := range []string{"generated client", "stats client"} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				original := http.DefaultTransport
+				t.Cleanup(func() { http.DefaultTransport = original })
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				http.DefaultTransport = managementRoundTrip(func(request *http.Request) (*http.Response, error) {
+					cancel()
+					<-request.Context().Done()
+
+					return nil, request.Context().Err()
+				})
+				start := time.Now()
+				require.ErrorIs(t, runManagementRequest(ctx, name), context.Canceled)
+				require.Zero(t, time.Since(start))
+			})
+		})
+	}
+}
+
+func TestManagementRequestsHonorCallerDeadline(t *testing.T) {
+	for _, name := range []string{"generated client", "stats client"} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				original := http.DefaultTransport
+				t.Cleanup(func() { http.DefaultTransport = original })
+				http.DefaultTransport = managementRoundTrip(func(request *http.Request) (*http.Response, error) {
+					<-request.Context().Done()
+
+					return nil, request.Context().Err()
+				})
+				ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
+				defer cancel()
+				start := time.Now()
+				require.ErrorIs(t, runManagementRequest(ctx, name), context.DeadlineExceeded)
+				require.Equal(t, time.Millisecond, time.Since(start))
+			})
+		})
+	}
+}
+
+func runManagementRequest(ctx context.Context, name string) error {
+	switch name {
+	case "generated client":
+		client, err := newAPIClient()
+		if err != nil {
+			return err
+		}
+		_, err = client.BlockingStatusWithResponse(ctx)
+
+		return err
+	case "stats client":
+		var summary statsSummary
+
+		return getJSON(ctx, "/api/stats/summary", nil, &summary)
+	default:
+		return errors.New("unknown management request path")
+	}
+}
 
 func TestCommandsKeepExplicitDefaultConfigPath(t *testing.T) {
 	saveCommandGlobals(t)

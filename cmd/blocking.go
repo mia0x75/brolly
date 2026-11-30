@@ -98,8 +98,8 @@ func statusBlocking(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("response NOK, Status: %s", resp.Status())
 	}
 
-	if err != nil {
-		return fmt.Errorf("can't parse response %w", err)
+	if resp.JSON200 == nil {
+		return fmt.Errorf("can't read blocking status: expected a JSON response, got %q", resp.ContentType())
 	}
 
 	if resp.JSON200.Enabled {

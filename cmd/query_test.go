@@ -35,6 +35,21 @@ var _ = Describe("Blocking command", func() {
 		loggerHook.Reset()
 	})
 	Describe("Call query command", func() {
+		When("the server returns an HTML success response", func() {
+			BeforeEach(func() {
+				mockFn = func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "text/html")
+					_, err := w.Write([]byte("<html>management proxy</html>"))
+					Expect(err).Should(Succeed())
+				}
+			})
+			It("returns a query response error without panicking", func() {
+				var err error
+				Expect(func() { err = query(withContext(NewQueryCommand()), []string{"example.test"}) }).ShouldNot(Panic())
+				Expect(err).Should(MatchError(ContainSubstring("query response")))
+				Expect(err).Should(MatchError(ContainSubstring("JSON")))
+			})
+		})
 		BeforeEach(func() {
 			mockFn = func(w http.ResponseWriter, _ *http.Request) {
 				response, err := json.Marshal(api.ApiQueryResult{
