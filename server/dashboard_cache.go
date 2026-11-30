@@ -299,8 +299,8 @@ func applyTopPercentages(items []topEntitySnapshot, total uint64) {
 }
 
 // topWindowBounds maps a dashboard window to the metrics granularity and
-// inclusive bucket range that hold the window totals. Sub-day windows use
-// minute/hour buckets; long windows use daily buckets. The returned
+// inclusive bucket range that hold the window totals. Short windows use
+// minute buckets; long windows use daily buckets. The returned
 // percentages are always based on the full window, not on the ranked subset.
 func topWindowBounds(now time.Time, window string) (granularity string, start, end int64) {
 	switch window {
@@ -314,10 +314,10 @@ func topWindowBounds(now time.Time, window string) (granularity string, start, e
 	case window30Days:
 		return dailyWindowBounds(now, thirtyDayWindowDays)
 	default: // 24h
-		endTime := now.Truncate(time.Hour)
-		startTime := endTime.Add(-23 * time.Hour)
+		startTime := trendAxisStart(now, trendSpecFor(window24Hours))
+		endTime := now.Truncate(time.Minute)
 
-		return storage.GranularityHour, startTime.Unix(), endTime.Unix()
+		return storage.GranularityMinute, startTime.Unix(), endTime.Unix()
 	}
 }
 

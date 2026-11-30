@@ -79,3 +79,42 @@ func TestTruncateTopEntities(t *testing.T) {
 		t.Fatal("truncated ranking still shares its source array")
 	}
 }
+
+func TestTop24HourWindowMatchesTrendMinuteWindow(t *testing.T) {
+	require.NoError(t, storage.CloseDB())
+	require.NoError(t, storage.InitDB(filepath.Join(t.TempDir(), "top-window.db")))
+	t.Cleanup(func() { require.NoError(t, storage.CloseDB()) })
+	now := time.Date(2026, time.November, 29, 12, 35, 0, 0, time.UTC)
+	chartStart := now.Truncate(10 * time.Minute).Add(-143 * 10 * time.Minute)
+	inputs := make([]storage.MetricInput, 0, 16)
+	for _, at := range []time.Time{chartStart.Add(-time.Minute), chartStart, chartStart.Add(19 * time.Minute), now} {
+		for _, granularity := range []string{storage.GranularityMinute, storage.GranularityHour} {
+			for _, dimension := range []string{storage.DimensionGlobal, storage.DimensionDomain} {
+				entity := ""
+				if dimension == storage.DimensionDomain {
+					entity = "window.example"
+				}
+				inputs = append(inputs, storage.MetricInput{
+					Dimension: dimension, Granularity: granularity,
+					BucketStart: storage.BucketStart(at, granularity), Entity: entity, EntityLabel: entity,
+					Delta: storage.MetricsDelta{Total: 1, Blocked: 1},
+				})
+			}
+		}
+	}
+	batch, err := storage.NewBatch()
+	require.NoError(t, err)
+	defer storage.RollbackBatch(batch)
+	require.NoError(t, storage.UpsertMetrics(batch, inputs))
+	require.NoError(t, storage.CommitBatch(batch))
+	granularity, start, end := topWindowBounds(now, window24Hours)
+	require.Equal(t, storage.GranularityMinute, granularity)
+	require.Equal(t, chartStart.Unix(), start)
+	require.Equal(t, now.Truncate(time.Minute).Unix(), end)
+	snapshot, err := buildTopSnapshotAt(now, storage.DimensionDomain, window24Hours)
+	require.NoError(t, err)
+	require.Equal(t, uint64(3), snapshot.Total)
+	require.Len(t, snapshot.All, 1)
+	require.Equal(t, uint64(3), snapshot.All[0].Count)
+	require.InDelta(t, 100, snapshot.All[0].Percentage, 0.001)
+}

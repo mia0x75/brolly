@@ -288,8 +288,7 @@ func handleHourlyTrend(w http.ResponseWriter, r *http.Request) {
 
 func buildTrend(dimension, entity string, spec trendSpec) ([]TrendEntry, error) {
 	now := time.Now()
-	axisEnd := now.Truncate(spec.step)
-	axisStart := axisEnd.Add(-time.Duration(spec.points-1) * spec.step)
+	axisStart := trendAxisStart(now, spec)
 
 	sourceEnd := now.Truncate(time.Minute)
 	if spec.granularity == storage.GranularityHour {
@@ -345,6 +344,10 @@ func buildTrend(dimension, entity string, spec trendSpec) ([]TrendEntry, error) 
 	}
 
 	return result, nil
+}
+
+func trendAxisStart(now time.Time, spec trendSpec) time.Time {
+	return now.Truncate(spec.step).Add(-time.Duration(spec.points-1) * spec.step)
 }
 
 func sourceGranularity(granularity string) time.Duration {
