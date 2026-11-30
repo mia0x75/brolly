@@ -65,6 +65,14 @@ func TestCachingResolverSeparatesDNSSECAndClasses(t *testing.T) {
 	}
 }
 
+func TestCachingExclusionsRejectSingleSlash(t *testing.T) {
+	g := NewWithT(t)
+	resolver := &CachingResolver{}
+	g.Expect(configureExclusions(resolver, &config.Caching{Exclude: []string{"/"}})).Should(HaveOccurred())
+	g.Expect(configureExclusions(resolver, &config.Caching{Exclude: []string{"//", "/example/"}})).Should(Succeed())
+	g.Expect(configureExclusions(resolver, &config.Caching{Exclude: []string{"/[/"}})).Should(HaveOccurred())
+}
+
 func TestCachingResolverEvictsExpiredAnswers(t *testing.T) {
 	g := NewWithT(t)
 	ctx, cancel := context.WithCancel(t.Context())
