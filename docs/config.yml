@@ -250,7 +250,8 @@ queryLog:
   # path of the SQLite database file, or a directory that stores it as brolly.db
   # (the directory should be mounted as a volume in docker)
   target: /var/lib/brolly/querylog.db
-  # history retention: delete query logs and short-lived metrics older than N months (1-12); 0 or omitted uses the default of 1 month
+  # Query logs keep N calendar months (1-12); 0 or omitted defaults to 1 month.
+  # Metrics keep at least the full 30-day chart and its aligned source buckets.
   # the all-time counters and the daily history are preserved by the cleanup
   retention:
     historyMonths: 1

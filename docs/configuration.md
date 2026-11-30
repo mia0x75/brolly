@@ -1299,10 +1299,10 @@ include the whole directory in any backup. The database uses WAL mode, so a cons
 Keep the active database on a local filesystem, not on SAMBA/CIFS or NFS network shares. SQLite WAL
 requires shared memory and file locking on the same host. Completed backup files may be copied to a network share.
 
-Retention (`queryLog.retention.historyMonths`) keeps the query history for a number of months. The default is 1 month
-and the supported range is 1 to 12 months. The cleanup removes the query log rows and the short-lived metric buckets
-(minute, hour, and the per-entity daily buckets) that are older than the selected cutoff. The all-time counters and the
-global daily metrics are always preserved, so the totals and the long-term history survive a cleanup.
+Retention (`queryLog.retention.historyMonths`) removes expired raw query logs by calendar month, defaults to 1 month, and supports 1 to 12 months.
+Minute, hour, and per-entity daily metrics retain at least the full 30-day chart window, aligned back to the hour bucket; longer configured retention periods still apply.
+Cleanup therefore preserves the chart even when the previous calendar month has fewer than 30 days. Per-entity daily metrics also retain the extra day buckets needed by the trailing-window rollups.
+All-time counters and global daily metrics are always preserved for cumulative statistics and long-term history.
 
 !!! hint
     The retention window is also used by the **Purge Logs** button in the dashboard's *Operations* card, which lets you
@@ -1336,7 +1336,7 @@ Configuration parameters:
 | ------------------------- | ------------------------------------------------------------------------------------ | --------- | ------------- | --------------------------------------------------------------------------------------------- |
 | queryLog.type             | enum (sqlite, console, none (see above))                                             | no        | sqlite        | Type of logging target; `sqlite` when omitted                                                 |
 | queryLog.target           | string                                                                               | no        |               | SQLite database file path, or a directory that stores it as `brolly.db` (supports `file:` — see [Loading secrets from files](#loading-secrets-from-files)) |
-| queryLog.retention.historyMonths | int                                                                            | no        | 1             | delete the query logs and the short-lived metrics older than N months (1-12); the all-time counters and the global daily metrics are preserved |
+| queryLog.retention.historyMonths | int                                                                            | no        | 1             | Keep raw query logs for N calendar months (1–12); metrics cover at least the full 30-day chart and aligned buckets; all-time counters and global daily metrics are always preserved |
 | queryLog.creationAttempts | int                                                                                  | no        | 3             | Max attempts to create specific query log writer                                              |
 | queryLog.creationCooldown | duration format                                                                      | no        | 2s            | Time between the creation attempts                                                            |
 | queryLog.fields           | list enum (clientIP, clientName, responseReason, responseAnswer, question, duration) | no        | all           | which information should be logged                                                            |
