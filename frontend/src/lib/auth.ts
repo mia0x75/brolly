@@ -60,7 +60,7 @@ export async function apiFetch(
     );
   }
   if (response.status === 401) {
-    redirectToLogin();
+    if (token === readToken()) redirectToLogin();
     throw new UnauthorizedError();
   }
   if (!response.ok) {
@@ -70,23 +70,37 @@ export async function apiFetch(
 }
 
 export async function fetchAuthStatus(): Promise<{ enabled: boolean }> {
-  const response = await fetch("/api/login", { cache: "no-store" });
-  if (!response.ok) throw new Error("Unable to check authentication status.");
-  const data: unknown = await response.json();
-  if (
-    typeof data !== "object" ||
-    data === null ||
-    !("enabled" in data) ||
-    typeof data.enabled !== "boolean"
-  ) {
-    throw new Error("Invalid authentication status response.");
+  const token = readToken();
+  try {
+    const response = await fetch("/api/login", { cache: "no-store" });
+    // Recheck the current session instead of publishing a previous session's status.
+    if (token !== readToken()) return fetchAuthStatus();
+    if (response.status === 401) {
+      redirectToLogin();
+      throw new UnauthorizedError();
+    }
+    if (!response.ok) throw new Error("Unable to check authentication status.");
+    const data: unknown = await response.json();
+    if (token !== readToken()) return fetchAuthStatus();
+    if (
+      typeof data !== "object" ||
+      data === null ||
+      !("enabled" in data) ||
+      typeof data.enabled !== "boolean"
+    ) {
+      throw new Error("Invalid authentication status response.");
+    }
+    // A page load is authenticated by the HttpOnly cookie, so a new tab or a
+    // restarted browser can continue the session the server still holds.
+    if ("token" in data && typeof data.token === "string" && data.token) {
+      window.sessionStorage.setItem(TOKEN_KEY, data.token);
+    }
+    return { enabled: data.enabled };
+  } catch (error) {
+    if (!(error instanceof UnauthorizedError) && token !== readToken())
+      return fetchAuthStatus();
+    throw error;
   }
-  // A page load is authenticated by the HttpOnly cookie, so a new tab or a
-  // restarted browser can continue the session the server still holds.
-  if ("token" in data && typeof data.token === "string" && data.token) {
-    window.sessionStorage.setItem(TOKEN_KEY, data.token);
-  }
-  return { enabled: data.enabled };
 }
 
 export async function login(username: string, password: string): Promise<void> {

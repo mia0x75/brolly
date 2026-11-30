@@ -123,6 +123,40 @@ test("401 during server rendering does not access window", async () => {
   await assert.rejects(apiFetch("/api/stats"), UnauthorizedError);
 });
 
+for (const oldToken of [null, "old-token"]) {
+  test(`an old API 401 preserves a newer login: ${oldToken ?? "anonymous"}`, async () => {
+    if (oldToken) storage.set("brolly_token", oldToken);
+    const oldResponse = Promise.withResolvers<Response>();
+    globalThis.fetch = async (_input, options) =>
+      options?.method === "POST"
+        ? Response.json({ token: "new-token" })
+        : oldResponse.promise;
+    const pending = apiFetch("/api/stats");
+    const rejected = assert.rejects(pending, UnauthorizedError);
+    await login("admin", "test-only-password");
+    oldResponse.resolve(new Response(null, { status: 401 }));
+    await rejected;
+    assert.equal(storage.get("brolly_token"), "new-token");
+    assert.deepEqual(redirects, []);
+    assert.equal(shouldSignOut({ enabled: true }, false), false);
+
+    globalThis.fetch = async () => new Response(null, { status: 401 });
+    await assert.rejects(apiFetch("/api/stats"), UnauthorizedError);
+    assert.equal(storage.has("brolly_token"), false);
+    assert.deepEqual(redirects, ["/login/"]);
+  });
+}
+
+for (const path of ["/login", "/login/"]) {
+  test(`anonymous API 401 does not loop on ${path}`, async () => {
+    pathname = path;
+    response = new Response(null, { status: 401 });
+    await assert.rejects(apiFetch("/api/stats"), UnauthorizedError);
+    assert.equal(storage.size, 0);
+    assert.deepEqual(redirects, []);
+  });
+}
+
 for (const path of ["/", "/login", "/login/"]) {
   test(`transport failure keeps the session so a retry can succeed: ${path}`, async () => {
     pathname = path;
@@ -278,6 +312,112 @@ test("authentication status adopts the session the page cookie holds", async () 
   assert.equal(storage.get("brolly_token"), "cookie-session-token");
   assert.equal(requiresLogin(true), false);
 });
+
+for (const staleResponse of [
+  () => new Response(null, { status: 401 }),
+  () => Response.json({ enabled: false, token: "old-cookie-token" }),
+]) {
+  test(`authentication status refreshes an old response after login: ${staleResponse().status}`, async () => {
+    const oldResponse = Promise.withResolvers<Response>();
+    let statusRequests = 0;
+    globalThis.fetch = async (_input, options) => {
+      if (options?.method === "POST") {
+        return Response.json({ token: "new-token" });
+      }
+      statusRequests++;
+      return statusRequests === 1
+        ? oldResponse.promise
+        : Response.json({ enabled: true, token: "new-token" });
+    };
+    const pending = fetchAuthStatus();
+    await login("admin", "test-only-password");
+    oldResponse.resolve(staleResponse());
+    const status = await pending;
+    assert.deepEqual(status, { enabled: true });
+    assert.equal(storage.get("brolly_token"), "new-token");
+    assert.deepEqual(redirects, []);
+    assert.equal(shouldSignOut(status, false), false);
+    assert.equal(statusRequests, 2);
+  });
+}
+
+for (const token of [null, "expired-token"]) {
+  for (const path of ["/", "/login", "/login/"]) {
+    test(`current authentication status 401 signs out without looping: ${token ?? "anonymous"} at ${path}`, async () => {
+      pathname = path;
+      if (token) storage.set("brolly_token", token);
+      response = new Response(null, { status: 401 });
+      await assert.rejects(fetchAuthStatus(), UnauthorizedError);
+      assert.equal(storage.size, 0);
+      assert.deepEqual(redirects, path === "/" ? ["/login/"] : []);
+    });
+  }
+}
+
+test("authentication status cannot replace a login while decoding its body", async () => {
+  const body = Promise.withResolvers<string>();
+  const oldResponse = new Response(
+    new ReadableStream({
+      async start(controller) {
+        controller.enqueue(new TextEncoder().encode(await body.promise));
+        controller.close();
+      },
+    }),
+  );
+  let statusRequests = 0;
+  globalThis.fetch = async (_input, options) => {
+    if (options?.method === "POST") {
+      return Response.json({ token: "new-token" });
+    }
+    return ++statusRequests === 1
+      ? oldResponse
+      : Response.json({ enabled: true, token: "new-token" });
+  };
+  const pending = fetchAuthStatus();
+  await Promise.resolve();
+  await login("admin", "test-only-password");
+  body.resolve(JSON.stringify({ enabled: false, token: "old-cookie-token" }));
+  assert.deepEqual(await pending, { enabled: true });
+  assert.equal(storage.get("brolly_token"), "new-token");
+  assert.deepEqual(redirects, []);
+});
+
+for (const failure of ["network", "body"]) {
+  test(`old authentication ${failure} failure refreshes the current session`, async () => {
+    const failed = Promise.withResolvers<Response>();
+    const body = Promise.withResolvers<string>();
+    let statusRequests = 0;
+    globalThis.fetch = async (_input, options) => {
+      if (options?.method === "POST")
+        return Response.json({ token: "new-token" });
+      if (++statusRequests > 1)
+        return Response.json({ enabled: true, token: "new-token" });
+      if (failure === "network") return failed.promise;
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            void body.promise.then(
+              (text) => {
+                controller.enqueue(new TextEncoder().encode(text));
+                controller.close();
+              },
+              (error: unknown) => controller.error(error),
+            );
+          },
+        }),
+      );
+    };
+    const pending = fetchAuthStatus();
+    await Promise.resolve();
+    await login("admin", "test-only-password");
+    if (failure === "network") failed.reject(new TypeError("Failed to fetch"));
+    else body.reject(new TypeError("Body read failed"));
+    assert.deepEqual(await pending, { enabled: true });
+    assert.equal(storage.get("brolly_token"), "new-token");
+    assert.deepEqual(redirects, []);
+    assert.equal(statusRequests, 2);
+  });
+}
 
 test("authentication status without a usable token keeps the stored session", async () => {
   for (const body of [
