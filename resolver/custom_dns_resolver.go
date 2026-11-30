@@ -191,8 +191,8 @@ func (r *CustomDNSResolver) processRequest(
 			return true, nodata, nil
 		}
 
-		if i := strings.IndexRune(domain, '.'); i >= 0 {
-			domain = domain[i+1:]
+		if i, end := dns.NextLabel(domain, 0); !end {
+			domain = domain[i:]
 		} else {
 			break
 		}
