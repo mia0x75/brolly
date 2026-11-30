@@ -140,14 +140,10 @@ export async function executeQuery(
   const raw = (await res.json()) as {
     reason: string;
     response: string;
+    answers: string[];
     responseType: string;
     returnCode: string;
   };
-
-  // Parse the raw Brolly response into the UI format
-  const answers = raw.response
-    ? raw.response.split(/,\s+(?=[A-Z0-9]+\s+\()/).map((s) => s.trim())
-    : [];
 
   let detail: string | null = null;
   if (raw.responseType === "BLOCKED" && raw.reason) {
@@ -158,7 +154,7 @@ export async function executeQuery(
   return {
     responseType: raw.responseType,
     returnCode: raw.returnCode,
-    answers,
+    answers: raw.answers,
     detail,
   };
 }

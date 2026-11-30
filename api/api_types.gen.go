@@ -61,6 +61,9 @@ type ApiQueryRequest struct {
 
 // ApiQueryResult defines model for api.QueryResult.
 type ApiQueryResult struct {
+	// Answers individual DNS answers in response order
+	Answers []string `json:"answers"`
+
 	// Reason brolly reason for resolution
 	Reason string `json:"reason"`
 

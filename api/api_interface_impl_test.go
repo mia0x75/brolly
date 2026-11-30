@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"github.com/mia0x75/brolly/model"
 	"github.com/mia0x75/brolly/stats"
 	"github.com/mia0x75/brolly/util"
+	"github.com/miekg/dns"
 	"github.com/stretchr/testify/mock"
 
 	. "github.com/mia0x75/brolly/helpertest"
@@ -73,6 +75,35 @@ var _ = Describe("API implementation tests", func() {
 
 	Describe("Query API", func() {
 		When("Query is called", func() {
+			It("returns individual MX and TXT answers alongside the formatted response", func() {
+				for _, recordType := range []string{"MX", "TXT"} {
+					values := []string{"10 mx1.example.test.", "20 mx2.example.test."}
+					if recordType == "TXT" {
+						values = []string{`"first, A (inside text)"`, `"second"`}
+					}
+					message := new(dns.Msg)
+					for _, value := range values {
+						rr, err := dns.NewRR("example.test. 300 IN " + recordType + " " + value)
+						Expect(err).Should(Succeed())
+						message.Answer = append(message.Answer, rr)
+					}
+					querierMock.On("Query", ctx, "", net.IP(nil), "example.test.", dns.Type(dns.StringToType[recordType])).
+						Return(&model.Response{Res: message}, nil)
+					response, err := sut.Query(ctx, QueryRequestObject{
+						Body: &ApiQueryRequest{Query: "example.test", Type: recordType},
+					})
+					Expect(err).Should(Succeed())
+					body, err := json.Marshal(response)
+					Expect(err).Should(Succeed())
+					var payload struct {
+						Answers  []string `json:"answers"`
+						Response string   `json:"response"`
+					}
+					Expect(json.Unmarshal(body, &payload)).Should(Succeed())
+					Expect(payload.Answers).Should(Equal([]string{message.Answer[0].String(), message.Answer[1].String()}))
+					Expect(payload.Response).Should(Equal(util.AnswerToString(message.Answer)))
+				}
+			})
 			It("should return 200 on success", func() {
 				queryResponse, err := util.NewMsgWithAnswer(
 					"domain.", 123, A, "0.0.0.0",
