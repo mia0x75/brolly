@@ -3,10 +3,14 @@ package stringcache
 import (
 	"maps"
 	"slices"
+	"sync"
+	"sync/atomic"
 )
 
 type ChainedGroupedCache struct {
-	caches []GroupedStringCache
+	caches      []GroupedStringCache
+	publication sync.Mutex
+	generation  atomic.Uint64
 }
 
 func NewChainedGroupedCache(caches ...GroupedStringCache) *ChainedGroupedCache {
@@ -16,15 +20,40 @@ func NewChainedGroupedCache(caches ...GroupedStringCache) *ChainedGroupedCache {
 }
 
 func (c *ChainedGroupedCache) ElementCount(group string) int {
-	sum := 0
-	for _, cache := range c.caches {
-		sum += cache.ElementCount(group)
+	for {
+		generation := c.readGeneration()
+		sum := 0
+		for _, cache := range c.caches {
+			sum += cache.ElementCount(group)
+		}
+		if generation == c.generation.Load() {
+			return sum
+		}
 	}
-
-	return sum
 }
 
 func (c *ChainedGroupedCache) Contains(searchString string, groups []string) map[string]string {
+	for {
+		generation := c.readGeneration()
+		result := c.contains(searchString, groups)
+		if generation == c.generation.Load() {
+			return result
+		}
+	}
+}
+
+func (c *ChainedGroupedCache) readGeneration() uint64 {
+	generation := c.generation.Load()
+	if generation%2 != 0 {
+		c.publication.Lock()
+		generation = c.generation.Load()
+		c.publication.Unlock()
+	}
+
+	return generation
+}
+
+func (c *ChainedGroupedCache) contains(searchString string, groups []string) map[string]string {
 	// result is allocated lazily so the common no-match case stays allocation-free.
 	// Ordering of matched groups is not defined here; callers that render the
 	// result sort it (see resolver.formatBlockReason).
@@ -96,11 +125,13 @@ func (c *ChainedGroupedCache) Refresh(group string) GroupFactory {
 
 	return &chainedGroupFactory{
 		cacheFactories: cacheFactories,
+		cache:          c,
 	}
 }
 
 type chainedGroupFactory struct {
 	cacheFactories []GroupFactory
+	cache          *ChainedGroupedCache
 }
 
 func (c *chainedGroupFactory) AddEntry(entry string) bool {
@@ -123,7 +154,21 @@ func (c *chainedGroupFactory) Count() int {
 }
 
 func (c *chainedGroupFactory) Finish() {
-	for _, factory := range c.cacheFactories {
-		factory.Finish()
+	// Build large immutable caches before blocking lookups for the publication step.
+	commits := make([]func(), len(c.cacheFactories))
+	for i, factory := range c.cacheFactories {
+		if prepared, ok := factory.(interface{ prepare() func() }); ok {
+			commits[i] = prepared.prepare()
+		} else {
+			commits[i] = factory.Finish
+		}
+	}
+	c.cache.publication.Lock()
+	defer c.cache.publication.Unlock()
+	// Odd generations mark an incomplete publication; overlapping readers retry.
+	c.cache.generation.Add(1)
+	defer c.cache.generation.Add(1)
+	for _, commit := range commits {
+		commit()
 	}
 }

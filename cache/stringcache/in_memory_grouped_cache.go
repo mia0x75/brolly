@@ -116,6 +116,11 @@ func (c *inMemoryGroupFactory) Count() int {
 }
 
 func (c *inMemoryGroupFactory) Finish() {
+	c.prepare()()
+}
+
+func (c *inMemoryGroupFactory) prepare() func() {
 	sc := c.factory.create()
-	c.finishFn(sc)
+
+	return func() { c.finishFn(sc) }
 }
