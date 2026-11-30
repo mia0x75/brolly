@@ -416,7 +416,8 @@ func (r *BlockingResolver) DisableBlocking(ctx context.Context, duration time.Du
 		))
 	} else {
 		s.autoEnable = true
-		s.disableEnd = time.Now().Add(duration)
+		disableEnd := time.Now().Add(duration)
+		s.disableEnd = disableEnd
 
 		log.Log().InfoContext(ctx, fmt.Sprintf(
 			"disable blocking for %s for group(s) '%s'",
@@ -425,12 +426,30 @@ func (r *BlockingResolver) DisableBlocking(ctx context.Context, duration time.Du
 		))
 
 		s.enableTimer = time.AfterFunc(duration, func() {
-			r.EnableBlocking(ctx)
-			log.Log().InfoContext(ctx, "blocking enabled again")
+			r.enableBlockingIfCurrent(ctx, disableEnd)
 		})
 	}
 
 	return nil
+}
+
+func (r *BlockingResolver) enableBlockingIfCurrent(ctx context.Context, disableEnd time.Time) {
+	s := r.status
+	s.lock.Lock()
+
+	// Stop cannot cancel an expired callback that is already waiting for this lock.
+	if !s.autoEnable || !s.disableEnd.Equal(disableEnd) {
+		s.lock.Unlock()
+
+		return
+	}
+
+	s.enabled = true
+	s.disabledGroups = []string{}
+	s.autoEnable = false
+	s.lock.Unlock()
+
+	log.Log().InfoContext(ctx, "blocking enabled again")
 }
 
 // BlockingStatus returns the current blocking status
