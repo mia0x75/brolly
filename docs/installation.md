@@ -86,7 +86,7 @@ may not match the access address, and is rejected by the CLI. See
     mkdir -p config
     cp config.yml config/config.yml
     sudo chown 100:100 config config/config.yml
-    docker run --rm -it -v "$PWD/config:/config" mia0x75/brolly \
+    docker run --rm -it -v "$PWD/config:/config" ghcr.io/mia0x75/brolly \
       auth --config /config --username admin
     ```
 
@@ -121,7 +121,7 @@ may not match the access address, and is rejected by the CLI. See
         mounting a **named volume** over either path works with no host-side setup:
 
         ```sh
-        docker run -v brolly_cache:/app/cache ... mia0x75/brolly
+        docker run -v brolly_cache:/app/cache ... ghcr.io/mia0x75/brolly
         ```
 
         A **bind mount** always keeps the host directory's ownership, so it needs one of:
@@ -144,7 +144,7 @@ may not match the access address, and is rejected by the CLI. See
         ```sh
         docker run --name brolly -v /path/to/config:/config:ro \
           -e BROLLY_CONFIG_FILE=/config -p 127.0.0.1:4000:4000 \
-          -p 53:53/tcp -p 53:53/udp mia0x75/brolly
+          -p 53:53/tcp -p 53:53/udp ghcr.io/mia0x75/brolly
         ```
 
     === "Docker Compose"
@@ -154,7 +154,7 @@ may not match the access address, and is rejected by the CLI. See
         ```yaml
         services:
           brolly:
-            image: mia0x75/brolly
+            image: ghcr.io/mia0x75/brolly
             container_name: brolly
             restart: unless-stopped
             # Optional the instance hostname for logging purpose
@@ -201,7 +201,7 @@ path like '/app/allowlists/allowlist.txt' in the config file.
     ```yaml
     services:
       brolly:
-        image: mia0x75/brolly
+        image: ghcr.io/mia0x75/brolly
         container_name: brolly
         restart: unless-stopped
         ports:
