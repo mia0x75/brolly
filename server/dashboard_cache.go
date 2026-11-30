@@ -2,6 +2,7 @@ package server
 
 import (
 	"cmp"
+	"context"
 	"slices"
 	"sync"
 	"time"
@@ -205,16 +206,13 @@ func buildTopSnapshot(dimension, window string) (*topWindowSnapshot, error) {
 func buildTopSnapshotAt(now time.Time, dimension, window string) (*topWindowSnapshot, error) {
 	entityGranularity, entityStart, entityEnd := topEntityBounds(now, window)
 
-	entities, err := storage.GetTopEntities(dimension, entityGranularity, entityStart, entityEnd)
-	if err != nil {
-		return nil, err
-	}
-
 	// The percentages always use the complete window as the denominator, even
 	// when the entities themselves come from the trailing rollup.
 	totalGranularity, totalStart, totalEnd := topWindowBounds(now, window)
 
-	global, err := storage.SumGlobalStats(totalGranularity, totalStart, totalEnd)
+	entities, global, err := storage.GetTopEntitiesWithTotals(context.Background(), dimension,
+		storage.MetricRange{Granularity: entityGranularity, Start: entityStart, End: entityEnd},
+		storage.MetricRange{Granularity: totalGranularity, Start: totalStart, End: totalEnd})
 	if err != nil {
 		return nil, err
 	}
