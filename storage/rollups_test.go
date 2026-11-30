@@ -216,6 +216,30 @@ func TestWindowRollupsCurrentFollowsDayBoundary(t *testing.T) {
 	require.True(t, WindowRollupsCurrent(next))
 }
 
+func TestWindowRollupsRestoreDaysAfterClockRollback(t *testing.T) {
+	resetStorageState()
+	t.Cleanup(resetStorageState)
+	require.NoError(t, InitDB(filepath.Join(t.TempDir(), "rollback.db")))
+	now := time.Date(2026, time.November, 28, 12, 0, 0, 0, time.UTC)
+	batch, err := NewBatch()
+	require.NoError(t, err)
+	defer RollbackBatch(batch)
+	require.NoError(t, UpsertMetrics(batch, []MetricInput{{
+		Dimension: DimensionDomain, Granularity: GranularityDay, BucketStart: DayBucket(now),
+		Entity: "today.test", EntityLabel: "today.test", Delta: MetricsDelta{Total: 10},
+	}}))
+	require.NoError(t, CommitBatch(batch))
+	for _, at := range []time.Time{now, now.AddDate(0, 0, -1), now} {
+		require.NoError(t, MaintainWindowRollups(at))
+	}
+	for _, spec := range WindowSpecs() {
+		rows, err := GetTopEntities(DimensionDomain, spec.Granularity, 0, 0)
+		require.NoError(t, err)
+		require.Len(t, rows, 1, spec.Granularity)
+		require.Equal(t, uint64(10), rows[0].Total)
+	}
+}
+
 func TestWindowMaintenanceWaitsForUpdate(t *testing.T) {
 	resetStorageState()
 	t.Cleanup(resetStorageState)
