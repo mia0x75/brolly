@@ -14,13 +14,50 @@ import (
 	"unsafe"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/mia0x75/brolly/auth"
 	"github.com/mia0x75/brolly/config"
 	"github.com/mia0x75/brolly/model"
 	"github.com/mia0x75/brolly/resolver"
+	"github.com/mia0x75/brolly/util"
 	"github.com/miekg/dns"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
+
+func TestManagementVersion(t *testing.T) {
+	hash, err := auth.HashPassword([]byte(authTestPassword))
+	require.NoError(t, err)
+	service := newAuthService(&config.Config{Auth: config.Auth{Username: "admin", PasswordHash: hash}})
+	router := createAdminRouter(nil, nil, nil, false)
+	router.Post("/api/login", service.login)
+	handler := service.middleware(router)
+	require.Equal(t, http.StatusUnauthorized, authTestRequest(handler, http.MethodGet, "/api/version", "").Code)
+	login, cookie := authTestSignIn(t, handler, authTestPassword)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/version", nil)
+	request.AddCookie(cookie)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	require.Equal(t, http.StatusUnauthorized, recorder.Code)
+	original := util.Version
+	t.Cleanup(func() { util.Version = original })
+	for _, tc := range []struct {
+		name, version, want string
+	}{
+		{"release", "v1.2.3", `{"version":"v1.2.3"}`},
+		{"development commit", "abc1234", `{"version":"abc1234"}`},
+		{"undefined build", "undefined", `{"version":"dev"}`},
+		{"empty build", "", `{"version":"dev"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			util.Version = tc.version
+			response := authTestRequest(handler, http.MethodGet, "/api/version", login.Token)
+			require.Equal(t, http.StatusOK, response.Code)
+			require.Equal(t, "application/json", response.Header().Get(contentTypeHeader))
+			require.Equal(t, "no-store", response.Header().Get(cacheControlHeader))
+			require.JSONEq(t, tc.want, response.Body.String())
+		})
+	}
+}
 
 func TestDoHRejectsNonQueries(t *testing.T) {
 	t.Parallel()

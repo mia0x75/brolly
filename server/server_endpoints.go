@@ -252,6 +252,15 @@ func createAdminRouter(
 	router.Post("/api/stats/refresh", handleRefreshStats)
 	router.Post("/api/stats/cleanup", handleCleanupHistory)
 	registerStatsListsHandler(router, listCounts)
+	router.Get("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		version := util.Version
+		if version == "" || version == "undefined" {
+			version = "dev"
+		}
+		writeJSON(w, struct {
+			Version string `json:"version"`
+		}{Version: version})
+	})
 
 	if pprof {
 		configureDebugHandler(router)
