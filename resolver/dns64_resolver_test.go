@@ -17,6 +17,34 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestDNS64PreservesBlockedInputs(t *testing.T) {
+	for _, qtype := range []uint16{dns.TypeA, dns.TypeAAAA} {
+		t.Run(dns.TypeToString[qtype], func(t *testing.T) {
+			upstream := NewMockChainedResolver(t)
+			upstream.EXPECT().Resolve(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, req *model.Request) (*model.Response, error) {
+				response := new(dns.Msg).SetReply(req.Req)
+				kind := model.ResponseTypeRESOLVED
+				if req.Req.Question[0].Qtype == qtype {
+					kind = model.ResponseTypeBLOCKED
+					if qtype == dns.TypeA {
+						response.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: "host.example.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60}, A: net.IPv4zero}}
+					}
+				}
+
+				return &model.Response{Res: response, RType: kind, Reason: "blocked input"}, nil
+			})
+			chain := Chain(NewDNS64Resolver(config.DNS64{Enable: true}), upstream)
+			query := new(dns.Msg).SetQuestion("host.example.", dns.TypeAAAA)
+			response, err := chain.Resolve(t.Context(), &model.Request{Req: query})
+			require.NoError(t, err)
+			require.Equal(t, model.ResponseTypeBLOCKED, response.RType)
+			require.Equal(t, "blocked input", response.Reason)
+			require.Equal(t, query.Question, response.Res.Question)
+			require.Empty(t, response.Res.Answer)
+		})
+	}
+}
+
 func TestDNS64PreservesForwardedSubnet(t *testing.T) {
 	upstream := NewMockChainedResolver(t)
 	var seen []*dns.Msg
