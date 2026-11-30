@@ -602,6 +602,8 @@ var _ = Describe("UpstreamResolver", Label("upstreamResolver"), func() {
 		})
 		When("Configured DoH resolver returns a body larger than a DNS message", func() {
 			BeforeEach(func() {
+				// A cold TLS handshake and oversized body under -race can exceed the suite's 50 ms timeout.
+				sutConfig.Timeout = config.Duration(time.Second)
 				modifyHTTPRespFn = func(w http.ResponseWriter) {
 					_, err := w.Write(make([]byte, dns.MaxMsgSize+1))
 					Expect(err).Should(Succeed())

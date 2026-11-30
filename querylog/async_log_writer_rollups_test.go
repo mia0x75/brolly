@@ -122,7 +122,12 @@ BEGIN SELECT RAISE(ABORT, 'unexpected full rebuild'); END`)
 	w, err = NewAsyncLogWriter(t.Context(), path, config.QueryLogRetention{}, time.Hour, 100)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, w.Close()) })
-	require.True(t, storage.WindowRollupsReady(), "normal restart rebuilt complete windows")
+	// Startup cleanup can temporarily clear readiness while holding the maintenance lock.
+	require.NoError(t, storage.WithWindowRollupUpdateContext(t.Context(), func() error {
+		require.True(t, storage.WindowRollupsReady(), "normal restart rebuilt complete windows")
+
+		return nil
+	}))
 	w.Write(entry)
 	require.NoError(t, w.Close())
 	assertWriterRollupCounts(t, 2)
