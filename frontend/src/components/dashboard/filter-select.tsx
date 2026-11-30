@@ -19,6 +19,7 @@ interface FilterSelectProps {
   onSelect: (type: "domain" | "client", value: string) => void;
   showDomains?: boolean;
   showClients?: boolean;
+  search?: string;
 }
 
 export function FilterSelect({
@@ -27,12 +28,28 @@ export function FilterSelect({
   onSelect,
   showDomains = true,
   showClients = true,
+  search = "",
 }: FilterSelectProps) {
   const { domains, clients } = suggestions;
 
   return (
     <CommandList>
       <CommandEmpty>No results found.</CommandEmpty>
+      {search.trim() && (
+        <CommandGroup heading="Filter by entered value">
+          {(["domain", "client"] as const)
+            .filter((type) => (type === "domain" ? showDomains : showClients))
+            .map((type) => (
+              <CommandItem
+                key={type}
+                value={`entered:${type}:${search.trim()}`}
+                onSelect={() => onSelect(type, search.trim())}
+              >
+                Filter {type}: {search.trim()}
+              </CommandItem>
+            ))}
+        </CommandGroup>
+      )}
       {showDomains && domains.length > 0 && (
         <CommandGroup heading="Domains">
           {domains.map((domain) => (

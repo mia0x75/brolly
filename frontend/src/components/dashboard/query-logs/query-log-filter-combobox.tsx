@@ -124,6 +124,7 @@ export function QueryLogFilterCombobox({
           <FilterSelect
             value={value}
             suggestions={suggestions}
+            search={search}
             onSelect={handleSelect}
           />
         </Command>
