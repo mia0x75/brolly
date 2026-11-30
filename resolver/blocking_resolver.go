@@ -920,7 +920,7 @@ func (r *BlockingResolver) queryForFQIdentifierIPs(ctx context.Context, identifi
 
 	var result []net.IP
 
-	var ttl time.Duration
+	ttl := time.Duration(math.MaxInt64)
 
 	for _, qType := range []uint16{dns.TypeA, dns.TypeAAAA} {
 		resp, err := r.next.Resolve(ctx, &model.Request{
@@ -929,16 +929,25 @@ func (r *BlockingResolver) queryForFQIdentifierIPs(ctx context.Context, identifi
 
 		if err == nil && resp.Res.Rcode == dns.RcodeSuccess {
 			for _, rr := range resp.Res.Answer {
-				ttl = time.Duration(atomic.LoadUint32(&rr.Header().Ttl)) * time.Second
-
 				switch v := rr.(type) {
 				case *dns.A:
 					result = append(result, v.A)
 				case *dns.AAAA:
 					result = append(result, v.AAAA)
+				case *dns.CNAME:
+				default:
+					continue
 				}
+				ttl = min(ttl, time.Duration(atomic.LoadUint32(&rr.Header().Ttl))*time.Second)
 			}
+		} else {
+			ttl = min(ttl, defaultBlockingCleanUpInterval)
 		}
+	}
+
+	if ttl == 0 {
+		// An uncacheable address or alias must not extend a client's policy membership.
+		result = nil
 	}
 
 	if len(result) != 0 {
