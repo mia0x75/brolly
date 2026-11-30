@@ -62,7 +62,7 @@ func TestJSONValues(t *testing.T) {
 			attrs: []slog.Attr{
 				slog.String("quotes\"and\\slashes", "\"\\\n\r\t\a\v\x00\x1f"),
 				slog.String("HTML", "<script>&</script>"),
-				slog.String("Unicode", "日志\u2028\u2029"),
+				slog.String("Unicode", "\u65e5\u5fd7\u2028\u2029"),
 				slog.String("invalid UTF-8\xff", "invalid\xfe\xff"),
 			},
 		},
@@ -70,7 +70,7 @@ func TestJSONValues(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			record := slog.NewRecord(at, slog.LevelWarn, "message\n<&>日志", 0)
+			record := slog.NewRecord(at, slog.LevelWarn, "message\n<&>\u65e5\u5fd7", 0)
 			record.AddAttrs(tt.attrs...)
 			fields := RecordFields(record)
 			for _, key := range []string{"time", "level", "msg"} {
@@ -127,7 +127,7 @@ func TestJSONEncodingErrors(t *testing.T) {
 }
 
 func FuzzJSONString(f *testing.F) {
-	for _, seed := range []string{"", "A example.com.", "\"\\\n\x00<&>", "日志\u2028\u2029", "invalid\xff"} {
+	for _, seed := range []string{"", "A example.com.", "\"\\\n\x00<&>", "\u65e5\u5fd7\u2028\u2029", "invalid\xff"} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, value string) {

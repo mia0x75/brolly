@@ -432,7 +432,7 @@ func TestEngineDifferential(t *testing.T) {
 	)
 	queries := []string{
 		"", "x.io", "not-present.example.org", "EXAMPLE.COM", "apple.de",
-		"www.google.com", "amazon", "ads.example", "例子.测试", "a\x00b",
+		"www.google.com", "amazon", "ads.example", "\u4f8b\u5b50.\u6d4b\u8bd5", "a\x00b",
 	}
 	for _, d := range domains {
 		queries = append(queries, d, "a.b."+d, d+".invalid")
