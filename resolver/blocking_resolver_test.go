@@ -2,15 +2,19 @@ package resolver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
+	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/mia0x75/brolly/cache"
 	"github.com/mia0x75/brolly/config"
 	. "github.com/mia0x75/brolly/evt"
 	. "github.com/mia0x75/brolly/helpertest"
@@ -36,6 +40,46 @@ func TestDisableBlockingRejectedGroupPreservesRecovery(t *testing.T) {
 		time.Sleep(time.Minute)
 		synctest.Wait()
 		require.True(t, r.BlockingStatus().Enabled)
+	})
+}
+
+func TestFQDNClientPolicyRecoversAfterLookupFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := config.Blocking{ClientGroupsBlock: map[string][]string{"device.example": {"restricted"}}}
+		r := &BlockingResolver{typed: withType("blocking"), clientGroups: newClientGroupsIndex(cfg)}
+		var healthy atomic.Bool
+		upstream := &mockResolver{ResolveFn: func(_ context.Context, req *Request) (*Response, error) {
+			if !healthy.Load() {
+				return nil, errors.New("temporary lookup failure")
+			}
+			msg := new(dns.Msg).SetReply(req.Req)
+			if req.Req.Question[0].Qtype == dns.TypeA {
+				msg.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Ttl: 5}, A: net.IPv4(192, 0, 2, 10)}}
+			}
+
+			return &Response{Res: msg}, nil
+		}}
+		upstream.On("Resolve", mock.Anything).Return(nil, nil)
+		r.Next(upstream)
+		entries := cache.NewCacheWithOnExpired[[]net.IP](cache.Options{CleanupInterval: time.Second},
+			r.queryForFQIdentifierIPs)
+		r.fqdnIPCache = entries
+		entries.Start(t.Context())
+		defer entries.Stop()
+		r.initFQDNIPCache(t.Context())
+		require.Equal(t, 1, entries.TotalCount(), "failed lookups must retain their refresh schedule")
+		request := &Request{ClientIP: net.IPv4(192, 0, 2, 10)}
+		for _, available := range []bool{true, false, true} {
+			healthy.Store(available)
+			time.Sleep(2 * defaultBlockingCleanUpInterval)
+			synctest.Wait()
+			groups := r.collectGroupsForClient(request)
+			if available {
+				require.Len(t, groups, 1)
+			} else {
+				require.Empty(t, groups)
+			}
+		}
 	})
 }
 
