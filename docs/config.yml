@@ -224,8 +224,9 @@ caching:
   # Max number of domains to be kept in cache for prefetching (soft limit). Useful on systems with limited amount of RAM.
   # Default (0): unlimited
   prefetchMaxItemsCount: 0
-  # Time how long negative results (NXDOMAIN response or empty result) are cached. A value of -1 will disable caching for negative results.
-  # The limit that minTime describes for a response with DNSSEC signatures applies to a negative result too.
+  # Maximum TTL for negative results (NXDOMAIN / NODATA). Use -1 to disable negative caching.
+  # SOA TTL, SOA MINIMUM, answer TTLs and DNSSEC proofs may shorten this limit; minTime never extends it.
+  # Without an SOA, the configured limit still applies, subject to any answer or DNSSEC proof TTLs.
   # Default: 30m
   cacheTimeNegative: 30m
 

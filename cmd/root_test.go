@@ -5,16 +5,64 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"testing"
 
 	"github.com/mia0x75/brolly/api"
 	"github.com/mia0x75/brolly/config"
 	"github.com/mia0x75/brolly/log"
+	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/require"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	. "github.com/mia0x75/brolly/helpertest"
 )
+
+func TestCommandsKeepExplicitDefaultConfigPath(t *testing.T) {
+	saveCommandGlobals(t)
+	t.Cleanup(log.SaveSettings(log.Log()))
+	t.Chdir(t.TempDir())
+	require.NoError(t, os.WriteFile(defaultConfigPath,
+		[]byte("upstreams: {groups: {default: [192.0.2.53]}}\nports: {admin: '127.0.0.1:4000'}\n"), 0o600))
+	t.Setenv(configFileEnvVar, "missing-environment-config.yml")
+	for _, name := range []string{"root", "serve", "refresh", "healthcheck"} {
+		t.Run(name, func(t *testing.T) {
+			root := NewRootCommand()
+			args := []string{"--config", defaultConfigPath}
+			command := root
+			if name != "root" {
+				var err error
+				command, _, err = root.Find([]string{name})
+				require.NoError(t, err)
+				args = append([]string{name}, args...)
+			}
+			called := false
+			command.RunE = func(_ *cobra.Command, _ []string) error {
+				called = true
+				cfg, err := loadConfig(true, func(*config.Config) {})
+				if err == nil {
+					require.Equal(t, config.ListenConfig{"127.0.0.1:4000"}, cfg.Ports.Admin)
+				}
+
+				return err
+			}
+			root.SetArgs(args)
+			require.NoError(t, root.Execute())
+			require.True(t, called)
+		})
+	}
+}
+
+func TestVersionDoesNotRequireConfiguration(t *testing.T) {
+	saveCommandGlobals(t)
+	t.Setenv(configFileEnvVar, "")
+	command := NewRootCommand()
+	command.SetOut(io.Discard)
+	command.SetErr(io.Discard)
+	command.SetArgs([]string{"version"})
+	require.NoError(t, command.Execute())
+}
 
 // Mock implementation of codeWithStatus interface for testing
 type mockResponse struct {

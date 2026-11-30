@@ -106,7 +106,7 @@ func (r *CachingResolver) reloadCacheEntry(ctx context.Context, cacheKey string)
 	// TTLs the normal put path produces.
 	msg := response.Res.Copy()
 	ttl := r.prepareCacheTTLs(msg)
-	if ttl <= 0 && hasCacheSignatures(msg) {
+	if ttl <= 0 {
 		return nil, 0
 	}
 
@@ -398,8 +398,7 @@ func (r *CachingResolver) putInCache(
 	response *model.Response,
 	ttl time.Duration,
 ) {
-	if !isCacheableResponseType(response.RType) || !isResponseCacheable(response.Res) ||
-		(ttl <= 0 && hasCacheSignatures(response.Res)) {
+	if !isCacheableResponseType(response.RType) || !isResponseCacheable(response.Res) || ttl <= 0 {
 		return
 	}
 
@@ -452,14 +451,23 @@ func hasCacheSignatures(msg *dns.Msg) bool {
 // lifetime. Signed proofs keep their aging bounds so cached hits can be revalidated.
 func (r *CachingResolver) prepareCacheTTLs(msg *dns.Msg) time.Duration {
 	signed := hasCacheSignatures(msg)
+	negative := isNegativeCacheResponse(msg)
 
 	for _, rr := range msg.Answer {
 		h := rr.Header()
-		if !signed && r.cfg.MinCachingTime.IsAboveZero() {
+		if !signed && !negative && r.cfg.MinCachingTime.IsAboveZero() {
 			h.Ttl = max(h.Ttl, r.cfg.MinCachingTime.SecondsU32())
 		}
 		if r.cfg.MaxCachingTime.IsAboveZero() {
 			h.Ttl = min(h.Ttl, r.cfg.MaxCachingTime.SecondsU32())
+		}
+	}
+	if negative {
+		for _, rr := range msg.Ns {
+			if soa, ok := rr.(*dns.SOA); ok {
+				// Downstream caches must age the denial from its effective authoritative TTL.
+				soa.Hdr.Ttl = min(soa.Hdr.Ttl, soa.Minttl)
+			}
 		}
 	}
 
@@ -480,14 +488,37 @@ func (r *CachingResolver) prepareCacheTTLs(msg *dns.Msg) time.Duration {
 	return r.cacheLifetime(msg, signed)
 }
 
+func isNegativeCacheResponse(msg *dns.Msg) bool {
+	if msg.Rcode != dns.RcodeSuccess || len(msg.Answer) == 0 {
+		return true
+	}
+	if len(msg.Question) > 0 {
+		qtype := msg.Question[0].Qtype
+		if qtype == dns.TypeANY || slices.ContainsFunc(msg.Answer, func(rr dns.RR) bool {
+			return rr.Header().Rrtype == qtype
+		}) {
+			return false
+		}
+	}
+
+	return slices.ContainsFunc(msg.Ns, func(rr dns.RR) bool {
+		_, ok := rr.(*dns.SOA)
+
+		return ok
+	})
+}
+
 // cacheLifetime derives the insertion and aging baseline from the packed record TTLs.
 func (r *CachingResolver) cacheLifetime(msg *dns.Msg, signed bool) time.Duration {
 	ttl := time.Duration(math.MaxInt32) * time.Second
 
-	if msg.Rcode != dns.RcodeSuccess || len(msg.Answer) == 0 {
+	if isNegativeCacheResponse(msg) {
 		ttl = r.cfg.CacheTimeNegative.ToDuration()
-		if !signed {
-			return ttl
+		for _, rr := range msg.Ns {
+			if soa, ok := rr.(*dns.SOA); ok {
+				// RFC 2308 bounds denial caching even when the configured limit is longer.
+				ttl = min(ttl, time.Duration(min(soa.Hdr.Ttl, soa.Minttl))*time.Second)
+			}
 		}
 	}
 

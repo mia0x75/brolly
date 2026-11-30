@@ -188,6 +188,7 @@ func SetAuth(path string, credentials Auth) error {
 		return err
 	}
 	mergeMappingNodes(root, &newAuth)
+	appendAuthOverrides(root, &newAuth)
 
 	var output bytes.Buffer
 	encoder := yaml3.NewEncoder(&output)
@@ -200,6 +201,19 @@ func SetAuth(path string, credentials Auth) error {
 	}
 
 	return writeAuthFile(target, output.Bytes())
+}
+
+// yaml.v2 applies later merge keys to structs, so credential overrides must follow them.
+func appendAuthOverrides(mapping, overrides *yaml3.Node) {
+	for i := 0; i+1 < len(overrides.Content); i += 2 {
+		index := mappingValueIndex(mapping, overrides.Content[i])
+		key, value := mapping.Content[index-1], mapping.Content[index]
+		if value.Kind == yaml3.MappingNode && overrides.Content[i+1].Kind == yaml3.MappingNode {
+			appendAuthOverrides(value, overrides.Content[i+1])
+		}
+		mapping.Content = append(mapping.Content[:index-1], mapping.Content[index+1:]...)
+		mapping.Content = append(mapping.Content, key, value)
+	}
 }
 
 func authWriteTarget(path string) (string, error) {

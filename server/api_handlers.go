@@ -118,11 +118,12 @@ type ListedStatsResponse struct {
 	AllowlistDomains int `json:"allowlistDomains"`
 }
 
-// CleanupResponse reports the rows removed by a normal history cleanup.
+// CleanupResponse includes committed deletions even when later cleanup work fails.
 type CleanupResponse struct {
-	Months           int `json:"months"`
-	QueryLogsDeleted int `json:"queryLogsDeleted"`
-	MetricsDeleted   int `json:"metricsDeleted"`
+	Months           int    `json:"months"`
+	QueryLogsDeleted int    `json:"queryLogsDeleted"`
+	MetricsDeleted   int    `json:"metricsDeleted"`
+	Error            string `json:"error,omitempty"`
 }
 
 // --- Utility helpers ---
@@ -674,19 +675,19 @@ func handleCleanupHistory(w http.ResponseWriter, r *http.Request) {
 	}
 
 	result, err := storage.CleanUpContext(r.Context(), months)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, fmt.Sprintf("can't clean up history: %v", err))
-
-		return
-	}
-
 	invalidateDashboardCache()
-
-	writeJSON(w, CleanupResponse{
+	response := CleanupResponse{
 		Months:           months,
 		QueryLogsDeleted: result.QueryLogsDeleted,
 		MetricsDeleted:   result.MetricsDeleted,
-	})
+	}
+	if err != nil {
+		response.Error = fmt.Sprintf("Cleanup stopped. Deleted query logs: %d; metric rows: %d. %v",
+			result.QueryLogsDeleted, result.MetricsDeleted, err)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+	}
+	writeJSON(w, response)
 }
 
 // handleStatsListed serves GET /api/stats/lists with the current denylist and

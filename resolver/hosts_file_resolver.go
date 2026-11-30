@@ -271,9 +271,12 @@ func (r *HostsFileResolver) parseFile(
 			return nil
 		}
 
-		hostsChan <- entry
-
-		return nil
+		select {
+		case hostsChan <- entry:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	})
 	if err != nil {
 		return err

@@ -144,6 +144,9 @@ may not match the access address, and is rejected by the CLI. See
 
     Brolly Docker images are published as `ghcr.io/mia0x75/brolly` on GitHub Container Registry.
 
+    Without an explicit tag, Docker uses `latest`, which follows the highest stable version that has passed the release checks and been published.
+    Select a version tag to use a preview release. An older release finishing later cannot move `latest` backward.
+
     === "docker run"
 
         Execute the following command from the command line:

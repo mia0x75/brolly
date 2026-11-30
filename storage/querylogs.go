@@ -3,7 +3,9 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +15,7 @@ import (
 const (
 	minRetentionMonths = 1
 	maxRetentionMonths = 12
+	cleanupBatchSize   = 512
 )
 
 // QueryLogEntry is a single parsed query log record destined for the query_logs table.
@@ -275,35 +278,24 @@ func CleanUp(months int) (CleanupResult, error) {
 
 // CleanUpContext lets shutdown interrupt retention maintenance.
 func CleanUpContext(ctx context.Context, months int) (CleanupResult, error) {
+	return cleanUpContext(ctx, months, time.Now())
+}
+
+func cleanUpContext(ctx context.Context, months int, now time.Time) (CleanupResult, error) {
 	var result CleanupResult
-
-	err := WithWindowRollupUpdateContext(ctx, func() error {
-		now := time.Now()
-		if err := maintainWindowRollups(ctx, now); err != nil {
-			return err
-		}
-		cutoff := retentionCutoff(now, months)
-
-		return withTxContext(ctx, func(tx *sql.Tx) error {
-			deleted, err := deleteExpiredQueryLogs(ctx, tx, cutoff)
-			if err != nil {
-				return err
-			}
-			result.QueryLogsDeleted = deleted
-			deleted, err = deleteExpiredMetrics(ctx, tx, cutoff, now)
-			if err != nil {
-				return err
-			}
-			result.MetricsDeleted = deleted
-
-			return nil
-		})
-	})
+	cutoff := retentionCutoff(now, months)
+	var err error
+	result.QueryLogsDeleted, err = cleanupQueryLogs(ctx, cutoff)
 	if err != nil {
-		return CleanupResult{}, err
+		return result, err
 	}
+	// Preserve source day buckets until a failed rollup can be recovered.
+	if err := MaintainWindowRollupsContext(ctx, now); err != nil {
+		return result, err
+	}
+	result.MetricsDeleted, err = cleanupMetrics(ctx, cutoff, now)
 
-	return result, nil
+	return result, err
 }
 
 func retentionCutoff(now time.Time, months int) time.Time {
@@ -330,24 +322,73 @@ func clampRetentionMonths(months int) int {
 	return months
 }
 
-// deleteExpiredQueryLogs deletes the query log rows older than the cutoff.
-func deleteExpiredQueryLogs(ctx context.Context, conn *sql.Tx, cutoff time.Time) (int, error) {
-	result, err := conn.ExecContext(ctx, "DELETE FROM query_logs WHERE timestamp < ?", cutoff.UnixMilli())
+type queryLogCleanupCursor struct {
+	timestamp int64
+	id        int64
+}
+
+func cleanupQueryLogs(ctx context.Context, cutoff time.Time) (int, error) {
+	conn, err := getDB()
+	if err != nil {
+		return 0, err
+	}
+	var maxID int64
+	if err := conn.QueryRowContext(ctx, "SELECT COALESCE(MAX(id), 0) FROM query_logs").Scan(&maxID); err != nil {
+		return 0, fmt.Errorf("can't snapshot query_logs cleanup: %w", err)
+	}
+	cursor := queryLogCleanupCursor{timestamp: math.MinInt64}
+	total := 0
+	for {
+		var deleted int
+		err := WithWindowRollupUpdateContext(ctx, func() error {
+			return withTxContext(ctx, func(tx *sql.Tx) error {
+				var err error
+				deleted, err = deleteExpiredQueryLogs(ctx, tx, cutoff, maxID, &cursor)
+
+				return err
+			})
+		})
+		if err != nil {
+			return total, err
+		}
+		total += deleted
+		if deleted < cleanupBatchSize {
+			return total, nil
+		}
+	}
+}
+
+func deleteExpiredQueryLogs(
+	ctx context.Context, tx *sql.Tx, cutoff time.Time, maxID int64, cursor *queryLogCleanupCursor,
+) (int, error) {
+	// The ID ceiling excludes concurrent inserts, including backdated entries.
+	var next queryLogCleanupCursor
+	err := tx.QueryRowContext(ctx, `SELECT timestamp, id FROM (
+SELECT timestamp, id FROM query_logs WHERE timestamp < ? AND id <= ? AND (timestamp, id) > (?, ?)
+ORDER BY timestamp, id LIMIT ?) ORDER BY timestamp DESC, id DESC LIMIT 1`,
+		cutoff.UnixMilli(), maxID, cursor.timestamp, cursor.id, cleanupBatchSize).Scan(&next.timestamp, &next.id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("can't read query_logs cleanup boundary: %w", err)
+	}
+	result, err := tx.ExecContext(ctx, `DELETE FROM query_logs WHERE id IN (
+SELECT id FROM query_logs WHERE timestamp < ? AND id <= ? AND (timestamp, id) > (?, ?)
+ORDER BY timestamp, id LIMIT ?)`, cutoff.UnixMilli(), maxID, cursor.timestamp, cursor.id, cleanupBatchSize)
 	if err != nil {
 		return 0, fmt.Errorf("can't delete expired query_logs: %w", err)
 	}
-
 	deleted, err := result.RowsAffected()
 	if err != nil {
 		return 0, fmt.Errorf("can't count expired query_logs: %w", err)
 	}
+	*cursor = next
 
 	return int(deleted), nil
 }
 
-// deleteExpiredMetrics deletes the short-lived metric buckets older than the
-// cutoff. The global daily metrics and the all_time counters are kept.
-func deleteExpiredMetrics(ctx context.Context, conn *sql.Tx, cutoff, now time.Time) (int, error) {
+func cleanupMetrics(ctx context.Context, cutoff, now time.Time) (int, error) {
 	// Short calendar months must still cover the full dashboard range and its source bucket.
 	chartCutoff := now.Add(-time.Duration(window30dDays) * 24 * time.Hour).Truncate(time.Hour)
 	if chartCutoff.Before(cutoff) {
@@ -373,12 +414,11 @@ func deleteExpiredMetrics(ctx context.Context, conn *sql.Tx, cutoff, now time.Ti
 	// primary-key range scan (granularity, dimension, bucket_start).
 	for _, granularity := range []string{GranularityMinute, GranularityHour} {
 		for _, dimension := range cleanupDimensions {
-			deleted, err := deleteMetricBuckets(ctx, conn, granularity, dimension, cutoffSec)
+			deleted, err := cleanupMetricBuckets(ctx, granularity, dimension, cutoffSec, now)
+			total += deleted
 			if err != nil {
 				return total, err
 			}
-
-			total += deleted
 		}
 	}
 
@@ -388,12 +428,11 @@ func deleteExpiredMetrics(ctx context.Context, conn *sql.Tx, cutoff, now time.Ti
 			continue
 		}
 
-		deleted, err := deleteMetricBuckets(ctx, conn, GranularityDay, dimension, cutoffDay)
+		deleted, err := cleanupMetricBuckets(ctx, GranularityDay, dimension, cutoffDay, now)
+		total += deleted
 		if err != nil {
 			return total, err
 		}
-
-		total += deleted
 	}
 
 	return total, nil
@@ -410,20 +449,83 @@ var cleanupDimensions = []string{
 	DimensionQueryType,
 }
 
-// deleteMetricBuckets removes every bucket of one dimension older than cutoff.
-func deleteMetricBuckets(ctx context.Context, conn *sql.Tx, granularity, dimension string, cutoff int64) (int, error) {
-	result, err := conn.ExecContext(ctx, `
-DELETE FROM metrics
-WHERE granularity = ? AND dimension = ? AND bucket_start < ?`,
-		granularity, dimension, cutoff)
+type metricCleanupCursor struct {
+	bucket int64
+	entity string
+}
+
+func cleanupMetricBuckets(
+	ctx context.Context, granularity, dimension string, cutoff int64, now time.Time,
+) (int, error) {
+	conn, err := getDB()
+	if err != nil {
+		return 0, err
+	}
+	// Bound the work even if a writer keeps adding expired metric keys ahead of the cursor.
+	var remaining int
+	err = conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM metrics
+WHERE granularity = ? AND dimension = ? AND bucket_start < ?`, granularity, dimension, cutoff).Scan(&remaining)
+	if err != nil {
+		return 0, fmt.Errorf("can't snapshot expired %s metrics: %w", granularity, err)
+	}
+	cursor := metricCleanupCursor{bucket: math.MinInt64}
+	total := 0
+	for remaining > 0 {
+		var deleted int
+		err := WithWindowRollupUpdateContext(ctx, func() error {
+			if !WindowRollupsReady() {
+				if err := maintainWindowRollups(ctx, now); err != nil {
+					return err
+				}
+			}
+
+			return withTxContext(ctx, func(tx *sql.Tx) error {
+				var err error
+				deleted, err = deleteMetricBuckets(ctx, tx, granularity, dimension, cutoff,
+					min(remaining, cleanupBatchSize), &cursor)
+
+				return err
+			})
+		})
+		if err != nil {
+			return total, err
+		}
+		total += deleted
+		remaining -= deleted
+		if deleted == 0 {
+			break
+		}
+	}
+
+	return total, nil
+}
+
+func deleteMetricBuckets(
+	ctx context.Context, tx *sql.Tx, granularity, dimension string, cutoff int64, limit int, cursor *metricCleanupCursor,
+) (int, error) {
+	var next metricCleanupCursor
+	err := tx.QueryRowContext(ctx, `SELECT bucket_start, entity FROM (
+SELECT bucket_start, entity FROM metrics
+WHERE granularity = ? AND dimension = ? AND bucket_start < ? AND (bucket_start, entity) >= (?, ?)
+ORDER BY bucket_start, entity LIMIT ?) ORDER BY bucket_start DESC, entity DESC LIMIT 1`,
+		granularity, dimension, cutoff, cursor.bucket, cursor.entity, limit).Scan(&next.bucket, &next.entity)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("can't read %s cleanup boundary: %w", granularity, err)
+	}
+	result, err := tx.ExecContext(ctx, `DELETE FROM metrics
+WHERE granularity = ? AND dimension = ? AND (bucket_start, entity) >= (?, ?) AND (bucket_start, entity) <= (?, ?)`,
+		granularity, dimension, cursor.bucket, cursor.entity, next.bucket, next.entity)
 	if err != nil {
 		return 0, fmt.Errorf("can't delete expired %s metrics: %w", granularity, err)
 	}
-
 	deleted, err := result.RowsAffected()
 	if err != nil {
-		return 0, fmt.Errorf("can't count expired %s metrics: %w", granularity, err)
+		return 0, fmt.Errorf("can't delete expired %s metrics: %w", granularity, err)
 	}
+	*cursor = next
 
 	return int(deleted), nil
 }

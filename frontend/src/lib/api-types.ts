@@ -11,12 +11,8 @@ export interface LogEntry {
   durationMs: number | null;
   reason: string | null;
   questionName: string | null;
-  answer: string | null;
-  responseCode: string | null;
   responseType: string | null;
   questionType: string | null;
-  hostname: string | null;
-  effectiveTldp: string | null;
   id?: string | null;
 }
 

@@ -32,14 +32,14 @@ func NewConditionalUpstreamResolver(
 
 	for domain, upstreams := range cfg.Mapping.Upstreams {
 		name := fmt.Sprintf("<conditional in %s>", domain)
-		groupCfg := config.NewUpstreamGroup(name, upstreamsCfg, upstreams)
+		groupCfg := upstreamsCfg
 
 		// Override init strategy for conditional upstreams to always use blocking initialization.
 		// This ensures conditional upstreams are always ready to resolve their domains,
 		// even if the default upstream is unreachable during async initialization.
 		groupCfg.Init.Strategy = config.InitStrategyBlocking
 
-		r, err := NewParallelBestResolver(ctx, groupCfg, bootstrap)
+		r, err := newUpstreamGroupResolver(ctx, groupCfg, name, upstreams, bootstrap)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create conditional upstream resolver for domain %s: %w", domain, err)
 		}
@@ -125,7 +125,7 @@ func (r *ConditionalUpstreamResolver) Resolve(ctx context.Context, request *mode
 
 	// The mapped resolver failed or had nothing: ask the rest of the chain,
 	// using the original name (`fallbackUpstream`).
-	if shouldFallbackUpstream(&r.cfg.RewriterConfig, response, err) {
+	if shouldFallbackUpstream(ctx, &r.cfg.RewriterConfig, response, err) {
 		logger.LogAttrs(ctx, log.LevelTrace, "fallback to next resolver", slog.Any("next_resolver", Name(r.next)))
 
 		return r.next.Resolve(ctx, request)

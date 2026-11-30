@@ -3,6 +3,10 @@ package resolver
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sync/atomic"
+	"testing"
+	"time"
 
 	"github.com/mia0x75/brolly/config"
 	. "github.com/mia0x75/brolly/helpertest"
@@ -14,7 +18,105 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 )
+
+func TestConditionalFallbackUsesParentContext(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		parentState  string
+		empty        bool
+		wantFallback bool
+	}{
+		{"child deadline with live parent", "live", false, true},
+		{"canceled parent", "canceled", false, false},
+		{"expired parent", "expired", false, false},
+		{"empty response after parent cancel", "canceled", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			switch tc.parentState {
+			case "canceled":
+				cancel()
+			case "expired":
+				var stop context.CancelFunc
+				ctx, stop = context.WithDeadline(ctx, time.Now().Add(-time.Second))
+				defer stop()
+			}
+			mapped := &mockResolver{ResolveFn: func(ctx context.Context, req *Request) (*Response, error) {
+				if tc.empty {
+					return &Response{Res: new(dns.Msg).SetReply(req.Req)}, nil
+				}
+				child, stop := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+				defer stop()
+
+				return nil, fmt.Errorf("upstream child: %w", child.Err())
+			}}
+			mapped.On("Resolve", mock.Anything).Return(nil, nil)
+			fallbackCalls := 0
+			fallback := &mockResolver{ResolveFn: func(_ context.Context, req *Request) (*Response, error) {
+				fallbackCalls++
+				require.Equal(t, "host.source.example.", req.Req.Question[0].Name)
+
+				return &Response{Res: new(dns.Msg).SetReply(req.Req), RType: ResponseTypeRESOLVED}, nil
+			}}
+			fallback.On("Resolve", mock.Anything).Return(nil, nil)
+			cfg := config.ConditionalUpstream{
+				Rewrite: map[string]string{"source.example": "target.example"}, FallbackUpstream: true,
+			}
+			resolver := &ConditionalUpstreamResolver{configurable: withConfig(&cfg), typed: withType("conditional_upstream"), mapping: map[string]Resolver{"target.example": mapped}}
+			Chain(resolver, fallback)
+			request := newRequest("host.source.example.", A)
+			_, err := resolver.Resolve(ctx, request)
+			if tc.wantFallback || tc.empty {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, ctx.Err())
+			}
+			require.Equal(t, tc.wantFallback, fallbackCalls == 1)
+			require.Equal(t, "host.source.example.", request.Req.Question[0].Name)
+		})
+	}
+}
+
+func TestConditionalUpstreamStrictUsesOnlyHealthyPrimary(t *testing.T) {
+	var backupQueries atomic.Int32
+	primaryHandler := dns.HandlerFunc(func(w dns.ResponseWriter, req *dns.Msg) {
+		if req.Question[0].Name == "host.strict.example." {
+			time.Sleep(20 * time.Millisecond)
+		}
+		msg, err := util.NewMsgWithAnswer(req.Question[0].Name, 60, A, "192.0.2.1")
+		if err == nil {
+			msg.SetReply(req)
+			_ = w.WriteMsg(msg)
+		}
+	})
+	backupHandler := dns.HandlerFunc(func(w dns.ResponseWriter, req *dns.Msg) {
+		if req.Question[0].Name == "host.strict.example." {
+			backupQueries.Add(1)
+		}
+		msg, err := util.NewMsgWithAnswer(req.Question[0].Name, 60, A, "192.0.2.2")
+		if err == nil {
+			msg.SetReply(req)
+			_ = w.WriteMsg(msg)
+		}
+	})
+	primary := startBudgetUpstream(t, primaryHandler, primaryHandler)
+	backup := startBudgetUpstream(t, backupHandler, backupHandler)
+	cfg := defaultUpstreamsConfig
+	cfg.Strategy = config.UpstreamStrategyStrict
+	cfg.Timeout = config.Duration(time.Second)
+	cfg.Init.Strategy = config.InitStrategyFast
+	resolver, err := NewConditionalUpstreamResolver(t.Context(), config.ConditionalUpstream{
+		Mapping: config.ConditionalUpstreamMapping{Upstreams: map[string][]config.Upstream{"strict.example": {primary, backup}}},
+	}, cfg, systemResolverBootstrap)
+	require.NoError(t, err)
+	response, err := resolver.Resolve(t.Context(), newRequest("host.strict.example.", A))
+	require.NoError(t, err)
+	require.EqualValues(t, 0, backupQueries.Load(), "strict conditional forwarding must leave a healthy primary's backup idle")
+	require.Equal(t, "192.0.2.1", response.Res.Answer[0].(*dns.A).A.String())
+}
 
 var _ = Describe("ConditionalUpstreamResolver", Label("conditionalResolver"), func() {
 	var (

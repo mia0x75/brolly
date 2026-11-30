@@ -334,10 +334,7 @@ func TestAuthService(t *testing.T) {
 		assert.NotEqual(t, first.Token, second.Token)
 		result := authTestRequest(handler, http.MethodPost, "/api/logout", first.Token)
 		assert.Equal(t, http.StatusNoContent, result.Code)
-		response := http.Response{Header: result.Header()}
-		cookies := response.Cookies()
-		require.Len(t, cookies, 1)
-		assert.Equal(t, -1, cookies[0].MaxAge)
+		assert.Empty(t, result.Header().Get("Set-Cookie"))
 		assert.Equal(t, http.StatusUnauthorized, authTestRequest(handler, http.MethodGet, "/api/status", first.Token).Code)
 		assert.Equal(t, http.StatusOK, authTestRequest(handler, http.MethodGet, "/api/status", second.Token).Code)
 		request := httptest.NewRequestWithContext(

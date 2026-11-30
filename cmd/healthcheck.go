@@ -1,9 +1,22 @@
 package cmd
 
 import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
 	"fmt"
+	"io"
+	"mime"
 	"net"
+	"net/http"
+	"net/url"
+	"os"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/mia0x75/brolly/config"
 	"github.com/mia0x75/brolly/log"
@@ -12,12 +25,15 @@ import (
 )
 
 const (
-	defaultDNSPort   = 53
-	defaultIPAddress = "127.0.0.1"
+	defaultDNSPort            = 53
+	defaultIPAddress          = "127.0.0.1"
+	healthcheckTimeout        = 2 * time.Second
+	healthcheckDNSContentType = "application/dns-message"
 )
 
 func NewHealthcheckCommand() *cobra.Command {
-	network := "tcp"
+	client := &dns.Client{Net: "tcp"}
+	var endpoint url.URL
 	c := &cobra.Command{
 		Use:   "healthcheck",
 		Short: "performs healthcheck",
@@ -28,18 +44,24 @@ func NewHealthcheckCommand() *cobra.Command {
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 			_ = args
 
-			cfg, err := initConfig()
-			network = "tcp"
+			var cfg *config.Config
+			err := resolveConfigPath(cmd)
+			if err == nil {
+				cfg, err = initConfig()
+			}
+			client = &dns.Client{Net: "tcp"}
+			endpoint = url.URL{}
 			if err != nil {
 				log.Log().Warn(fmt.Sprintf("using the flag defaults: %v", err))
-			} else if cfg.Ports.ProxyProtocol.Has(config.ProxyProtocolTypeDns) {
-				network = "udp"
-			}
 
-			return nil
+				return nil
+			}
+			endpoint, err = configureHealthcheck(cmd, cfg, client)
+
+			return err
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return healthcheck(cmd, args, network)
+			return healthcheck(cmd, args, client, endpoint)
 		},
 	}
 
@@ -49,7 +71,133 @@ func NewHealthcheckCommand() *cobra.Command {
 	return c
 }
 
-func healthcheck(cmd *cobra.Command, args []string, network string) error {
+func configureHealthcheck(cmd *cobra.Command, cfg *config.Config, client *dns.Client) (url.URL, error) {
+	if len(cfg.Ports.DNS) != 0 {
+		if cfg.Ports.ProxyProtocol.Has(config.ProxyProtocolTypeDns) {
+			client.Net = "udp"
+		}
+
+		return url.URL{}, nil
+	}
+	var endpoint url.URL
+	var address string
+	switch {
+	case len(cfg.Ports.TLS) != 0:
+		address = cfg.Ports.TLS[0]
+		client.Net = "tcp-tls"
+	case len(cfg.Ports.HTTPS) != 0:
+		address = cfg.Ports.HTTPS[0]
+		endpoint = url.URL{Scheme: "https", Path: cfg.Ports.DOHPath}
+	case len(cfg.Ports.HTTP) != 0:
+		address = cfg.Ports.HTTP[0]
+		endpoint = url.URL{Scheme: "http", Path: cfg.Ports.DOHPath}
+	default:
+		return url.URL{}, nil
+	}
+	host, port, err := splitListenAddress(address)
+	if err != nil {
+		return url.URL{}, fmt.Errorf("can't parse healthcheck listener: %w", err)
+	}
+	dnsHost, dnsPort = defaultIPAddress, port
+	if host != "" && !net.ParseIP(host).IsUnspecified() {
+		dnsHost = host
+	}
+	if client.Net == "tcp-tls" || endpoint.Scheme == "https" {
+		tlsHost := dnsHost
+		if cmd.Flags().Changed("bindip") {
+			tlsHost, _ = cmd.Flags().GetString("bindip")
+		}
+		client.TLSConfig, err = healthcheckTLSConfig(cfg.CertFile, tlsHost)
+		if err != nil {
+			return url.URL{}, err
+		}
+	}
+
+	return endpoint, nil
+}
+
+func healthcheckTLSConfig(certFile, host string) (*tls.Config, error) {
+	configuration := &tls.Config{MinVersion: tls.VersionTLS12}
+	if certFile == "" {
+		// Ephemeral certificates have no trust anchor; only credential-free loopback liveness skips identity checks.
+		configuration.InsecureSkipVerify = net.ParseIP(host).IsLoopback()
+
+		return configuration, nil
+	}
+	data, err := os.ReadFile(certFile)
+	if err != nil {
+		return nil, fmt.Errorf("can't read healthcheck TLS certificate: %w", err)
+	}
+	block, _ := pem.Decode(data)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return nil, errors.New("healthcheck TLS certificate contains no certificates")
+	}
+	certificate, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("can't parse healthcheck TLS certificate: %w", err)
+	}
+	configuration.RootCAs = x509.NewCertPool()
+	configuration.RootCAs.AddCert(certificate)
+	if net.ParseIP(host).IsLoopback() {
+		// A local bind address need not appear in the configured certificate's identities.
+		if len(certificate.DNSNames) != 0 {
+			configuration.ServerName = strings.Replace(certificate.DNSNames[0], "*", "healthcheck", 1)
+		} else if len(certificate.IPAddresses) != 0 {
+			configuration.ServerName = certificate.IPAddresses[0].String()
+		}
+	}
+
+	return configuration, nil
+}
+
+func exchangeHealthcheckDoH(
+	ctx context.Context, endpoint string, query *dns.Msg, tlsConfig *tls.Config,
+) (*dns.Msg, error) {
+	wire, err := query.Pack()
+	if err != nil {
+		return nil, fmt.Errorf("can't encode healthcheck DNS query: %w", err)
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(wire))
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Content-Type", healthcheckDNSContentType)
+	request.Header.Set("Accept", healthcheckDNSContentType)
+	client := &http.Client{
+		Transport: &http.Transport{TLSClientConfig: tlsConfig},
+		Timeout:   healthcheckTimeout,
+		// A redirect must not carry the local TLS policy to a different endpoint.
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	defer client.CloseIdleConnections()
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("healthcheck DoH HTTP status: %s", response.Status)
+	}
+	mediaType, _, err := mime.ParseMediaType(response.Header.Get("Content-Type"))
+	if err != nil || mediaType != healthcheckDNSContentType {
+		return nil, errors.New("healthcheck DoH response is not a DNS message")
+	}
+	wire, err = io.ReadAll(io.LimitReader(response.Body, dns.MaxMsgSize+1))
+	if err != nil {
+		return nil, fmt.Errorf("can't read healthcheck DNS response: %w", err)
+	}
+	if len(wire) > dns.MaxMsgSize {
+		return nil, errors.New("healthcheck DNS response is too large")
+	}
+	reply := new(dns.Msg)
+	if err := reply.Unpack(wire); err != nil {
+		return nil, fmt.Errorf("can't decode healthcheck DNS response: %w", err)
+	}
+
+	return reply, nil
+}
+
+func healthcheck(cmd *cobra.Command, args []string, client *dns.Client, endpoint url.URL) error {
 	_ = args
 	port, _ := cmd.Flags().GetUint16("port")
 	bindIP, _ := cmd.Flags().GetString("bindip")
@@ -63,13 +211,24 @@ func healthcheck(cmd *cobra.Command, args []string, network string) error {
 		bindIP = dnsHost
 	}
 
-	c := new(dns.Client)
-	c.Net = network
 	m := new(dns.Msg)
 	m.SetQuestion("healthcheck.brolly.", dns.TypeA)
 
 	addr := net.JoinHostPort(bindIP, strconv.FormatUint(uint64(port), 10))
-	response, _, err := c.Exchange(m, addr)
+	var response *dns.Msg
+	var err error
+	if endpoint.Scheme != "" {
+		target := endpoint
+		target.Host = addr
+		response, err = exchangeHealthcheckDoH(cmd.Context(), target.String(), m, client.TLSConfig)
+	} else {
+		response, _, err = client.Exchange(m, addr)
+	}
+	if err == nil && (response == nil || !response.Response || response.Id != m.Id || response.Opcode != m.Opcode ||
+		len(response.Question) != 1 || !strings.EqualFold(response.Question[0].Name, m.Question[0].Name) ||
+		response.Question[0].Qtype != m.Question[0].Qtype || response.Question[0].Qclass != m.Question[0].Qclass) {
+		err = errors.New("healthcheck DNS response does not match the query")
+	}
 	if err == nil && response.Rcode != dns.RcodeSuccess {
 		err = fmt.Errorf("DNS response: %s", dns.RcodeToString[response.Rcode])
 	}

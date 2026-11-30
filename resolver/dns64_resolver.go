@@ -115,7 +115,8 @@ func (r *DNS64Resolver) Resolve(ctx context.Context, request *model.Request) (*m
 
 	// Pass query to next resolver
 	response, err := r.next.Resolve(ctx, request)
-	if err != nil || response.Res.Rcode != dns.RcodeSuccess || response.RType == model.ResponseTypeBLOCKED {
+	if err != nil || response.Res.Truncated || response.Res.Rcode != dns.RcodeSuccess ||
+		response.RType == model.ResponseTypeBLOCKED {
 		return response, err
 	}
 
@@ -232,6 +233,15 @@ func (r *DNS64Resolver) synthesizeFromA(
 		}
 
 		return aaaaResponse, nil // Return original AAAA response
+	}
+
+	if aResponse.Res.Truncated {
+		// An incomplete A input cannot prove NODATA or supply a complete synthesized RRset.
+		truncated := *aaaaResponse
+		truncated.Res = aaaaResponse.Res.Copy()
+		truncated.Res.Truncated = true
+
+		return &truncated, nil
 	}
 
 	// A block is a policy decision; never translate its sink address into a reachable IPv6 address.

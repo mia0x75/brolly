@@ -17,6 +17,52 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestDNS64PreservesTruncatedResponses(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		truncatedAt uint16
+		partialA    bool
+		wantQueries int
+	}{
+		{"AAAA truncation", dns.TypeAAAA, false, 1},
+		{"empty A truncation", dns.TypeA, false, 2},
+		{"partial A truncation", dns.TypeA, true, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			queries := 0
+			var originalAAAA *dns.Msg
+			upstream := NewMockChainedResolver(t)
+			upstream.EXPECT().Resolve(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, req *model.Request) (*model.Response, error) {
+				queries++
+				response := new(dns.Msg).SetReply(req.Req)
+				response.Truncated = req.Req.Question[0].Qtype == tc.truncatedAt
+				if req.Req.Question[0].Qtype == dns.TypeAAAA {
+					response.AuthenticatedData = true
+					response.Ns = []dns.RR{&dns.RRSIG{Hdr: dns.RR_Header{Name: "example.", Rrtype: dns.TypeRRSIG, Class: dns.ClassINET, Ttl: 60}, TypeCovered: dns.TypeNSEC, SignerName: "example."}}
+					originalAAAA = response
+				} else if tc.partialA || tc.truncatedAt == dns.TypeAAAA {
+					response.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: "host.example.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60}, A: net.IPv4(192, 0, 2, 1)}}
+				}
+
+				return &model.Response{Res: response, RType: model.ResponseTypeRESOLVED}, nil
+			})
+			chain := Chain(NewDNS64Resolver(config.DNS64{Enable: true}), upstream)
+			query := new(dns.Msg).SetQuestion("host.example.", dns.TypeAAAA)
+			response, err := chain.Resolve(t.Context(), &model.Request{Req: query})
+			require.NoError(t, err)
+			require.True(t, response.Res.Truncated, "an incomplete input must retain the transport retry signal")
+			require.Equal(t, tc.wantQueries, queries)
+			require.Equal(t, query.Id, response.Res.Id)
+			require.Equal(t, query.Question, response.Res.Question)
+			require.Equal(t, model.ResponseTypeRESOLVED, response.RType)
+			require.Empty(t, response.Res.Answer)
+			require.True(t, response.Res.AuthenticatedData)
+			require.Equal(t, originalAAAA.Ns, response.Res.Ns)
+			require.Equal(t, tc.truncatedAt == dns.TypeAAAA, originalAAAA.Truncated, "the upstream response must stay private")
+		})
+	}
+}
+
 func TestDNS64PreservesBlockedInputs(t *testing.T) {
 	for _, qtype := range []uint16{dns.TypeA, dns.TypeAAAA} {
 		t.Run(dns.TypeToString[qtype], func(t *testing.T) {

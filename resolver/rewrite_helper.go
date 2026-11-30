@@ -2,7 +2,6 @@ package resolver
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -85,14 +84,14 @@ func rewriteDomain(domain string, rewriteMap map[string]string) (string, string)
 //
 // Callers must delegate queries they did not answer themselves before reaching
 // this: a response passed through from the next resolver must not go there again.
-func shouldFallbackUpstream(cfg *config.RewriterConfig, response *model.Response, err error) bool {
-	if !cfg.FallbackUpstream || len(cfg.Rewrite) == 0 {
+func shouldFallbackUpstream(ctx context.Context, cfg *config.RewriterConfig, response *model.Response, err error) bool {
+	if !cfg.FallbackUpstream || len(cfg.Rewrite) == 0 || ctx.Err() != nil {
 		return false
 	}
 
 	if err != nil {
-		// a dead context fails on the next resolver too, and its error is the useful one
-		return !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
+		// A child timeout leaves the parent budget available for the fallback.
+		return true
 	}
 
 	return response != nil && response != NoResponse && response.Res != nil && len(response.Res.Answer) == 0

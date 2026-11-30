@@ -2,11 +2,38 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import {
+  cleanupHistory,
   executeQuery,
   fetchDashboardConfig,
   fetchQueryLogs,
   fetchStatsSnapshot,
 } from "~/lib/api";
+
+test("cleanup failures report rows that were already deleted", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, options) => {
+    assert.equal(String(input), "/api/stats/cleanup?months=1");
+    assert.equal(options?.method, "POST");
+    return Response.json(
+      {
+        months: 1,
+        queryLogsDeleted: 1,
+        metricsDeleted: 0,
+        error:
+          "Cleanup stopped. Deleted query logs: 1; metric rows: 0. maintenance unavailable",
+      },
+      { status: 500 },
+    );
+  };
+  try {
+    await assert.rejects(
+      cleanupHistory(1),
+      /Deleted query logs: 1; metric rows: 0/,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 
 test("dashboard configuration accepts supported chart scales", async () => {
   const originalFetch = globalThis.fetch;

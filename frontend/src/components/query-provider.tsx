@@ -9,6 +9,10 @@ export function QueryProvider({ children }: { children: ReactNode }) {
     () =>
       new QueryClient({
         defaultOptions: {
+          mutations: {
+            networkMode: "always",
+            retry: false,
+          },
           queries: {
             staleTime: 30_000,
             retry: (count, error) =>

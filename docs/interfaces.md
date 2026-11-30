@@ -30,7 +30,7 @@ session. `POST /api/login` accepts `application/json` with `username` and
 both return `401 invalid credentials`.
 
 Include `Authorization: Bearer <token>` on all other API and debug requests.
-`POST /api/logout` revokes the current token, clears the page cookie and returns
+`POST /api/logout` revokes the current token and returns
 `204`. Tokens expire seven days after login without renewal, and all tokens are
 invalidated by a password reset or server restart. Cookies authenticate pages
 only; the dashboard keeps its API token in `sessionStorage` and clears it before
@@ -40,10 +40,19 @@ administrator out, and a regenerated self-signed certificate surfaces as a
 connection error telling the user to reload. Cross-origin management requests are rejected with `403`.
 An unreadable or invalid auth configuration fails closed with `503`.
 
+Logout revokes only the request's session, and the dashboard clears its local token only if it still belongs to that request. Logout and expired-page responses leave the shared page cookie unchanged, so a late response cannot overwrite a newer login in another tab. A revoked session's cookie no longer authenticates requests; the next login replaces it, or it expires on its own.
+
 Authentication can be disabled only for explicit loopback management binds,
 with a startup warning. Public DoH remains unauthenticated and separate.
 
 ### Common endpoints
+
+`POST /api/stats/cleanup?months=1` removes expired history in batches. If a later
+batch or rollup update fails, HTTP `500` includes the committed
+`queryLogsDeleted` and `metricsDeleted` counts, the selected `months`, and an
+`error` message. Earlier deletions are not rolled back. The dashboard refreshes
+its history and statistics after either outcome, and reports any partial
+progress in the error message.
 
 | Method | Path                  | Purpose                                              |
 | ------ | --------------------- | ---------------------------------------------------- |

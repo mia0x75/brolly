@@ -2,19 +2,105 @@ package resolver
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"net"
+	"strings"
 	"sync"
+	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mia0x75/brolly/config"
 	. "github.com/mia0x75/brolly/helpertest"
+	"github.com/mia0x75/brolly/lists"
 	"github.com/mia0x75/brolly/log"
 	. "github.com/mia0x75/brolly/model"
 	"github.com/miekg/dns"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 )
+
+type hostsRefreshDownloader func(context.Context, string) (io.ReadCloser, error)
+
+func (d hostsRefreshDownloader) DownloadFile(ctx context.Context, source string) (io.ReadCloser, error) {
+	return d(ctx, source)
+}
+
+type cancelHostsReader struct {
+	io.Reader
+
+	cancel context.CancelFunc
+}
+
+func (r cancelHostsReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	r.cancel()
+
+	return n, err
+}
+
+func TestHostsParseCancellationWithFullBuffer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		downloader := hostsRefreshDownloader(func(context.Context, string) (io.ReadCloser, error) {
+			return io.NopCloser(cancelHostsReader{
+				Reader: strings.NewReader("192.0.2.1 new.example\n"), cancel: cancel,
+			}), nil
+		})
+		opener, err := lists.NewSourceOpener("test", config.BytesSource{
+			Type: config.BytesSourceTypeHttp, From: "https://lists.example/hosts",
+		}, downloader)
+		require.NoError(t, err)
+		entries := make(chan *HostsFileEntry, producersBuffCap)
+		for range cap(entries) {
+			entries <- &HostsFileEntry{}
+		}
+		done := make(chan error, 1)
+		r := &HostsFileResolver{configurable: withConfig(&config.HostsFile{})}
+		go func() { done <- r.parseFile(ctx, opener, entries) }()
+		synctest.Wait()
+		select {
+		case err = <-done:
+		default:
+			<-entries
+			err = <-done
+			t.Error("canceled hosts producer remained blocked on a full buffer without a consumer")
+		}
+		require.ErrorIs(t, err, context.Canceled)
+	})
+}
+
+func TestHostsRefreshAfterCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		cfg := config.HostsFile{Sources: config.NewBytesSources("https://lists.example/hosts")}
+		r := &HostsFileResolver{configurable: withConfig(&cfg), typed: withType("hosts_file")}
+		r.hosts.Store(&splitHostsFileData{})
+		calls := 0
+		r.downloader = hostsRefreshDownloader(func(context.Context, string) (io.ReadCloser, error) {
+			calls++
+			if calls == 2 {
+				return io.NopCloser(cancelHostsReader{
+					Reader: strings.NewReader("192.0.2.1 discarded.example\n"), cancel: cancel,
+				}), nil
+			}
+
+			return io.NopCloser(strings.NewReader(fmt.Sprintf("192.0.2.1 version%d.example\n", calls))), nil
+		})
+		require.NoError(t, r.loadSources(t.Context()))
+		require.ErrorIs(t, r.loadSources(ctx), context.Canceled)
+		require.Equal(t, net.ParseIP("192.0.2.1"), r.hosts.Load().getIP(A, "version1.example"))
+		require.Nil(t, r.hosts.Load().getIP(A, "discarded.example"))
+		require.NoError(t, r.loadSources(t.Context()))
+		require.Equal(t, net.ParseIP("192.0.2.1"), r.hosts.Load().getIP(A, "version3.example"))
+		require.Nil(t, r.hosts.Load().getIP(A, "version1.example"))
+	})
+}
 
 var _ = Describe("HostsFileResolver", func() {
 	var (

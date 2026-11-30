@@ -272,7 +272,7 @@ func (r *CustomDNSResolver) Resolve(ctx context.Context, request *model.Request)
 
 	// The mapping failed or had nothing for this query: ask the rest of the
 	// chain, using the original name (`fallbackUpstream`).
-	if shouldFallbackUpstream(&r.cfg.RewriterConfig, response, err) {
+	if shouldFallbackUpstream(ctx, &r.cfg.RewriterConfig, response, err) {
 		logger.LogAttrs(ctx, log.LevelTrace, "fallback to next resolver", slog.Any("next_resolver", Name(r.next)))
 
 		return r.next.Resolve(ctx, request)

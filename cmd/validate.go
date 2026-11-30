@@ -1,10 +1,8 @@
 package cmd
 
 import (
-	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 
 	"github.com/mia0x75/brolly/config"
 	"github.com/mia0x75/brolly/log"
@@ -24,15 +22,13 @@ func NewValidateCommand() *cobra.Command {
 	}
 }
 
-func validateConfiguration(_ *cobra.Command, _ []string) error {
+func validateConfiguration(cmd *cobra.Command, _ []string) error {
+	if err := resolveConfigPath(cmd); err != nil {
+		return err
+	}
 	log.Log().Info("Validating configuration file: " + configPath)
 
-	_, err := os.Stat(configPath)
-	if err != nil && errors.Is(err, os.ErrNotExist) {
-		return errors.New("configuration path does not exist")
-	}
-
-	cfg, err := loadConfig(false, func(cfg *config.Config) {
+	cfg, err := loadConfig(true, func(cfg *config.Config) {
 		logCfg := commandLogConfig(cfg)
 
 		// validate reports what loading the config logs, so log.level must not hide it

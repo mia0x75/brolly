@@ -308,7 +308,10 @@ for (const body of [{}, { token: 123 }, { token: "" }, null]) {
 
 test("authentication status adopts the session the page cookie holds", async () => {
   response = Response.json({ enabled: true, token: "cookie-session-token" });
-  assert.deepEqual(await fetchAuthStatus(), { enabled: true });
+  assert.deepEqual(await fetchAuthStatus(), {
+    enabled: true,
+    authenticated: true,
+  });
   assert.equal(storage.get("brolly_token"), "cookie-session-token");
   assert.equal(requiresLogin(true), false);
 });
@@ -333,7 +336,7 @@ for (const staleResponse of [
     await login("admin", "test-only-password");
     oldResponse.resolve(staleResponse());
     const status = await pending;
-    assert.deepEqual(status, { enabled: true });
+    assert.deepEqual(status, { enabled: true, authenticated: true });
     assert.equal(storage.get("brolly_token"), "new-token");
     assert.deepEqual(redirects, []);
     assert.equal(shouldSignOut(status, false), false);
@@ -377,7 +380,7 @@ test("authentication status cannot replace a login while decoding its body", asy
   await Promise.resolve();
   await login("admin", "test-only-password");
   body.resolve(JSON.stringify({ enabled: false, token: "old-cookie-token" }));
-  assert.deepEqual(await pending, { enabled: true });
+  assert.deepEqual(await pending, { enabled: true, authenticated: true });
   assert.equal(storage.get("brolly_token"), "new-token");
   assert.deepEqual(redirects, []);
 });
@@ -412,7 +415,7 @@ for (const failure of ["network", "body"]) {
     await login("admin", "test-only-password");
     if (failure === "network") failed.reject(new TypeError("Failed to fetch"));
     else body.reject(new TypeError("Body read failed"));
-    assert.deepEqual(await pending, { enabled: true });
+    assert.deepEqual(await pending, { enabled: true, authenticated: true });
     assert.equal(storage.get("brolly_token"), "new-token");
     assert.deepEqual(redirects, []);
     assert.equal(statusRequests, 2);
@@ -427,14 +430,20 @@ test("authentication status without a usable token keeps the stored session", as
   ]) {
     storage.set("brolly_token", "existing-token");
     response = Response.json(body);
-    assert.deepEqual(await fetchAuthStatus(), { enabled: true });
+    assert.deepEqual(await fetchAuthStatus(), {
+      enabled: true,
+      authenticated: false,
+    });
     assert.equal(storage.get("brolly_token"), "existing-token");
   }
 });
 
 test("authentication status accepts only a boolean", async () => {
   response = Response.json({ enabled: false });
-  assert.deepEqual(await fetchAuthStatus(), { enabled: false });
+  assert.deepEqual(await fetchAuthStatus(), {
+    enabled: false,
+    authenticated: false,
+  });
   response = Response.json({ enabled: "false" });
   await assert.rejects(fetchAuthStatus(), /Invalid authentication status/);
   response = new Response("error", { status: 503 });
@@ -449,6 +458,21 @@ test("logout calls the server before clearing the local session", async () => {
   assert.equal(requests[0]?.options?.method, "POST");
   assert.equal(storage.size, 0);
   assert.deepEqual(redirects, ["/login/"]);
+});
+
+test("a late logout response preserves a newer login", async () => {
+  storage.set("brolly_token", "MOCK_OLD_TOKEN");
+  const oldResponse = Promise.withResolvers<Response>();
+  globalThis.fetch = async (input) =>
+    String(input) === "/api/logout"
+      ? oldResponse.promise
+      : Response.json({ token: "MOCK_NEW_TOKEN" });
+  const pending = logout();
+  await login("admin", "MOCK_PASSWORD");
+  oldResponse.resolve(new Response(null, { status: 204 }));
+  await pending;
+  assert.equal(storage.get("brolly_token"), "MOCK_NEW_TOKEN");
+  assert.deepEqual(redirects, []);
 });
 
 for (const scenario of [

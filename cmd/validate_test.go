@@ -1,7 +1,11 @@
 package cmd
 
 import (
+	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"testing"
 
 	"github.com/mia0x75/brolly/auth"
 	"github.com/mia0x75/brolly/config"
@@ -9,7 +13,65 @@ import (
 	"github.com/mia0x75/brolly/log"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/stretchr/testify/require"
 )
+
+func TestValidateConfigPathSelection(t *testing.T) {
+	saveCommandGlobals(t)
+	t.Cleanup(log.SaveSettings(log.Log()))
+	const valid = "upstreams: {groups: {default: [192.0.2.53]}}\n"
+	for _, tc := range []struct {
+		name        string
+		defaultData string
+		envData     string
+		legacyEnv   bool
+		explicit    bool
+		wantError   bool
+	}{
+		{name: "environment without default", envData: valid},
+		{name: "legacy environment without default", envData: valid, legacyEnv: true},
+		{name: "missing environment path with valid default", defaultData: valid, wantError: true},
+		{name: "missing environment path without default", wantError: true},
+		{name: "explicit default overrides invalid environment", defaultData: valid, envData: "unknown: true\n", explicit: true},
+		{name: "explicit default overrides missing environment", defaultData: valid, explicit: true},
+		{name: "explicit missing default does not use environment", envData: valid, explicit: true, wantError: true},
+		{name: "explicit invalid default is validated", defaultData: "unknown: true\n", envData: valid, explicit: true, wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			t.Setenv(configFileEnvVar, "")
+			t.Setenv(configFileEnvVarOld, "")
+			require.NoError(t, os.Unsetenv(configFileEnvVar))
+			require.NoError(t, os.Unsetenv(configFileEnvVarOld))
+			if tc.defaultData != "" {
+				require.NoError(t, os.WriteFile(defaultConfigPath, []byte(tc.defaultData), 0o600))
+			}
+			envPath := filepath.Join(t.TempDir(), "selected.yml")
+			if tc.envData != "" {
+				require.NoError(t, os.WriteFile(envPath, []byte(tc.envData), 0o600))
+			}
+			if tc.legacyEnv {
+				t.Setenv(configFileEnvVarOld, envPath)
+			} else {
+				t.Setenv(configFileEnvVar, envPath)
+			}
+			command := NewRootCommand()
+			command.SetOut(io.Discard)
+			command.SetErr(io.Discard)
+			args := []string{"validate"}
+			if tc.explicit {
+				args = append(args, "--config", defaultConfigPath)
+			}
+			command.SetArgs(args)
+			err := command.Execute()
+			if tc.wantError {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
 
 var _ = Describe("Validate command", func() {
 	var tmpDir *helpertest.TmpFolder

@@ -128,6 +128,7 @@ test("old API and initial status 401s do not sign out a newer login", async () =
     assert.deepEqual(redirects, []);
     assert.deepEqual(client.getQueryData(["authentication"]), {
       enabled: true,
+      authenticated: true,
     });
   } finally {
     await act(async () => root.unmount());

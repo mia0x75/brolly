@@ -210,6 +210,34 @@ func TestSetAuth(t *testing.T) {
 	assert.Len(t, entries, 1, "successful writes must not leave locks or temporary files")
 }
 
+func TestSetAuthWithYAMLMerge(t *testing.T) {
+	t.Parallel()
+	old := testAuth()
+	old.PasswordHash = strings.Replace(old.PasswordHash, "AAAA", "AQAA", 1)
+	for _, tc := range []struct {
+		name string
+		data string
+	}{
+		{name: "root merge after auth", data: "auth: {username: previous-admin}\n<<:\n  auth: {username: previous-admin, passwordHash: '%s', trustedIPs: [192.0.2.0/24]}\n"},
+		{name: "root merge before auth", data: "<<:\n  auth: {username: previous-admin, passwordHash: '%s', trustedIPs: [192.0.2.0/24]}\nauth: {username: previous-admin}\n"},
+		{name: "root merge alias after auth", data: "auth: &previous {username: previous-admin, passwordHash: '%s', trustedIPs: [192.0.2.0/24]}\n<<: {auth: *previous}\n"},
+		{name: "nested merge after username", data: "auth:\n  username: previous-admin\n  <<: {username: previous-admin, passwordHash: '%s', trustedIPs: [192.0.2.0/24]}\n"},
+		{name: "root merge sequence after auth", data: "auth: {username: previous-admin}\n<<: [{auth: {username: previous-admin, passwordHash: '%s', trustedIPs: [192.0.2.0/24]}}]\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yml")
+			require.NoError(t, os.WriteFile(path, []byte(fmt.Sprintf(tc.data, old.PasswordHash)), 0o600))
+			require.NoError(t, SetAuth(path, testAuth()))
+			cfg := Config{sourcePath: path}
+			credentials, err := cfg.ReadAuth()
+			require.NoError(t, err)
+			assert.Equal(t, testAuth().Username, credentials.Username)
+			assert.Equal(t, testAuth().PasswordHash, credentials.PasswordHash)
+			assert.Equal(t, []string{"192.0.2.0/24"}, credentials.TrustedIPs)
+		})
+	}
+}
+
 func TestSetAuthTargets(t *testing.T) {
 	t.Parallel()
 	t.Run("new file", func(t *testing.T) {
@@ -295,6 +323,7 @@ func TestSetAuthRefusesUnsafeWrites(t *testing.T) {
 		{name: "broken YAML", data: "auth: [\n"},
 		{name: "non mapping", data: "- item\n"},
 		{name: "duplicate keys", data: "log: {}\nlog: {}\n"},
+		{name: "cyclic merge alias", data: "auth: &cycle {<<: *cycle}\n"},
 		{name: "multiple documents", data: "log: {}\n---\nports: {}\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

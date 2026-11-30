@@ -144,9 +144,6 @@ export function Operations() {
   const cleanupMutation = useMutation({
     mutationFn: (months: number) => cleanupHistory(months),
     onSuccess: (result) => {
-      invalidateStatistics();
-      invalidateQueryLogs(queryClient);
-
       // The progress toast scrolls away, the summary toast appears below it.
       showCleanupResult(() => {
         toast.success("Cleanup complete", {
@@ -170,6 +167,8 @@ export function Operations() {
       });
     },
     onSettled: () => {
+      invalidateStatistics();
+      void invalidateQueryLogs(queryClient);
       cleanupStarted.current = false;
     },
   });

@@ -2,7 +2,6 @@ package storage
 
 import (
 	"context"
-	"database/sql"
 	"math"
 	"path/filepath"
 	"slices"
@@ -195,20 +194,8 @@ func TestCleanupPreservesFullDashboardHistory(t *testing.T) {
 			}
 			require.NoError(t, CommitBatch(batch))
 
-			// Use the same fixed clock for rollup maintenance and both retention cutoffs.
-			var result CleanupResult
-			require.NoError(t, WithWindowRollupUpdateContext(t.Context(), func() error {
-				require.NoError(t, maintainWindowRollups(t.Context(), now))
-
-				return withTxContext(t.Context(), func(tx *sql.Tx) error {
-					cutoff := retentionCutoff(now, tc.months)
-					result.QueryLogsDeleted, err = deleteExpiredQueryLogs(t.Context(), tx, cutoff)
-					require.NoError(t, err)
-					result.MetricsDeleted, err = deleteExpiredMetrics(t.Context(), tx, cutoff, now)
-
-					return err
-				})
-			}))
+			result, err := cleanUpContext(t.Context(), tc.months, now)
+			require.NoError(t, err)
 			require.Equal(t, CleanupResult{QueryLogsDeleted: tc.logsDeleted, MetricsDeleted: 11}, result)
 			page, err := GetQueryLogsPage(t.Context(), "", 10, "", "", "", "")
 			require.NoError(t, err)

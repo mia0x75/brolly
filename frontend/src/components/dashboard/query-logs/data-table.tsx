@@ -5,7 +5,6 @@ import {
   useTable,
   type ColumnDef,
   type RowData,
-  type SortingState,
 } from "@tanstack/react-table";
 import { logTableFeatures } from "~/components/dashboard/query-logs/table-features";
 
@@ -25,7 +24,6 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { Button } from "~/components/ui/button";
-import { useState } from "react";
 import { ChevronLeft, ChevronRight, ChevronsLeft } from "lucide-react";
 import { cn } from "~/lib/utils";
 
@@ -144,8 +142,6 @@ export function DataTable<TData extends RowData>({
   onPageSizeChange,
   isLoading,
 }: DataTableProps<TData>) {
-  const [sorting] = useState<SortingState>([]);
-
   const handlePageSizeChange = (value: string) => {
     onPageSizeChange(Number(value));
   };
@@ -157,7 +153,6 @@ export function DataTable<TData extends RowData>({
     manualPagination: true,
     pageCount: haveNext ? pageIndex + 2 : pageIndex + 1,
     state: {
-      sorting,
       pagination: {
         pageIndex,
         pageSize,

@@ -4,16 +4,216 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"io"
+	"net"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/mia0x75/brolly/config"
 	"github.com/miekg/dns"
 	"github.com/quic-go/quic-go"
+	"github.com/quic-go/quic-go/qlogwriter"
 	"github.com/stretchr/testify/require"
 )
+
+func TestQUICConcurrentDialsPublishOneConnection(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	serverTLS, client := newQUICLifecycleTestClient(t)
+	closed := make(chan struct{}, 2)
+	client.quicConfig.Tracer = func(context.Context, bool, quic.ConnectionID) qlogwriter.Trace {
+		return &quicLifecycleRecorder{closed: closed}
+	}
+	listener, entered, resume := gatedQUICLifecycleListener(t, serverTLS)
+	defer resume()
+	type result struct {
+		conn    *quic.Conn
+		release func()
+		err     error
+	}
+	results := make(chan result, 2)
+	for range 2 {
+		go func() {
+			conn, release, err := client.getConnection(ctx, listener.Addr().String())
+			results <- result{conn, release, err}
+		}()
+	}
+	for range 2 {
+		select {
+		case <-entered:
+		case <-time.After(250 * time.Millisecond):
+			t.Error("another dial held the connection mutex during its handshake")
+			resume()
+		}
+	}
+	resume()
+	first, second := <-results, <-results
+	require.NoError(t, first.err)
+	require.NoError(t, second.err)
+	defer first.release()
+	defer second.release()
+	require.Same(t, first.conn, second.conn, "competing dials for one address must reuse the published connection")
+	select {
+	case <-closed:
+	case <-ctx.Done():
+		t.Fatal("the redundant connection was leaked")
+	}
+	require.NoError(t, first.conn.Context().Err())
+	require.NoError(t, client.Close())
+	select {
+	case <-closed:
+	case <-ctx.Done():
+		t.Fatal("the published connection was not closed")
+	}
+}
+
+type quicLifecycleRecorder struct {
+	closed chan<- struct{}
+}
+
+func (r *quicLifecycleRecorder) AddProducer() qlogwriter.Recorder { return r }
+func (r *quicLifecycleRecorder) RecordEvent(qlogwriter.Event)     {}
+func (r *quicLifecycleRecorder) Close() error {
+	r.closed <- struct{}{}
+
+	return nil
+}
+
+func TestQUICBlockedAlternateDialLeavesActiveConnectionAccessible(t *testing.T) {
+	for _, operation := range []string{"reuse", "reset", "close"} {
+		t.Run(operation, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			serverTLS, client := newQUICLifecycleTestClient(t)
+			closed := make(chan struct{}, 3)
+			client.quicConfig.Tracer = func(context.Context, bool, quic.ConnectionID) qlogwriter.Trace {
+				return &quicLifecycleRecorder{closed: closed}
+			}
+			primary, err := quic.ListenAddr("127.0.0.1:0", serverTLS, nil)
+			require.NoError(t, err)
+			defer primary.Close()
+			active, release, err := client.getConnection(ctx, primary.Addr().String())
+			require.NoError(t, err)
+			defer release()
+			_, err = primary.Accept(ctx)
+			require.NoError(t, err)
+			alternate, entered, resume := gatedQUICLifecycleListener(t, serverTLS)
+			defer resume()
+			dialed := make(chan error, 1)
+			go func() {
+				_, release, err := client.getConnection(ctx, alternate.Addr().String())
+				if err == nil {
+					release()
+				}
+				dialed <- err
+			}()
+			select {
+			case <-entered:
+			case <-ctx.Done():
+				t.Fatal("alternate handshake did not start")
+			}
+			operated := make(chan error, 1)
+			go func() {
+				operated <- operateQUICLifecycleClient(ctx, client, active, primary.Addr().String(), operation)
+			}()
+			select {
+			case err := <-operated:
+				require.NoError(t, err)
+			case <-time.After(250 * time.Millisecond):
+				t.Error("active connection operation waited for the alternate handshake")
+				resume()
+				require.NoError(t, <-operated)
+			}
+			if operation == "close" {
+				select {
+				case <-closed:
+				case <-ctx.Done():
+					t.Fatal("Close did not close the active connection")
+				}
+			}
+			resume()
+			err = <-dialed
+			if operation == "close" {
+				require.ErrorIs(t, err, net.ErrClosed, "Close must invalidate pending publication")
+				select {
+				case <-closed:
+				case <-ctx.Done():
+					t.Fatal("the late dial connection was leaked after Close")
+				}
+				reopened, release, err := client.getConnection(ctx, primary.Addr().String())
+				require.NoError(t, err, "a call started after Close may reopen the reusable client")
+				defer release()
+				require.NotSame(t, active, reopened)
+				client.resetConnection(active)
+				require.NoError(t, reopened.Context().Err(), "a stale reset must not close the replacement")
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+func operateQUICLifecycleClient(ctx context.Context, client *quicUpstreamClient, active *quic.Conn, addr, operation string) error {
+	switch operation {
+	case "reuse":
+		conn, release, err := client.getConnection(ctx, addr)
+		if err == nil {
+			release()
+			if conn != active {
+				return errors.New("active connection was replaced during alternate dial")
+			}
+		}
+
+		return err
+	case "reset":
+		client.resetConnection(active)
+
+		return nil
+	default:
+		return client.Close()
+	}
+}
+
+func newQUICLifecycleTestClient(t *testing.T) (*tls.Config, *quicUpstreamClient) {
+	t.Helper()
+	certServer := httptest.NewTLSServer(nil)
+	cert := certServer.TLS.Certificates[0]
+	roots := x509.NewCertPool()
+	roots.AddCert(certServer.Certificate())
+	certServer.Close()
+	client := newQuicUpstreamClient(&tls.Config{RootCAs: roots}, config.QUICConfig{})
+	t.Cleanup(func() { require.NoError(t, client.Close()) })
+
+	return &tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: []string{"doq"}}, client
+}
+
+func gatedQUICLifecycleListener(t *testing.T, serverTLS *tls.Config) (*quic.Listener, <-chan struct{}, func()) {
+	t.Helper()
+	entered := make(chan struct{}, 2)
+	gate := make(chan struct{})
+	var once sync.Once
+	resume := func() { once.Do(func() { close(gate) }) }
+	baseTLS := serverTLS
+	serverTLS = serverTLS.Clone()
+	serverTLS.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+		entered <- struct{}{}
+		select {
+		case <-gate:
+		case <-hello.Context().Done():
+		}
+
+		return baseTLS, nil
+	}
+	listener, err := quic.ListenAddr("127.0.0.1:0", serverTLS, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, listener.Close()) })
+	t.Cleanup(resume)
+
+	return listener, entered, resume
+}
 
 func TestCanceledStreamWaitKeepsSharedQUICConnection(t *testing.T) {
 	certServer := httptest.NewTLSServer(nil)

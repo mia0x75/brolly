@@ -20,6 +20,8 @@ const (
 	// It is not a business dimension and is never ranked.
 	dimensionMeta          = "meta"
 	granularityWindowState = "window_state"
+	// Legacy watermarks have no completeness certificate and must be rebuilt once.
+	windowStateComplete = 1
 
 	// rollupRetentionMarginDays is how many extra days of day buckets the
 	// retention cleanup keeps beyond the 30-day window, so the rollup always
@@ -83,7 +85,7 @@ func WithWindowRollupUpdateContext(ctx context.Context, update func() error) err
 func WithCurrentWindowRollupsContext(ctx context.Context, update func(time.Time) error) error {
 	return WithWindowRollupUpdateContext(ctx, func() error {
 		now := time.Now()
-		if !WindowRollupsReady() || !windowRollupsCurrent(ctx, now) {
+		if !WindowRollupsReady() || !windowRollupsCurrent(ctx, now, true) {
 			if err := maintainWindowRollups(ctx, now); err != nil && ctx.Err() != nil {
 				return err
 			}
@@ -106,18 +108,19 @@ func WindowRollupsReady() bool {
 // stale: it still holds the day that just left the window, while the dashboard
 // denominators already use the new window.
 func WindowRollupsCurrent(now time.Time) bool {
-	return windowRollupsCurrent(context.Background(), now)
+	return windowRollupsCurrent(context.Background(), now, false)
 }
 
-func windowRollupsCurrent(ctx context.Context, now time.Time) bool {
+func windowRollupsCurrent(ctx context.Context, now time.Time, requireComplete bool) bool {
 	conn, err := getDB()
 	if err != nil {
 		return false
 	}
 
 	for _, spec := range WindowSpecs() {
-		start, found, err := readWindowStartContext(ctx, conn, spec.Granularity)
-		if err != nil || !found || start != WindowStart(now, spec.Days) {
+		state, found, err := readWindowStateContext(ctx, conn, spec.Granularity)
+		if err != nil || !found || state.start != WindowStart(now, spec.Days) ||
+			(requireComplete && state.complete != windowStateComplete) {
 			return false
 		}
 	}
@@ -198,24 +201,40 @@ func MaintainWindowRollupsContext(ctx context.Context, now time.Time) error {
 
 // The caller holds the rollup lock through maintenance and any dependent writes.
 func maintainWindowRollups(ctx context.Context, now time.Time) error {
-	rebuild := !WindowRollupsReady()
 	windowRollupsReady.Store(false)
+	var plan *rollupPlan
 	err := withTxContext(ctx, func(tx *sql.Tx) error {
-		plan, err := planWindowRollups(ctx, tx, now, rebuild)
+		var err error
+		plan, err = planWindowRollups(ctx, tx, now)
 		if err != nil {
 			return err
 		}
-		if err := plan.apply(ctx, tx, now); err != nil {
-			return err
+		if !plan.changed {
+			return nil
 		}
-		for _, spec := range plan.specs {
-			if err := deleteZeroRollupRows(ctx, tx, spec.Granularity); err != nil {
-				return err
-			}
+		// Commit invalidation first so interrupted maintenance is rebuilt after a restart.
+		_, err = tx.ExecContext(ctx, `UPDATE metrics SET other = 0 WHERE granularity = ? AND dimension = ?`,
+			granularityWindowState, dimensionMeta)
+		if err != nil {
+			return fmt.Errorf("can't invalidate window rollups: %w", err)
 		}
 
 		return nil
 	})
+	if err == nil && plan.changed {
+		err = withTxContext(ctx, func(tx *sql.Tx) error {
+			if err := plan.apply(ctx, tx, now); err != nil {
+				return err
+			}
+			for _, spec := range plan.specs {
+				if err := deleteZeroRollupRows(ctx, tx, spec.Granularity); err != nil {
+					return err
+				}
+			}
+
+			return nil
+		})
+	}
 	windowRollupsReady.Store(err == nil)
 
 	return err
@@ -224,6 +243,7 @@ func maintainWindowRollups(ctx context.Context, now time.Time) error {
 // rollupPlan describes what each window needs: the day it should start at, the
 // day it currently covers and whether it must be rebuilt from the day buckets.
 type rollupPlan struct {
+	changed bool
 	specs   []WindowSpec
 	starts  []int64
 	storeds []int64
@@ -233,7 +253,7 @@ type rollupPlan struct {
 
 // planWindowRollups reads the stored watermarks and computes the desired state
 // of every window.
-func planWindowRollups(ctx context.Context, tx *sql.Tx, now time.Time, rebuild bool) (*rollupPlan, error) {
+func planWindowRollups(ctx context.Context, tx *sql.Tx, now time.Time) (*rollupPlan, error) {
 	specs := WindowSpecs()
 
 	plan := &rollupPlan{
@@ -247,26 +267,19 @@ func planWindowRollups(ctx context.Context, tx *sql.Tx, now time.Time, rebuild b
 	for i, spec := range specs {
 		start := WindowStart(now, spec.Days)
 
-		stored, found, err := readWindowStartContext(ctx, tx, spec.Granularity)
+		state, found, err := readWindowStateContext(ctx, tx, spec.Granularity)
 		if err != nil {
 			return nil, err
 		}
 
 		plan.starts[i] = start
-		plan.storeds[i] = stored
+		plan.storeds[i] = state.start
 		// No watermark yet (first run or an upgrade), a zeroed watermark or
 		// one ahead of the window (clock moved back) all need a rebuild.
-		plan.rebuild[i] = rebuild || !found || stored <= 0 || stored > start
-		if found {
-			var coveredEnd, latestEnd int64
-			if err := tx.QueryRowContext(ctx, `SELECT blocked, cached FROM metrics
-WHERE granularity = ? AND dimension = ? AND entity = ?`,
-				granularityWindowState, dimensionMeta, spec.Granularity).Scan(&coveredEnd, &latestEnd); err != nil {
-				return nil, fmt.Errorf("can't read %s coverage: %w", spec.Granularity, err)
-			}
-			plan.rebuild[i] = plan.rebuild[i] || (coveredEnd < latestEnd && DayBucket(now) > coveredEnd)
-			plan.ends[i] = latestEnd
-		}
+		plan.rebuild[i] = !found || state.complete != windowStateComplete || state.start <= 0 || state.start > start ||
+			(state.end < state.latest && DayBucket(now) > state.end)
+		plan.ends[i] = state.latest
+		plan.changed = plan.changed || plan.rebuild[i] || state.start != start || state.end != DayBucket(now)
 	}
 
 	return plan, nil
@@ -285,7 +298,7 @@ func (p *rollupPlan) apply(ctx context.Context, tx *sql.Tx, now time.Time) error
 			}
 		}
 		// Keep the furthest covered day so a rollback cannot permanently exclude its data.
-		if _, err := tx.ExecContext(ctx, `UPDATE metrics SET blocked = ?, cached = ?
+		if _, err := tx.ExecContext(ctx, `UPDATE metrics SET blocked = ?, cached = ?, other = 1
 WHERE granularity = ? AND dimension = ? AND entity = ?`, DayBucket(now), max(DayBucket(now), p.ends[i]),
 			granularityWindowState, dimensionMeta, spec.Granularity); err != nil {
 			return fmt.Errorf("can't store %s coverage: %w", spec.Granularity, err)
@@ -305,22 +318,84 @@ type rowQuerier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-func readWindowStartContext(ctx context.Context, q rowQuerier, granularity string) (int64, bool, error) {
-	var total int64
+type windowState struct {
+	start    int64
+	end      int64
+	latest   int64
+	complete int // Reuse the meta row's other counter to avoid a schema migration.
+}
+
+func readWindowStateContext(ctx context.Context, q rowQuerier, granularity string) (windowState, bool, error) {
+	var state windowState
 
 	err := q.QueryRowContext(ctx, `
-SELECT total FROM metrics
+SELECT total, blocked, cached, other FROM metrics
 WHERE granularity = ? AND dimension = ? AND bucket_start = 0 AND entity = ?`,
-		granularityWindowState, dimensionMeta, granularity).Scan(&total)
+		granularityWindowState, dimensionMeta, granularity).Scan(&state.start, &state.end, &state.latest, &state.complete)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, false, nil
+		return state, false, nil
 	}
 
 	if err != nil {
-		return 0, false, fmt.Errorf("can't read %s watermark: %w", granularity, err)
+		return state, false, fmt.Errorf("can't read %s watermark: %w", granularity, err)
 	}
 
-	return total, true, nil
+	return state, true, nil
+}
+
+func invalidateIncompleteWindowRollups(ctx context.Context, tx *sql.Tx, inputs map[string]*MetricInput) error {
+	for _, spec := range WindowSpecs() {
+		state, found, err := readWindowStateContext(ctx, tx, spec.Granularity)
+		if err != nil {
+			return err
+		}
+		if !found || state.complete != windowStateComplete {
+			continue
+		}
+		complete, latest := windowDeltasMatch(inputs, spec.Granularity, state)
+		if complete {
+			continue
+		}
+		// Source buckets and their invalidation must commit or roll back together.
+		if _, err := tx.ExecContext(ctx, `UPDATE metrics SET other = 0, cached = ?
+WHERE granularity = ? AND dimension = ? AND bucket_start = 0 AND entity = ?`,
+			latest, granularityWindowState, dimensionMeta, spec.Granularity); err != nil {
+			return fmt.Errorf("can't invalidate %s coverage: %w", spec.Granularity, err)
+		}
+	}
+
+	return nil
+}
+
+func windowDeltasMatch(inputs map[string]*MetricInput, granularity string, state windowState) (bool, int64) {
+	expected := make(map[string]MetricsDelta)
+	latest := state.latest
+	for _, input := range inputs {
+		if input.Granularity != GranularityDay ||
+			(input.Dimension != DimensionDomain && input.Dimension != DimensionClient) || input.Delta == (MetricsDelta{}) {
+			continue
+		}
+		latest = max(latest, input.BucketStart)
+		if input.BucketStart < state.start || input.BucketStart > state.end {
+			continue
+		}
+		id := metricID(input.Dimension, granularity, 0, input.Entity)
+		delta := expected[id]
+		delta.Add(input.Delta)
+		expected[id] = delta
+	}
+	for id, delta := range expected {
+		if input := inputs[id]; input == nil || input.Delta != delta {
+			return false, latest
+		}
+	}
+	for id, input := range inputs {
+		if input.Granularity == granularity && input.Delta != expected[id] {
+			return false, latest
+		}
+	}
+
+	return latest <= state.latest, latest
 }
 
 // writeWindowStart persists the rollup watermark.

@@ -399,8 +399,10 @@ func (b *ListCache) parseFile(ctx context.Context, opener SourceOpener, resultCh
 	}
 	defer r.Close()
 
+	parseErrors := 0
 	p := parsers.AllowErrors(parsers.Hosts(r), b.cfg.MaxErrorsPerSource)
 	p.OnErr(func(err error) {
+		parseErrors++
 		logger().WarnContext(ctx, fmt.Sprintf("parse error: %s, trying to continue", err))
 	})
 
@@ -418,9 +420,12 @@ func (b *ListCache) parseFile(ctx context.Context, opener SourceOpener, resultCh
 				}
 			}
 
-			resultCh <- host
-
-			return nil
+			select {
+			case resultCh <- host:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 		})
 	})
 	if err != nil {
@@ -430,6 +435,10 @@ func (b *ListCache) parseFile(ctx context.Context, opener SourceOpener, resultCh
 		}
 
 		return fmt.Errorf("failed to parse list source %s: %w", opener, err)
+	}
+
+	if parseErrors > 0 && count == 0 {
+		return fmt.Errorf("list source %s has %d parse errors and no valid entries", opener, parseErrors)
 	}
 
 	logger().InfoContext(ctx, "import succeeded")

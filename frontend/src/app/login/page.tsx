@@ -24,7 +24,8 @@ export default function LoginPage() {
     queryFn: fetchAuthStatus,
   });
   useEffect(() => {
-    if (data && !data.enabled) window.location.replace("/");
+    if (data && (!data.enabled || data.authenticated))
+      window.location.replace("/");
   }, [data]);
 
   async function signIn(event: FormEvent<HTMLFormElement>) {

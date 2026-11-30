@@ -194,7 +194,7 @@ func (a *authService) middleware(next http.Handler) http.Handler {
 		}
 		if !valid {
 			if !isAPI && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
-				clearPageCookie(w)
+				// This rejection may arrive after a newer login has replaced the shared cookie.
 				http.Redirect(w, r, "/login/", http.StatusSeeOther)
 			} else {
 				w.Header().Set("WWW-Authenticate", "Bearer")
@@ -261,13 +261,6 @@ func setPageCookie(w http.ResponseWriter, token string) {
 	http.SetCookie(w, &http.Cookie{
 		Name: pageCookieName, Value: token, Path: "/", MaxAge: int(sessionTTL.Seconds()),
 		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
-	})
-}
-
-func clearPageCookie(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{
-		Name: pageCookieName, Path: "/", MaxAge: -1, HttpOnly: true,
-		Secure: true, SameSite: http.SameSiteStrictMode,
 	})
 }
 
@@ -418,6 +411,6 @@ func (a *authService) logout(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	delete(a.sessions, sha256.Sum256([]byte(bearerToken(r))))
 	a.mu.Unlock()
-	clearPageCookie(w)
+	// A delayed logout response must not clear a newer login's shared cookie.
 	w.WriteHeader(http.StatusNoContent)
 }

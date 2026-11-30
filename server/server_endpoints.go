@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/mia0x75/brolly/resolver"
@@ -161,6 +162,11 @@ func (s *Server) processDohMessage(rawMsg []byte, rw http.ResponseWriter, httpRe
 
 	if msg.Response || msg.Opcode != dns.OpcodeQuery || len(msg.Question) != 1 {
 		http.Error(rw, "expected a DNS query with exactly one question", http.StatusBadRequest)
+
+		return
+	}
+	if strings.EqualFold(msg.Question[0].Name, "healthcheck.brolly.") {
+		writeHealthcheck(httpReq.Context(), httpMsgWriter{rw}, msg)
 
 		return
 	}

@@ -84,6 +84,26 @@ func TestAuthCommandEnvironmentPath(t *testing.T) {
 	assert.True(t, auth.VerifyPassword(cfg.Auth.PasswordHash, []byte("password")))
 }
 
+func TestAuthCommandExplicitDefaultConfigPath(t *testing.T) {
+	saveCommandGlobals(t)
+	t.Chdir(t.TempDir())
+	environmentPath := filepath.Join(t.TempDir(), "config.yml")
+	original := []byte("# leave the environment file unchanged\n")
+	require.NoError(t, os.WriteFile(environmentPath, original, 0o600))
+	t.Setenv(configFileEnvVar, environmentPath)
+	command := NewRootCommand()
+	command.SetOut(io.Discard)
+	command.SetIn(strings.NewReader("MOCK_PASSWORD\n"))
+	command.SetArgs([]string{"auth", "--username", "MOCK_ADMIN", "--password-stdin", "--config", defaultConfigPath})
+	require.NoError(t, command.Execute())
+	cfg, err := config.LoadConfig(defaultConfigPath, true)
+	require.NoError(t, err)
+	assert.True(t, auth.VerifyPassword(cfg.Auth.PasswordHash, []byte("MOCK_PASSWORD")))
+	unchanged, err := os.ReadFile(environmentPath)
+	require.NoError(t, err)
+	assert.Equal(t, original, unchanged)
+}
+
 func TestPromptAuthPassword(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

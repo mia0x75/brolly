@@ -1097,6 +1097,10 @@ func (s *Server) resolve(ctx context.Context, request *model.Request) (response 
 
 // OnHealthCheck Handler for docker health check. Just returns OK code without delegating to resolver chain
 func (s *Server) OnHealthCheck(ctx context.Context, w dns.ResponseWriter, request *dns.Msg) {
+	writeHealthcheck(ctx, w, request)
+}
+
+func writeHealthcheck(ctx context.Context, w msgWriter, request *dns.Msg) {
 	resp := new(dns.Msg)
 	resp.SetReply(request)
 	resp.Rcode = dns.RcodeSuccess

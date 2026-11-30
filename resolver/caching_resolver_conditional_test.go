@@ -146,12 +146,16 @@ var _ = Describe("Conditional fallback caching", Label("conditionalCache"), func
 	})
 
 	It("does not fall back when the conditional context is canceled", func() {
+		parent, cancel := context.WithCancel(ctx)
+		defer cancel()
 		internal.ResolveFn = func(_ context.Context, _ *Request) (*Response, error) {
-			return nil, context.Canceled
+			cancel()
+
+			return nil, parent.Err()
 		}
 		request := newRequest("host.source.test.", A)
 		original := request.Req
-		_, err := caching.Resolve(ctx, request)
+		_, err := caching.Resolve(parent, request)
 		Expect(errors.Is(err, context.Canceled)).To(BeTrue())
 		Expect(public.Calls).To(BeEmpty())
 		Expect(request.Req).To(BeIdenticalTo(original))

@@ -38,6 +38,9 @@ func TestAsyncLogWriterPreservesLogsDuringRollupFailure(t *testing.T) {
 			t.Cleanup(func() { require.NoError(t, conn.Close()) })
 			if failure == "initialization" {
 				require.NoError(t, storage.CloseDB())
+				// A clean restart reuses its rollups, so recovery needs an invalid watermark.
+				_, err = conn.ExecContext(t.Context(), `UPDATE metrics SET total = 0 WHERE granularity = 'window_state'`)
+				require.NoError(t, err)
 			} else {
 				w = newWriter()
 			}
@@ -94,6 +97,35 @@ func assertWriterRollupCounts(t *testing.T, want uint64) {
 			require.Equal(t, want, rows[0].Blocked)
 		}
 	}
+}
+
+func TestAsyncLogWriterReusesCompleteRollupsAfterRestart(t *testing.T) {
+	require.NoError(t, storage.CloseDB())
+	t.Cleanup(func() { require.NoError(t, storage.CloseDB()) })
+	path := filepath.Join(t.TempDir(), "restart.db")
+	entry := &LogEntry{
+		Start: time.Now(), QuestionName: "restart.test.", QuestionType: "A",
+		ClientNames: []string{"restart-client"}, ResponseType: "BLOCKED",
+	}
+	w, err := NewAsyncLogWriter(t.Context(), path, config.QueryLogRetention{}, time.Hour, 100)
+	require.NoError(t, err)
+	w.Write(entry)
+	require.NoError(t, w.Close())
+	conn, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+	_, err = conn.ExecContext(t.Context(), `CREATE TRIGGER reject_rebuild BEFORE DELETE ON metrics
+WHEN OLD.granularity IN ('window_7d', 'window_30d')
+BEGIN SELECT RAISE(ABORT, 'unexpected full rebuild'); END`)
+	require.NoError(t, err)
+	require.NoError(t, storage.CloseDB())
+	w, err = NewAsyncLogWriter(t.Context(), path, config.QueryLogRetention{}, time.Hour, 100)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, w.Close()) })
+	require.True(t, storage.WindowRollupsReady(), "normal restart rebuilt complete windows")
+	w.Write(entry)
+	require.NoError(t, w.Close())
+	assertWriterRollupCounts(t, 2)
 }
 
 func TestRollupOutagePreservesBaseWriteErrors(t *testing.T) {

@@ -397,7 +397,11 @@ func withTxContext(ctx context.Context, fn func(*sql.Tx) error) error {
 		return err
 	}
 
-	return CommitBatch(batch)
+	if err := CommitBatch(batch); err != nil {
+		return errors.Join(err, ctx.Err())
+	}
+
+	return nil
 }
 
 // updatedAt returns the row modification timestamp in Unix seconds.

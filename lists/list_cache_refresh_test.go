@@ -3,15 +3,161 @@ package lists
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"testing"
+	"testing/synctest"
 
 	"github.com/mia0x75/brolly/config"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/stretchr/testify/require"
 )
+
+type refreshTestDownloader func(context.Context, string) (io.ReadCloser, error)
+
+func (d refreshTestDownloader) DownloadFile(ctx context.Context, source string) (io.ReadCloser, error) {
+	return d(ctx, source)
+}
+
+type cancelListReader struct {
+	io.Reader
+
+	cancel context.CancelFunc
+}
+
+func (r cancelListReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	r.cancel()
+
+	return n, err
+}
+
+func TestListParseCancellationWithFullBuffer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		downloader := refreshTestDownloader(func(context.Context, string) (io.ReadCloser, error) {
+			return io.NopCloser(cancelListReader{Reader: strings.NewReader("new.example\n"), cancel: cancel}), nil
+		})
+		opener, err := NewSourceOpener("test", config.BytesSource{
+			Type: config.BytesSourceTypeHttp, From: "https://lists.example/denylist",
+		}, downloader)
+		require.NoError(t, err)
+		entries := make(chan string, groupProducersBufferCap)
+		for range cap(entries) {
+			entries <- "buffered.example"
+		}
+		done := make(chan error, 1)
+		cache := &ListCache{}
+		go func() { done <- cache.parseFile(ctx, opener, entries) }()
+		synctest.Wait()
+		select {
+		case err = <-done:
+		default:
+			<-entries
+			err = <-done
+			t.Error("canceled list producer remained blocked on a full buffer without a consumer")
+		}
+		require.ErrorIs(t, err, context.Canceled)
+	})
+}
+
+func TestListRefreshAfterCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		calls := 0
+		downloader := refreshTestDownloader(func(context.Context, string) (io.ReadCloser, error) {
+			calls++
+			if calls == 2 {
+				return io.NopCloser(cancelListReader{Reader: strings.NewReader("discarded.example\n"), cancel: cancel}), nil
+			}
+
+			return io.NopCloser(strings.NewReader(fmt.Sprintf("version%d.example\n", calls))), nil
+		})
+		cfg := config.SourceLoading{Strategy: config.InitStrategyFailOnError, RefreshPeriod: -1}
+		cache, err := NewListCache(t.Context(), ListCacheTypeDenylist, cfg,
+			map[string][]config.BytesSource{"ads": config.NewBytesSources("https://lists.example/denylist")}, downloader)
+		require.NoError(t, err)
+		require.ErrorIs(t, cache.Refresh(ctx), context.Canceled)
+		require.NotEmpty(t, cache.Match("version1.example", []string{"ads"}))
+		require.Empty(t, cache.Match("discarded.example", []string{"ads"}))
+		require.NoError(t, cache.Refresh(t.Context()))
+		require.NotEmpty(t, cache.Match("version3.example", []string{"ads"}))
+		require.Empty(t, cache.Match("version1.example", []string{"ads"}))
+	})
+}
+
+func TestListRefreshRejectsSourcesWithoutValidEntries(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		body    string
+		sibling bool
+		wantErr bool
+	}{
+		{name: "one malformed line", body: "invalid host entry\n", wantErr: true},
+		{name: "error budget not exceeded", body: strings.Repeat("invalid host entry\n", 5), wantErr: true},
+		{name: "valid sibling cannot hide malformed source", body: "invalid host entry\n", sibling: true, wantErr: true},
+		{name: "clean empty source", body: "# intentionally empty\n\n"},
+		{name: "valid entries within error budget", body: "invalid host entry\nnew.example\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var refreshing atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/sibling":
+					_, _ = fmt.Fprintln(w, "sibling.example")
+				case refreshing.Load():
+					w.Header().Set("ETag", "new")
+					_, _ = fmt.Fprint(w, tc.body)
+				default:
+					w.Header().Set("ETag", "old")
+					_, _ = fmt.Fprintln(w, "old.example")
+				}
+			}))
+			t.Cleanup(server.Close)
+			cfg, err := config.WithDefaults[config.SourceLoading]()
+			require.NoError(t, err)
+			cfg.Strategy = config.InitStrategyFailOnError
+			cfg.RefreshPeriod = -1
+			cfg.Downloads.CachePath = t.TempDir()
+			sources := config.NewBytesSources(server.URL)
+			if tc.sibling {
+				sources = append(sources, config.NewBytesSources(server.URL+"/sibling")...)
+			}
+			downloader := newCachingDownloader(newDownloader(cfg.Downloads, nil), cfg.Downloads.CachePath)
+			cache, err := NewListCache(t.Context(), ListCacheTypeDenylist, cfg,
+				map[string][]config.BytesSource{"ads": sources}, downloader)
+			require.NoError(t, err)
+			refreshing.Store(true)
+			err = cache.Refresh(t.Context())
+			body, readErr := os.ReadFile(cacheFilePath(cfg.Downloads.CachePath, server.URL))
+			require.NoError(t, readErr)
+			if tc.wantErr {
+				require.Error(t, err)
+				require.NotEmpty(t, cache.Match("old.example", []string{"ads"}))
+				require.Equal(t, "old.example\n", string(body))
+				require.Equal(t, "old", downloader.conditionalHeader(server.URL).Get("If-None-Match"))
+			} else {
+				require.NoError(t, err)
+				require.Empty(t, cache.Match("old.example", []string{"ads"}))
+				require.Equal(t, tc.body, string(body))
+				if strings.Contains(tc.body, "new.example") {
+					require.NotEmpty(t, cache.Match("new.example", []string{"ads"}))
+				}
+			}
+			if tc.sibling {
+				require.NotEmpty(t, cache.Match("sibling.example", []string{"ads"}))
+			}
+		})
+	}
+}
 
 var _ = Describe("List refresh memory bound", func() {
 	It("retains working rules when stripped regexes exceed the error budget", func(ctx context.Context) {

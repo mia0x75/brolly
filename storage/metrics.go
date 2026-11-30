@@ -296,7 +296,7 @@ func UpsertMetricsContext(ctx context.Context, batch Batch, inputs []MetricInput
 		}
 	}
 
-	return nil
+	return invalidateIncompleteWindowRollups(ctx, batch.tx, merged)
 }
 
 // mergeMetricInputs merges the inputs that address the same metric bucket and

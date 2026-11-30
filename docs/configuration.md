@@ -1145,14 +1145,14 @@ With following parameters you can tune the caching behavior:
 
 | Parameter                     | Type            | Mandatory | Default value | Description                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ----------------------------- | --------------- | --------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| caching.minTime               | duration format | no        | 0 (use TTL)   | How long a response must be cached (min value). If <=0, use response's TTL, if >0 use this value, if TTL is smaller. Not used for a response whose answer or authority section has DNSSEC signatures (RRSIG records, which DNSSEC validation requests with every query): such a response is cached for no longer than the smallest TTL of the records of these two sections, each signature counted with no more than the TTL that its zone signed and the time until it expires                                                                                                                                                                                                                                                                                            |
+| caching.minTime               | duration format | no        | 0 (use TTL)   | Minimum lifetime for positive cache entries. A value <=0 leaves the response TTL unchanged; a positive value raises shorter TTLs. Negative responses are never extended. Responses with DNSSEC signatures (RRSIG) in the answer or authority section are bounded by the shortest record TTL in those sections, including each signature's Original TTL and remaining validity. |
 | caching.maxTime               | duration format | no        | 0 (use TTL)   | How long a response must be cached (max value). If <0, do not cache responses. If 0, use TTL. If > 0, use this value, if TTL is greater                                                                                                                                                                                                                                                                        |
 | caching.maxItemsCount         | int             | no        | 0 (unlimited) | Max number of cache entries (responses) to be kept in cache (soft limit). Default (0): unlimited. Useful on systems with limited amount of RAM.                                                                                                                                                                                                                                                                |
 | caching.prefetching           | bool            | no        | false         | if true, brolly will preload DNS results for often used queries (default: names queried more than 5 times in a 2 hour time window). Results in cache will be loaded again on their expire (TTL). This improves the response time for often used queries, but significantly increases external traffic. It is recommended to increase "minTime" to reduce the number of prefetch queries to external resolvers. |
 | caching.prefetchExpires       | duration format | no        | 2h            | Prefetch track time window                                                                                                                                                                                                                                                                                                                                                                                     |
 | caching.prefetchThreshold     | int             | no        | 5             | Name queries threshold for prefetch                                                                                                                                                                                                                                                                                                                                                                            |
 | caching.prefetchMaxItemsCount | int             | no        | 0 (unlimited) | Max number of domains to be kept in cache for prefetching (soft limit). Default (0): unlimited. Useful on systems with limited amount of RAM.                                                                                                                                                                                                                                                                  |
-| caching.cacheTimeNegative     | duration format | no        | 30m           | Time how long negative results (NXDOMAIN response or empty result) are cached. A value of -1 will disable caching for negative results. The limit that `caching.minTime` describes for a response with DNSSEC signatures applies to a negative result too                                                                                                                                                                                                                                                                        |
+| caching.cacheTimeNegative     | duration format | no        | 30m           | Maximum lifetime for negative cache entries (NXDOMAIN / NODATA). Set -1 to disable them. SOA TTL, SOA MINIMUM, answer TTLs such as CNAME records, and DNSSEC proof lifetimes may shorten this limit; `caching.minTime` never extends it. For compatibility, responses without an SOA can still be cached up to this limit, subject to any answer or DNSSEC proof TTLs. |
 | caching.exclude               | Regex list      | no        |               | Exclusions rules as regex expressions of domains that won't be cached at all. Such as: /lan$/ or /^.*\.host\.com$/                                                                                                                                                                                                                                                                                                 |
 
 !!! example
@@ -1930,10 +1930,24 @@ DNS64 adds overhead to DNS resolution:
 
 Brolly responds to a dedicated `healthcheck.brolly` DNS query that is
 designed for container liveness probes. The handler is registered on
-the DNS listeners created by Brolly (UDP, TCP, DoT) and responds to any
+the DNS listeners created by Brolly (UDP, TCP, DoT, HTTP DoH, HTTPS DoH) and responds to any
 query type with `NOERROR` and an empty answer section. It does **not**
 go through the resolver chain, so it stays cheap and is unaffected by
 upstream health.
+
+The built-in `healthcheck` command selects the first configured listener in this order:
+plain DNS, DoT, HTTPS DoH, then HTTP DoH. It uses UDP when the plain DNS TCP listener
+requires a PROXY protocol header. `--bindip` and `--port` override the target address;
+the protocol and DoH path still come from the selected configuration.
+DoH probes send a DNS query and require a matching `NOERROR` response. They send no
+management credentials, do not follow HTTP redirects, and bypass upstream resolution.
+
+When `certFile` is set, TLS probes trust that configured certificate. For numeric
+loopback targets, they verify the certificate's own identity so that a wildcard bind
+address does not have to appear in its names. Without `certFile`, the server generates
+an ephemeral certificate at startup. Only credential-free liveness probes to a numeric
+loopback address skip certificate identity checks; they still complete a TLS handshake
+and validate the DNS response. Hostnames and non-loopback targets do not get this exception.
 
 !!! example
 

@@ -64,12 +64,27 @@ export async function apiFetch(
     throw new UnauthorizedError();
   }
   if (!response.ok) {
+    const data: unknown = await response.json().catch(() => null);
+    if (
+      typeof data === "object" &&
+      data !== null &&
+      "error" in data &&
+      typeof data.error === "string" &&
+      data.error
+    ) {
+      throw new Error(
+        `HTTP ${response.status}: ${response.statusText}: ${data.error}`,
+      );
+    }
     throw new Error(`HTTP ${response.status}: ${response.statusText}`);
   }
   return response;
 }
 
-export async function fetchAuthStatus(): Promise<{ enabled: boolean }> {
+export async function fetchAuthStatus(): Promise<{
+  enabled: boolean;
+  authenticated: boolean;
+}> {
   const token = readToken();
   try {
     const response = await fetch("/api/login", { cache: "no-store" });
@@ -92,10 +107,12 @@ export async function fetchAuthStatus(): Promise<{ enabled: boolean }> {
     }
     // A page load is authenticated by the HttpOnly cookie, so a new tab or a
     // restarted browser can continue the session the server still holds.
-    if ("token" in data && typeof data.token === "string" && data.token) {
-      window.sessionStorage.setItem(TOKEN_KEY, data.token);
+    const pageToken =
+      "token" in data && typeof data.token === "string" ? data.token : "";
+    if (pageToken) {
+      window.sessionStorage.setItem(TOKEN_KEY, pageToken);
     }
-    return { enabled: data.enabled };
+    return { enabled: data.enabled, authenticated: Boolean(pageToken) };
   } catch (error) {
     if (!(error instanceof UnauthorizedError) && token !== readToken())
       return fetchAuthStatus();
@@ -131,6 +148,7 @@ export async function login(username: string, password: string): Promise<void> {
 }
 
 export async function logout(): Promise<void> {
+  const token = readToken();
   await apiFetch("/api/logout", { method: "POST" });
-  redirectToLogin();
+  if (token === readToken()) redirectToLogin();
 }

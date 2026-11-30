@@ -42,7 +42,9 @@ func newAuthCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			resolveConfigPath()
+			if err := resolveConfigPath(cmd); err != nil {
+				return err
+			}
 			if err := config.SetAuth(configPath, config.Auth{Username: username, PasswordHash: hash}); err != nil {
 				return fmt.Errorf("can't update administrator credentials: %w", err)
 			}

@@ -83,6 +83,63 @@ func TestFQDNClientPolicyRecoversAfterLookupFailure(t *testing.T) {
 	})
 }
 
+func TestBlockingClientLiteralPolicies(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		identifiers map[string][]string
+		clientIP    string
+		clientNames []string
+		wantGroups  []string
+	}{
+		{name: "expanded IPv6", identifiers: map[string][]string{
+			"2001:0DB8:0000:0000:0000:0000:0000:0001": {"one"},
+		}, clientIP: "2001:db8::1", wantGroups: []string{"one"}},
+		{name: "compressed IPv6", identifiers: map[string][]string{
+			"2001:db8::1": {"one"},
+		}, clientIP: "2001:0db8:0:0:0:0:0:1", wantGroups: []string{"one"}},
+		{name: "IPv4 mapped IPv6", identifiers: map[string][]string{
+			"::ffff:c000:201": {"one"},
+		}, clientIP: "192.0.2.1", wantGroups: []string{"one"}},
+		{name: "aliases merge groups", identifiers: map[string][]string{
+			"2001:db8::1": {"one"}, "2001:0db8:0:0:0:0:0:1,tablet": {"two"},
+		}, clientIP: "2001:db8::1", wantGroups: []string{"one", "two"}},
+		{name: "literal name", identifiers: map[string][]string{
+			"Laptop": {"one"},
+		}, clientIP: "2001:db8::2", clientNames: []string{"LAPTOP"}, wantGroups: []string{"one"}},
+		{name: "glob name", identifiers: map[string][]string{
+			"laptop[0-9]*": {"one"},
+		}, clientIP: "2001:db8::2", clientNames: []string{"Laptop42"}, wantGroups: []string{"one"}},
+		{name: "IPv6 CIDR", identifiers: map[string][]string{
+			"2001:0db8:0:0::/64": {"one"},
+		}, clientIP: "2001:db8::2", wantGroups: []string{"one"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Blocking{
+				BlockType: "NXDOMAIN", ClientGroupsBlock: tc.identifiers,
+				Denylists: map[string][]config.BytesSource{
+					"one": {{Type: config.BytesSourceTypeText, From: "one.example"}},
+					"two": {{Type: config.BytesSourceTypeText, From: "two.example"}},
+				},
+			}
+			r, err := NewBlockingResolver(t.Context(), cfg, systemResolverBootstrap)
+			require.NoError(t, err)
+			defer r.status.enableTimer.Stop()
+			next := &mockResolver{}
+			next.On("Resolve", mock.Anything).Return(&Response{Res: new(dns.Msg)}, nil)
+			r.Next(next)
+			for _, group := range tc.wantGroups {
+				request := newRequestWithClient(group+".example.", A, tc.clientIP, tc.clientNames...)
+				reply, err := r.Resolve(t.Context(), request)
+				require.NoError(t, err)
+				require.Equal(t, ResponseTypeBLOCKED, reply.RType)
+				require.Equal(t, dns.RcodeNameError, reply.Res.Rcode)
+				groups, _ := r.groupsToCheckForClient(request)
+				require.Equal(t, tc.wantGroups, groups)
+			}
+		})
+	}
+}
+
 var (
 	group1File, group2File, defaultGroupFile *TmpFile
 	tmpDir                                   *TmpFolder

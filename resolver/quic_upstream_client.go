@@ -30,6 +30,8 @@ type quicUpstreamClient struct {
 	mu   sync.Mutex
 	conn *quic.Conn
 	addr string
+	// generation prevents dials started before Close from repopulating the reusable client.
+	generation uint64
 }
 
 func newQuicUpstreamClient(tlsConfig *tls.Config, cfg config.QUICConfig) *quicUpstreamClient {
@@ -181,7 +183,6 @@ func (r *quicUpstreamClient) exchangeDoQ(
 // Uses DialAddrEarly for 0-RTT support on reconnection.
 func (r *quicUpstreamClient) getConnection(ctx context.Context, addr string) (*quic.Conn, func(), error) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 
 	if r.conn != nil {
 		// connCtx is the QUIC connection's own lifecycle context, intentionally
@@ -200,17 +201,34 @@ func (r *quicUpstreamClient) getConnection(ctx context.Context, addr string) (*q
 			r.conn = nil
 		default:
 			if r.addr == addr {
-				return r.conn, func() {}, nil
+				conn := r.conn
+				r.mu.Unlock()
+
+				return conn, func() {}, nil
 			}
 		}
 	}
+	generation := r.generation
+	r.mu.Unlock()
 
 	conn, err := quic.DialAddrEarly(ctx, addr, r.tlsConfig, r.quicConfig)
 	if err != nil {
 		return nil, nil, fmt.Errorf("QUIC dial failed: %w", err)
 	}
 
-	if r.conn != nil {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if generation != r.generation {
+		_ = conn.CloseWithError(0, "")
+
+		return nil, nil, fmt.Errorf("QUIC client closed during dial: %w", net.ErrClosed)
+	}
+	if r.conn != nil && r.conn.Context().Err() == nil {
+		if r.addr == addr {
+			_ = conn.CloseWithError(0, "")
+
+			return r.conn, func() {}, nil
+		}
 		// Keep other queries' streams alive while trying an alternate address.
 		return conn, func() { _ = conn.CloseWithError(0, "") }, nil
 	}
@@ -236,6 +254,7 @@ func (r *quicUpstreamClient) resetConnection(stale *quic.Conn) {
 func (r *quicUpstreamClient) Close() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.generation++
 
 	if r.conn != nil {
 		err := r.conn.CloseWithError(0, "")

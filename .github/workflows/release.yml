@@ -123,6 +123,7 @@ jobs:
         uses: crazy-max/ghaction-docker-meta@v6
         with:
           images: ghcr.io/mia0x75/brolly
+          flavor: latest=false
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.description=DNS proxy and ad-blocker with SQLite query logging and a built-in dashboard
@@ -444,3 +445,44 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
+
+  latest:
+    name: Update stable Docker channel
+    runs-on: ubuntu-latest
+    needs: finalize
+    concurrency:
+      group: brolly-docker-latest
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.CR_PAT }}
+
+      # Pending jobs may be coalesced; always reconcile the highest published stable release.
+      - name: Promote latest stable image
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE_REPOSITORY: ghcr.io/mia0x75/brolly
+        run: |
+          set -euo pipefail
+          LATEST=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases" | python3 -c '
+          import json, re, sys
+          stable = []
+          for page in json.load(sys.stdin):
+              for release in page:
+                  match = re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", release["tag_name"])
+                  if match and not release["draft"] and not release["prerelease"]:
+                      stable.append((tuple(map(int, match.groups())), release["tag_name"]))
+          print(max(stable)[1] if stable else "")')
+          if [ -n "$LATEST" ]; then
+            docker buildx imagetools create --tag "$IMAGE_REPOSITORY:latest" "$IMAGE_REPOSITORY:$LATEST"
+          fi

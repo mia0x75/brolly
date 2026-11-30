@@ -139,8 +139,13 @@ func clientGroupsBlock(cfg config.Blocking) map[string][]scheduledGroup {
 
 	cgb := make(map[string][]scheduledGroup, len(cfg.ClientGroupsBlock))
 
-	for identifier, cfgGroups := range cfg.ClientGroupsBlock {
+	for _, identifier := range slices.Sorted(maps.Keys(cfg.ClientGroupsBlock)) {
+		cfgGroups := cfg.ClientGroupsBlock[identifier]
 		for ipart := range strings.SplitSeq(strings.ToLower(identifier), ",") {
+			if ip := net.ParseIP(ipart); ip != nil {
+				ipart = ip.String()
+			}
+
 			for _, g := range cfgGroups {
 				_, hasMapped := cfg.ListSchedules[g]
 				sg := scheduledGroup{group: g, schedules: listScheds[g], hasScheduleMapping: hasMapped}

@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 
 	"github.com/mia0x75/brolly/api"
@@ -45,16 +46,21 @@ Complete documentation is available at https://github.com/mia0x75/brolly`,
 			return newServeCommand().RunE(cmd, args)
 		},
 		SilenceUsage: true,
+		PreRunE: func(cmd *cobra.Command, _ []string) error {
+			return resolveConfigPath(cmd)
+		},
 	}
 
 	c.PersistentFlags().StringVarP(&configPath, "config", "c", defaultConfigPath, "path to config file or folder")
 	c.PersistentFlags().StringVar(&apiHost, "apiHost", defaultHost, "host of brolly (API). Default overridden by config and CLI.") //nolint:lll
 	c.PersistentFlags().Uint16Var(&apiPort, "apiPort", defaultPort, "port of brolly (API). Default overridden by config and CLI.") //nolint:lll
 
+	serveCommand := newServeCommand()
+	serveCommand.PreRunE = c.PreRunE
 	c.AddCommand(newRefreshCommand(),
 		NewQueryCommand(),
 		NewVersionCommand(),
-		newServeCommand(),
+		serveCommand,
 		newBlockingCommand(),
 		NewListsCommand(),
 		newStatsCommand(),
@@ -89,6 +95,9 @@ func authorizeAPIRequest(_ context.Context, request *http.Request) error {
 }
 
 func initConfigPreRun(cmd *cobra.Command, _ []string) error {
+	if err := resolveConfigPath(cmd); err != nil {
+		return err
+	}
 	host, port := apiHost, apiPort
 	cfg, err := initConfig()
 	if err != nil {
@@ -137,7 +146,9 @@ func commandLogConfig(cfg *config.Config) log.Config {
 // the config logged, so that follows the config's log settings too. If the config
 // can't be used, that is logged as logging was set up before.
 func loadConfig(mandatory bool, configure func(*config.Config)) (*config.Config, error) {
-	resolveConfigPath()
+	if err := resolveConfigPath(nil); err != nil {
+		return nil, err
+	}
 
 	loaded := log.NewBuffer()
 
@@ -159,9 +170,9 @@ func loadConfig(mandatory bool, configure func(*config.Config)) (*config.Config,
 	return cfg, nil
 }
 
-// resolveConfigPath takes the config path from the environment while it is still the default
-func resolveConfigPath() {
-	if configPath == defaultConfigPath {
+// An absolute selected path prevents subsequent loads from reapplying environment defaults.
+func resolveConfigPath(cmd *cobra.Command) error {
+	if (cmd == nil || !cmd.Flags().Changed("config")) && configPath == defaultConfigPath {
 		val, present := os.LookupEnv(configFileEnvVar)
 		if present {
 			configPath = val
@@ -172,6 +183,16 @@ func resolveConfigPath() {
 			}
 		}
 	}
+	if configPath == "" {
+		return errors.New("configuration path is empty")
+	}
+	path, err := filepath.Abs(configPath)
+	if err != nil {
+		return fmt.Errorf("can't resolve configuration path: %w", err)
+	}
+	configPath = path
+
+	return nil
 }
 
 // setListenAddresses points the commands at the first management and DNS listen addresses.
