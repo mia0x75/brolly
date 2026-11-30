@@ -1,6 +1,7 @@
 package resolver
 
 import (
+	"context"
 	"net"
 	"sync/atomic"
 
@@ -91,13 +92,10 @@ func (m *mockTCPUDPUpstreamServer) StartUDPOnly() config.Upstream {
 func (m *mockTCPUDPUpstreamServer) start(udp, tcp bool) config.Upstream {
 	ip := net.ParseIP("127.0.0.1")
 
-	udpConn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: ip})
-	panicOnError("can't create UDP connection: ", err)
+	udpConn, tcpLn, err := listenTCPUDP(context.Background(), net.ListenConfig{})
+	panicOnError("can't create TCP/UDP listeners: ", err)
 
 	port := udpConn.LocalAddr().(*net.UDPAddr).Port
-
-	tcpLn, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: ip, Port: port})
-	panicOnError("can't create TCP listener: ", err)
 
 	if udp {
 		m.udpSrv = &dns.Server{PacketConn: udpConn, Handler: m.handler(&m.udpCount, m.udpAnswer)}

@@ -52,6 +52,8 @@ const (
 	// transport names as understood by dns.Client.Net
 	transportTCP = "tcp"
 	transportUDP = "udp"
+
+	tcpFallbackBudgetDivisor = 4
 )
 
 // UpstreamServerError wraps a response with RCode ServFail so no other resolver tries to use it.
@@ -480,7 +482,24 @@ func servFailToError(resp *dns.Msg) error {
 func (r *dnsUpstreamClient) exchange(
 	ctx context.Context, client *dns.Client, msg *dns.Msg, upstreamURL string,
 ) (*dns.Msg, time.Duration, error) {
-	resp, rtt, err := client.ExchangeContext(ctx, msg, upstreamURL)
+	conn, err := client.DialContext(ctx, upstreamURL)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer conn.Close()
+
+	// The DNS client applies deadlines but does not interrupt I/O on cancellation.
+	stop := context.AfterFunc(ctx, func() {
+		if ctx.Err() == context.Canceled {
+			_ = conn.Close()
+		}
+	})
+	defer stop()
+
+	resp, rtt, err := client.ExchangeWithConnContext(ctx, msg, conn)
+	if ctx.Err() == context.Canceled {
+		return resp, rtt, context.Canceled
+	}
 	if err == nil {
 		err = servFailToError(resp)
 	}
@@ -496,13 +515,21 @@ func (r *dnsUpstreamClient) exchange(
 // advertises an EDNS0 buffer floor (see udpRequestWithBufferFloor) so larger answers arrive over UDP
 // rather than forcing the TCP fallback.
 //
-// Note the UDP exchange shares the per-attempt context deadline with the fallback: if UDP fails by
-// timing out, the TCP fallback inherits an (almost) expired context and fails immediately, and the
-// retry in Resolve takes over. The fallback helps when UDP fails fast (e.g. ICMP port unreachable).
+// Reserve a quarter of the remaining budget for TCP so a silently dropped UDP query cannot exhaust
+// the shared deadline. Without a deadline, the UDP client's own timeout still bounds that stage.
 func (r *dnsUpstreamClient) exchangeUDPWithTCPFallback(
 	ctx context.Context, msg *dns.Msg, upstreamURL string,
 ) (*dns.Msg, time.Duration, error) {
-	resp, rtt, err := r.exchange(ctx, r.udpClient, udpRequestWithBufferFloor(msg), upstreamURL)
+	udpCtx := ctx
+	var cancel context.CancelFunc
+	if deadline, ok := ctx.Deadline(); ok {
+		remaining := time.Until(deadline)
+		udpCtx, cancel = context.WithTimeout(ctx, remaining-remaining/tcpFallbackBudgetDivisor)
+	}
+	resp, rtt, err := r.exchange(udpCtx, r.udpClient, udpRequestWithBufferFloor(msg), upstreamURL)
+	if cancel != nil {
+		cancel()
+	}
 
 	switch {
 	case err != nil:
@@ -536,6 +563,10 @@ func (r *dnsUpstreamClient) exchangeUDPWithTCPFallback(
 		}
 
 		resp, rtt = tcpResp, tcpRTT
+	}
+
+	if ctx.Err() == context.Canceled {
+		return nil, 0, context.Canceled
 	}
 
 	if msg.IsEdns0() == nil {
