@@ -21,12 +21,9 @@ type httpServer struct {
 	name string
 }
 
+const httpListenerTimeout = 20 * time.Second
+
 func newHTTPServer(name string, handler http.Handler, cfg *config.Config) *httpServer {
-	var (
-		writeTimeout      = cfg.Blocking.Loading.Downloads.WriteTimeout
-		readTimeout       = cfg.Blocking.Loading.Downloads.ReadTimeout
-		readHeaderTimeout = cfg.Blocking.Loading.Downloads.ReadHeaderTimeout
-	)
 	errorHandler := &httpErrorLogHandler{
 		Handler:    logger().With("listener", name).Handler(),
 		selfSigned: cfg.CertFile == "" && cfg.KeyFile == "",
@@ -35,9 +32,9 @@ func newHTTPServer(name string, handler http.Handler, cfg *config.Config) *httpS
 	return &httpServer{
 		inner: http.Server{
 			ErrorLog:          slog.NewLogLogger(errorHandler, slog.LevelWarn),
-			ReadTimeout:       time.Duration(readTimeout),
-			ReadHeaderTimeout: time.Duration(readHeaderTimeout),
-			WriteTimeout:      time.Duration(writeTimeout),
+			ReadTimeout:       httpListenerTimeout,
+			ReadHeaderTimeout: httpListenerTimeout,
+			WriteTimeout:      httpListenerTimeout,
 			Handler:           withCommonMiddleware(handler),
 		},
 

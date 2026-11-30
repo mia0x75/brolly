@@ -2033,12 +2033,18 @@ Configures how HTTP(S) sources are downloaded:
 | Parameter    | Type     | Mandatory | Default value | Description                                    |
 | ------------ | -------- | --------- | ------------- | ---------------------------------------------- |
 | timeout      | duration | no        | 5s            | Download attempt timeout                       |
-| writeTimeout | duration | no        | 20s           | File write attempt timeout                     |
-| readTimeout  | duration | no        | 20s           | Download request read timeout                  |
-| readHeaderTimeout | duration | no        | 20s           | Download request header read timeout           |
+| writeTimeout | duration | no        | 20s           | Deprecated and ignored; local cache writes do not support deadlines |
+| readTimeout  | duration | no        | 20s           | Deadline for reading the entire response body after receiving headers; values ≤ 0 disable it |
+| readHeaderTimeout | duration | no        | 20s           | Deadline from starting an attempt until final response headers arrive, including connection setup and redirects; values ≤ 0 disable it |
 | attempts     | int      | no        | 3             | How many download attempts should be performed |
 | cooldown     | duration | no        | 500ms         | Time between the download attempts             |
 | cachePath    | path     | no        | (empty)       | Directory for an on-disk cache of downloaded sources (see below) |
+
+`timeout` covers each complete download attempt, including reading the response body; it applies alongside
+the phase deadlines, with the earliest deadline taking effect.
+These download settings apply to blocking lists and hosts files and do not affect the admin or DoH listeners.
+HTTP/HTTPS admin and DoH listeners use independent, fixed 20-second read, header-read, and write deadlines;
+HTTP/3 DoH request bodies also have a 20-second read deadline.
 
 `cachePath` (default: empty): directory for an on-disk cache of downloaded sources. When set, brolly sends HTTP
 conditional requests (`If-None-Match` / `If-Modified-Since`) and skips re-downloading unchanged lists, serves a source

@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"time"
 
 	"github.com/mia0x75/brolly/config"
 	"github.com/mia0x75/brolly/log"
@@ -18,6 +19,33 @@ var _ = Describe("HTTP middleware", func() {
 		handler = withCommonMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusOK)
 		}))
+	})
+
+	It("keeps listener deadlines independent of download settings", func() {
+		cfg, err := config.WithDefaults[config.Config]()
+		Expect(err).Should(Succeed())
+		baseline := newHTTPServer("admin", handler, &cfg)
+		cfg.Blocking.Loading.Downloads.ReadTimeout = config.Duration(time.Millisecond)
+		cfg.Blocking.Loading.Downloads.ReadHeaderTimeout = config.Duration(time.Millisecond)
+		changed := newHTTPServer("admin", handler, &cfg)
+		Expect(changed.inner.ReadTimeout).Should(Equal(baseline.inner.ReadTimeout))
+		Expect(changed.inner.ReadHeaderTimeout).Should(Equal(baseline.inner.ReadHeaderTimeout))
+		Expect(changed.inner.WriteTimeout).Should(Equal(baseline.inner.WriteTimeout))
+		Expect(changed.inner.ReadHeaderTimeout).Should(BeNumerically(">", 0))
+	})
+
+	It("keeps HTTP/3 body deadlines independent of download settings", func() {
+		cfg := &config.Config{}
+		cfg.Blocking.Loading.Downloads.ReadTimeout = config.Duration(time.Millisecond)
+		srv := &Server{cfg: cfg}
+		recorder := &bodyDeadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+		req := httptest.NewRequest(http.MethodPost, "/dns-query", nil)
+		req.ProtoMajor = http3ProtocolMajor
+		req.Header.Set(contentTypeHeader, dnsContentType)
+		before := time.Now()
+		srv.dohPostRequestHandler(recorder, req)
+		Expect(recorder.deadline).Should(BeTemporally(">=", before.Add(dohBodyReadTimeout)))
+		Expect(recorder.deadline).Should(BeTemporally("<=", time.Now().Add(dohBodyReadTimeout)))
 	})
 
 	It("routes HTTP server errors through the configured logger", func() {
@@ -131,3 +159,15 @@ var _ = Describe("HTTP middleware", func() {
 		Expect(rec.Header().Get("Referrer-Policy")).Should(Equal("no-referrer"))
 	})
 })
+
+type bodyDeadlineRecorder struct {
+	*httptest.ResponseRecorder
+
+	deadline time.Time
+}
+
+func (r *bodyDeadlineRecorder) SetReadDeadline(deadline time.Time) error {
+	r.deadline = deadline
+
+	return nil
+}

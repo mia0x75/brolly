@@ -2,8 +2,10 @@ package util
 
 import (
 	"crypto/tls"
+	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -11,6 +13,28 @@ import (
 )
 
 var _ = Describe("HTTP Util", func() {
+	DescribeTable("redacts hostless URLs", func(raw string) {
+		Expect(RedactURL(raw)).Should(Equal("[redacted URL]"))
+	},
+		Entry("empty", ""),
+		Entry("relative", "somewrongurl"),
+		Entry("missing colon", "https//MOCK_USER:MOCK_PASSWORD@example.com/list?token=MOCK_TOKEN"),
+		Entry("extra slash", "https///MOCK_USER:MOCK_PASSWORD@example.com/list?token=MOCK_TOKEN"),
+	)
+
+	It("redacts nested URL errors without losing error identity", func() {
+		cause := &net.DNSError{Err: "no such host", Name: "example.com"}
+		inner := &url.Error{Op: "parse", URL: "https://example.com/?token=MOCK_TOKEN", Err: cause}
+		wrapped := &url.Error{Op: "Get", URL: "https://MOCK_USER:MOCK_PASSWORD@example.com/", Err: inner}
+		err := RedactURLError(wrapped)
+		Expect(err.Error()).ShouldNot(ContainSubstring("MOCK_"))
+		Expect(errors.Is(err, cause)).Should(BeTrue())
+		var dnsErr *net.DNSError
+		Expect(errors.As(err, &dnsErr)).Should(BeTrue())
+		Expect(dnsErr).Should(BeIdenticalTo(cause))
+		Expect(RedactURLError(nil)).Should(Succeed())
+	})
+
 	Describe("DefaultHTTPTransport", func() {
 		It("returns a new transport", func() {
 			a := DefaultHTTPTransport()

@@ -398,7 +398,7 @@
                       "type": "integer"
                     }
                   ],
-                  "description": "Timeout for reading the download response headers (default: 20s).",
+                  "description": "Timeout from starting a download attempt until response headers arrive (default: 20s).",
                   "default": "20s",
                   "examples": [
                     "30s",
@@ -414,7 +414,7 @@
                       "type": "integer"
                     }
                   ],
-                  "description": "Timeout for writing the downloaded file (default: 20s).",
+                  "description": "Deprecated: ignored; local cache writes do not support deadlines.",
                   "default": "20s",
                   "examples": [
                     "30s",
@@ -1281,7 +1281,7 @@
                       "type": "integer"
                     }
                   ],
-                  "description": "Timeout for reading the download response headers (default: 20s).",
+                  "description": "Timeout from starting a download attempt until response headers arrive (default: 20s).",
                   "default": "20s",
                   "examples": [
                     "30s",
@@ -1297,7 +1297,7 @@
                       "type": "integer"
                     }
                   ],
-                  "description": "Timeout for writing the downloaded file (default: 20s).",
+                  "description": "Deprecated: ignored; local cache writes do not support deadlines.",
                   "default": "20s",
                   "examples": [
                     "30s",
