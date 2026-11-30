@@ -73,7 +73,7 @@ func TestFQDNClientPolicyRecoversAfterLookupFailure(t *testing.T) {
 			healthy.Store(available)
 			time.Sleep(2 * defaultBlockingCleanUpInterval)
 			synctest.Wait()
-			groups := r.collectGroupsForClient(request)
+			groups := r.collectGroupsForClient(t.Context(), request)
 			if available {
 				require.Len(t, groups, 1)
 			} else {
@@ -133,7 +133,7 @@ func TestBlockingClientLiteralPolicies(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, ResponseTypeBLOCKED, reply.RType)
 				require.Equal(t, dns.RcodeNameError, reply.Res.Rcode)
-				groups, _ := r.groupsToCheckForClient(request)
+				groups, _ := r.groupsToCheckForClient(t.Context(), request)
 				require.Equal(t, tc.wantGroups, groups)
 			}
 		})

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/hashicorp/go-multierror"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/mia0x75/brolly/api"
 	"github.com/mia0x75/brolly/cache"
@@ -110,6 +111,7 @@ type BlockingResolver struct {
 	status              *status
 	clientGroups        clientGroupsIndex
 	fqdnIPCache         cache.ExpiringCache[[]net.IP]
+	fqdnRefresh         singleflight.Group
 }
 
 // scheduledGroup pairs a list group name with optional schedules.
@@ -216,18 +218,19 @@ func newClientGroupsIndex(cfg config.Blocking) clientGroupsIndex {
 
 			continue
 		}
+		if net.ParseIP(id) != nil {
+			continue
+		}
 
 		// Pre-parse CIDR identifiers so per-query matching is a cheap
 		// ipNet.Contains instead of a net.ParseCIDR allocation per entry.
 		if _, ipNet, err := net.ParseCIDR(id); err == nil {
 			idx.cidrs = append(idx.cidrs, cidrGroups{ipNet: ipNet, groups: groups})
+
+			continue
 		}
 
-		// Mirror the previous per-query isFQDN(identifier) check so FQDN
-		// candidates are resolved via the fqdnIPCache without rescanning the
-		// whole map. A CIDR identifier can also be an FQDN candidate (e.g.
-		// "10.0.0.0/8" contains a dot); keeping it in both buckets is faithful
-		// to the original branching.
+		// Literal addresses and networks never need DNS refreshes.
 		if isFQDN(id) {
 			idx.fqdns = append(idx.fqdns, fqdnGroups{identifier: id, groups: groups})
 		}
@@ -273,8 +276,10 @@ func NewBlockingResolver(ctx context.Context,
 	fqdnIPCache := cache.NewCacheWithOnExpired[[]net.IP](cache.Options{
 		CleanupInterval: defaultBlockingCleanUpInterval,
 		MaxSize:         defaultCacheSize,
-	}, func(ctx context.Context, key string) (val *[]net.IP, ttl time.Duration) {
-		return res.queryForFQIdentifierIPs(ctx, key)
+	}, func(_ context.Context, key string) (val *[]net.IP, ttl time.Duration) {
+		res.fqdnClientIPs(ctx, key)
+
+		return nil, 0
 	})
 	fqdnIPCache.Start(ctx)
 	res.fqdnIPCache = fqdnIPCache
@@ -621,7 +626,7 @@ func (r *BlockingResolver) Resolve(ctx context.Context, request *model.Request) 
 	}
 
 	ctx, logger := r.log(ctx)
-	groupsToCheck, allowlistOnly := r.groupsToCheckForClient(request)
+	groupsToCheck, allowlistOnly := r.groupsToCheckForClient(ctx, request)
 
 	if len(groupsToCheck) > 0 {
 		handled, resp, err := r.handleDenylist(ctx, groupsToCheck, allowlistOnly, request, logger)
@@ -685,7 +690,7 @@ func extractEntryToCheckFromResponse(rr dns.RR) (entryToCheck, tName string) {
 // groupsToCheckForClient returns the groups which should be checked for the client's
 // request, and whether those groups form an exclusive allowlist (block everything not
 // allowlisted).
-func (r *BlockingResolver) groupsToCheckForClient(request *model.Request) ([]string, bool) {
+func (r *BlockingResolver) groupsToCheckForClient(ctx context.Context, request *model.Request) ([]string, bool) {
 	// Snapshot disabledGroups under a brief read lock, then release it before the
 	// (lock-free) group collection and filtering below. The field's invariant
 	// (reassigned wholesale, never mutated in place) is what keeps the captured
@@ -696,7 +701,7 @@ func (r *BlockingResolver) groupsToCheckForClient(request *model.Request) ([]str
 	disabledGroups := r.status.disabledGroups
 	r.status.lock.RUnlock()
 
-	groups := r.collectGroupsForClient(request)
+	groups := r.collectGroupsForClient(ctx, request)
 
 	if len(groups) == 0 {
 		// return default
@@ -756,7 +761,7 @@ func isAnyScheduleActive(schedules []*config.Schedule, now time.Time) bool {
 	return false
 }
 
-func (r *BlockingResolver) collectGroupsForClient(request *model.Request) []scheduledGroup {
+func (r *BlockingResolver) collectGroupsForClient(ctx context.Context, request *model.Request) []scheduledGroup {
 	var groups []scheduledGroup
 
 	cg := r.clientGroups
@@ -796,7 +801,7 @@ func (r *BlockingResolver) collectGroupsForClient(request *model.Request) []sche
 	// try FQDN identifiers via their resolved IPs
 	if r.fqdnIPCache != nil {
 		for _, f := range cg.fqdns {
-			ips, _ := r.fqdnIPCache.Get(f.identifier)
+			ips := r.fqdnClientIPs(ctx, f.identifier)
 			if ips == nil {
 				continue
 			}
@@ -937,6 +942,37 @@ func (b ipBlockHandler) handleBlock(question dns.Question, response *dns.Msg) {
 	}
 }
 
+func (r *BlockingResolver) fqdnClientIPs(ctx context.Context, identifier string) *[]net.IP {
+	if ctx.Err() != nil {
+		return nil
+	}
+	if ips, _ := r.fqdnIPCache.Get(identifier); ips != nil {
+		return ips
+	}
+
+	refreshed := r.fqdnRefresh.DoChan(identifier, func() (any, error) {
+		if ips, _ := r.fqdnIPCache.Get(identifier); ips != nil {
+			return struct{}{}, nil
+		}
+
+		// A canceled waiter must not cancel another client's shared refresh.
+		lookupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultBlockingCleanUpInterval)
+		defer cancel()
+		ips, ttl := r.queryForFQIdentifierIPs(lookupCtx, identifier)
+		r.fqdnIPCache.Put(identifier, ips, ttl)
+
+		return struct{}{}, nil
+	})
+	select {
+	case <-ctx.Done():
+		return nil
+	case <-refreshed:
+		ips, _ := r.fqdnIPCache.Get(identifier)
+
+		return ips
+	}
+}
+
 func (r *BlockingResolver) queryForFQIdentifierIPs(ctx context.Context, identifier string) (*[]net.IP, time.Duration) {
 	ctx, logger := r.logWith(ctx, func(logger *slog.Logger) *slog.Logger {
 		return log.WithPrefix(logger, "client_id_cache")
@@ -944,14 +980,14 @@ func (r *BlockingResolver) queryForFQIdentifierIPs(ctx context.Context, identifi
 
 	var result []net.IP
 
-	ttl := time.Duration(math.MaxInt64)
+	expiresAt := time.Now().Add(time.Duration(math.MaxInt64))
 
 	for _, qType := range []uint16{dns.TypeA, dns.TypeAAAA} {
 		resp, err := r.next.Resolve(ctx, &model.Request{
 			Req: util.NewMsgWithQuestion(identifier, dns.Type(qType)),
 		})
 
-		if err == nil && resp.Res.Rcode == dns.RcodeSuccess {
+		if err == nil && resp != nil && resp.Res != nil && resp.Res.Rcode == dns.RcodeSuccess {
 			for _, rr := range resp.Res.Answer {
 				switch v := rr.(type) {
 				case *dns.A:
@@ -962,14 +998,21 @@ func (r *BlockingResolver) queryForFQIdentifierIPs(ctx context.Context, identifi
 				default:
 					continue
 				}
-				ttl = min(ttl, time.Duration(atomic.LoadUint32(&rr.Header().Ttl))*time.Second)
+				expiry := time.Now().Add(time.Duration(atomic.LoadUint32(&rr.Header().Ttl)) * time.Second)
+				if expiry.Before(expiresAt) {
+					expiresAt = expiry
+				}
 			}
 		} else {
-			ttl = min(ttl, defaultBlockingCleanUpInterval)
+			expiry := time.Now().Add(defaultBlockingCleanUpInterval)
+			if expiry.Before(expiresAt) {
+				expiresAt = expiry
+			}
 		}
 	}
 
-	if ttl == 0 {
+	ttl := time.Until(expiresAt)
+	if ttl <= 0 {
 		// An uncacheable address or alias must not extend a client's policy membership.
 		result = nil
 	}
@@ -994,8 +1037,7 @@ func (r *BlockingResolver) queryForFQIdentifierIPs(ctx context.Context, identifi
 
 func (r *BlockingResolver) initFQDNIPCache(ctx context.Context) {
 	for _, f := range r.clientGroups.fqdns {
-		iPs, ttl := r.queryForFQIdentifierIPs(ctx, f.identifier)
-		r.fqdnIPCache.Put(f.identifier, iPs, ttl)
+		r.fqdnClientIPs(ctx, f.identifier)
 	}
 }
 

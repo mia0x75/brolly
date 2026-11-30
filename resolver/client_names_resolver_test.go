@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"testing"
 
 	"github.com/mia0x75/brolly/config"
 	"github.com/mia0x75/brolly/log"
@@ -15,7 +16,77 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 )
+
+func TestClientNamesRecoverPolicyAfterFailedLookup(t *testing.T) {
+	for _, failure := range []string{"temporary error", "canceled", "server failure"} {
+		t.Run(failure, func(t *testing.T) {
+			client, err := NewClientNamesResolver(t.Context(), config.ClientLookup{}, defaultUpstreamsConfig, nil)
+			require.NoError(t, err)
+			calls := 0
+			upstream := &mockResolver{ResolveFn: func(ctx context.Context, req *Request) (*Response, error) {
+				calls++
+				msg := new(dns.Msg).SetReply(req.Req)
+				if calls == 1 {
+					switch failure {
+					case "temporary error":
+						return nil, errors.New("temporary reverse lookup failure")
+					case "canceled":
+						return nil, ctx.Err()
+					case "server failure":
+						msg.Rcode = dns.RcodeServerFailure
+
+						return &Response{Res: msg}, nil
+					}
+				}
+				msg.Answer = []dns.RR{&dns.PTR{Ptr: "restricted-client."}}
+
+				return &Response{Res: msg}, nil
+			}}
+			upstream.On("Resolve", mock.Anything).Return(nil, nil)
+			client.externalResolver = upstream
+			blocking, err := NewBlockingResolver(t.Context(), config.Blocking{
+				BlockType:         "NXDOMAIN",
+				ClientGroupsBlock: map[string][]string{"restricted-client": {"restricted"}},
+				Denylists: map[string][]config.BytesSource{
+					"restricted": {{Type: config.BytesSourceTypeText, From: "blocked.example"}},
+				},
+			}, systemResolverBootstrap)
+			require.NoError(t, err)
+			defer blocking.status.enableTimer.Stop()
+			next := &mockResolver{}
+			next.On("Resolve", mock.Anything).Return(&Response{Res: new(dns.Msg)}, nil)
+			blocking.Next(next)
+			client.Next(blocking)
+
+			ctx := t.Context()
+			if failure == "canceled" {
+				canceled, cancel := context.WithCancel(ctx)
+				cancel()
+				ctx = canceled
+			}
+			request := newRequestWithClient("blocked.example.", A, "192.0.2.10")
+			_, err = client.Resolve(ctx, request)
+			require.NoError(t, err)
+			require.Equal(t, []string{"192.0.2.10"}, request.ClientNames)
+
+			reply, err := client.Resolve(t.Context(), request)
+			require.NoError(t, err)
+			require.Equal(t, ResponseTypeBLOCKED, reply.RType, "a healthy lookup must restore the name policy immediately")
+			require.Equal(t, []string{"restricted-client"}, request.ClientNames)
+			request.ClientNames[0] = "changed-on-first-result"
+			for range 2 {
+				reply, err = client.Resolve(t.Context(), request)
+				require.NoError(t, err)
+				require.Equal(t, ResponseTypeBLOCKED, reply.RType)
+				require.Equal(t, []string{"restricted-client"}, request.ClientNames)
+				request.ClientNames[0] = "changed-on-cache-hit"
+			}
+			require.Equal(t, 2, calls, "successful names must remain cached independently of returned slices")
+		})
+	}
+}
 
 var _ = Describe("ClientResolver", Label("clientNamesResolver"), func() {
 	var (

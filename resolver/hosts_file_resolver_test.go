@@ -35,6 +35,18 @@ type cancelHostsReader struct {
 	cancel context.CancelFunc
 }
 
+type hostsStagedReader struct {
+	io.ReadCloser
+
+	committed bool
+}
+
+func (r *hostsStagedReader) Commit() error {
+	r.committed = true
+
+	return nil
+}
+
 func (r cancelHostsReader) Read(p []byte) (int, error) {
 	n, err := r.Reader.Read(p)
 	r.cancel()
@@ -100,6 +112,122 @@ func TestHostsRefreshAfterCancellation(t *testing.T) {
 		require.Equal(t, net.ParseIP("192.0.2.1"), r.hosts.Load().getIP(A, "version3.example"))
 		require.Nil(t, r.hosts.Load().getIP(A, "version1.example"))
 	})
+}
+
+func TestHostsReverseNamesMergePolicyAcrossRefresh(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		ip    string
+		order []uint
+		want  []string
+	}{
+		{name: "all IPv4 names", ip: "192.0.2.10", want: []string{"alpha", "beta", "shared", "zeta"}},
+		{name: "all IPv6 names", ip: "2001:db8::10", want: []string{"alpha", "beta", "shared", "zeta"}},
+		{name: "ordered name", ip: "192.0.2.10", order: []uint{9, 2, 1}, want: []string{"beta"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.HostsFile{Sources: []config.BytesSource{{Type: config.BytesSourceTypeText,
+				From: tc.ip + " zeta shared\n" + tc.ip + " alpha beta shared\n192.0.2.99 unrelated\n"}}}
+			hosts := &HostsFileResolver{configurable: withConfig(&cfg), typed: withType("hosts_file")}
+			hosts.hosts.Store(&splitHostsFileData{})
+			client, err := NewClientNamesResolver(t.Context(), config.ClientLookup{SingleNameOrder: tc.order},
+				defaultUpstreamsConfig, nil, hosts)
+			require.NoError(t, err)
+			blocking := &BlockingResolver{
+				status: &status{}, clientGroups: newClientGroupsIndex(config.Blocking{
+					ClientGroupsBlock: map[string][]string{"alpha": {"one"}, "beta": {"two"}, "zeta": {"three"}},
+				}),
+			}
+			for range 64 {
+				require.NoError(t, hosts.loadSources(t.Context()))
+				client.FlushCache()
+				request := &Request{ClientIP: net.ParseIP(tc.ip)}
+				request.ClientNames = client.getClientNames(t.Context(), request)
+				require.Equal(t, tc.want, request.ClientNames)
+				groups, _ := blocking.groupsToCheckForClient(t.Context(), request)
+				if len(tc.order) == 0 {
+					require.Equal(t, []string{"one", "three", "two"}, groups)
+					reverse, err := dns.ReverseAddr(tc.ip)
+					require.NoError(t, err)
+					ptr := hosts.handleReverseDNS(newRequest(reverse, PTR))
+					require.Len(t, ptr.Res.Answer, len(tc.want))
+					for i, rr := range ptr.Res.Answer {
+						require.Equal(t, tc.want[i]+".", rr.(*dns.PTR).Ptr)
+					}
+				} else {
+					require.Equal(t, []string{"two"}, groups)
+				}
+			}
+		})
+	}
+}
+
+func TestHostsRefreshRejectsMalformedEmptySource(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		body      string
+		cancel    bool
+		wantError bool
+		wantName  string
+	}{
+		{name: "malformed HTML", body: "<html>\n<body>download failed</body>\n</html>\n", wantError: true, wantName: "previous"},
+		{name: "clean empty"},
+		{name: "only comments", body: "# no hosts\n\n"},
+		{name: "filtered loopback", body: "127.0.0.1 localhost\n"},
+		{name: "filtered valid with error", body: "<html>\n127.0.0.1 localhost\n"},
+		{name: "filtered interface", body: "fe80::1%test scoped\n"},
+		{name: "partially valid", body: "<html>\n192.0.2.10 current\n", wantName: "current"},
+		{name: "canceled partially valid", body: "192.0.2.10 discarded\n<html>\n", cancel: true, wantError: true, wantName: "previous"},
+		{name: "canceled empty", cancel: true, wantError: true, wantName: "previous"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			cfg := config.HostsFile{
+				Sources: config.NewBytesSources("https://lists.example/hosts"), FilterLoopback: true,
+				Loading: config.SourceLoading{MaxErrorsPerSource: 5},
+			}
+			r := &HostsFileResolver{configurable: withConfig(&cfg), typed: withType("hosts_file")}
+			r.hosts.Store(&splitHostsFileData{})
+			var downloads []*hostsStagedReader
+			r.downloader = hostsRefreshDownloader(func(context.Context, string) (io.ReadCloser, error) {
+				var body io.Reader = strings.NewReader("192.0.2.10 previous\n")
+				if len(downloads) == 1 {
+					body = strings.NewReader(tc.body)
+					if tc.cancel {
+						body = cancelHostsReader{Reader: body, cancel: cancel}
+					}
+				}
+				reader := &hostsStagedReader{ReadCloser: io.NopCloser(body)}
+				downloads = append(downloads, reader)
+
+				return reader, nil
+			})
+			require.NoError(t, r.loadSources(t.Context()))
+			require.True(t, downloads[0].committed)
+			err := r.loadSources(ctx)
+			if tc.wantError {
+				require.Error(t, err)
+				if tc.cancel {
+					require.ErrorIs(t, err, context.Canceled)
+				} else {
+					require.ErrorContains(t, err, "no valid entries")
+				}
+				require.False(t, downloads[1].committed, "invalid or canceled downloads must not replace the cached source")
+			} else {
+				require.NoError(t, err)
+				require.True(t, downloads[1].committed)
+			}
+			if tc.wantName == "" {
+				require.True(t, r.hosts.Load().isEmpty())
+			} else {
+				require.Equal(t, []string{tc.wantName}, r.LookupReverse(net.ParseIP("192.0.2.10")))
+			}
+			require.NoError(t, r.loadSources(t.Context()))
+			require.True(t, downloads[2].committed)
+			require.Equal(t, []string{"previous"}, r.LookupReverse(net.ParseIP("192.0.2.10")))
+		})
+	}
 }
 
 var _ = Describe("HostsFileResolver", func() {

@@ -44,12 +44,12 @@ var _ = Describe("clientGroupsIndex", func() {
 		Expect(idx.cidrs[0].ipNet.Contains(net.ParseIP("11.0.0.1"))).Should(BeFalse())
 	})
 
-	It("classifies every dotted identifier as an FQDN candidate (faithful to isFQDN)", func() {
+	It("keeps literal addresses and networks out of FQDN refreshes", func() {
 		ids := make([]string, 0, len(idx.fqdns))
 		for _, f := range idx.fqdns {
 			ids = append(ids, f.identifier)
 		}
 
-		Expect(ids).Should(ConsistOf("10.0.0.0/8", "192.168.178.55", "host.example.com"))
+		Expect(ids).Should(ConsistOf("host.example.com"))
 	})
 })

@@ -168,7 +168,12 @@ func (c *ttlCache[T]) Put(key string, val *T, expiration time.Duration) {
 
 func (c *ttlCache[T]) Get(key string) (*T, time.Duration) {
 	item := c.cache.Get(key)
-	if item == nil {
+	var entry cacheEntry[T]
+	if item != nil {
+		entry = item.Value()
+	}
+	remaining := time.Until(entry.expiresAt)
+	if item == nil || remaining <= 0 {
 		if c.onMiss != nil {
 			c.onMiss(key)
 		}
@@ -179,9 +184,6 @@ func (c *ttlCache[T]) Get(key string) (*T, time.Duration) {
 	if c.onHit != nil {
 		c.onHit(key)
 	}
-
-	entry := item.Value()
-	remaining := max(time.Until(entry.expiresAt), 0)
 
 	return &entry.value, remaining
 }
@@ -336,6 +338,9 @@ func (c *prefetchingCache[T]) getEntry(key string) (*T, time.Time) {
 	}
 
 	entry := item.Value()
+	if !time.Now().Before(entry.expiresAt) {
+		return nil, time.Time{}
+	}
 
 	return &entry.value, entry.expiresAt
 }

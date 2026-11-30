@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -117,17 +118,16 @@ func (r *HostsFileResolver) lookupHostNames(ip net.IP) []string {
 		hostsData = hosts.v6
 	}
 
+	var names []string
 	for host, hostData := range hostsData.hosts {
 		if hostData.IP.Equal(ip) {
-			names := make([]string, 0, len(hostData.Aliases)+1)
 			names = append(names, host)
 			names = append(names, hostData.Aliases...)
-
-			return names
 		}
 	}
+	slices.Sort(names)
 
-	return nil
+	return slices.Compact(names)
 }
 
 // LookupReverse returns the host names mapped to the given IP by the loaded hosts
@@ -252,14 +252,17 @@ func (r *HostsFileResolver) parseFile(
 	}
 	defer reader.Close()
 
+	parseErrors, validEntries := 0, 0
 	p := parsers.AllowErrors(parsers.HostsFile(reader), r.cfg.Loading.MaxErrorsPerSource)
 	p.OnErr(func(err error) {
+		parseErrors++
 		_, logger := r.log(ctx)
 
 		logger.WarnContext(ctx, fmt.Sprintf("error parsing %s: %s, trying to continue", opener, err))
 	})
 
 	err = parsers.ForEach[*HostsFileEntry](ctx, p, func(entry *HostsFileEntry) error {
+		validEntries++
 		if len(entry.Interface) != 0 {
 			// Ignore entries with a specific interface: we don't restrict what clients/interfaces we serve entries to,
 			// so this avoids returning entries that can't be accessed by the client.
@@ -280,6 +283,12 @@ func (r *HostsFileResolver) parseFile(
 	})
 	if err != nil {
 		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if parseErrors > 0 && validEntries == 0 {
+		return fmt.Errorf("hosts source %s has %d parse errors and no valid entries", opener, parseErrors)
 	}
 
 	return lists.CommitSource(reader)

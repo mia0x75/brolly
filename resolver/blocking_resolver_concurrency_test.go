@@ -90,7 +90,7 @@ var _ = Describe("BlockingResolver concurrency", Label("blockingResolver"), func
 					defer wg.Done()
 
 					for range iterations {
-						sut.groupsToCheckForClient(request)
+						sut.groupsToCheckForClient(ctx, request)
 					}
 				}()
 			}

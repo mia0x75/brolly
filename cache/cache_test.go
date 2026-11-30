@@ -5,6 +5,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -113,6 +114,31 @@ func TestNewCache_Expires(t *testing.T) {
 
 	got, _ := c.Get("k")
 	assert.Nil(t, got)
+}
+
+func TestCacheDoesNotServeAtExpiry(t *testing.T) {
+	for _, prefetch := range []bool{false, true} {
+		name := "plain"
+		if prefetch {
+			name = "prefetch"
+		}
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var c ExpiringCache[string] = NewCache[string](Options{})
+				if prefetch {
+					pc := NewPrefetchingCache[string](t.Context(), Options{}, PrefetchingOptions[string]{PrefetchExpires: time.Minute})
+					defer pc.Stop()
+					c = pc
+				}
+				value := "expired"
+				c.Put("key", &value, time.Second)
+				time.Sleep(time.Second)
+				got, ttl := c.Get("key")
+				require.Nil(t, got, "an entry at its expiry boundary must not be served")
+				require.Zero(t, ttl)
+			})
+		})
+	}
 }
 
 func TestNewCache_CleanupStops(t *testing.T) {
