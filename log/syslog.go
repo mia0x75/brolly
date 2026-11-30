@@ -42,6 +42,9 @@ func newSyslogWriter(cfg SyslogConfig) (syslogTransport, error) {
 	if cfg.Network == "" && cfg.Address != "" {
 		return nil, fmt.Errorf("syslog address '%s' needs a network, set it to udp or tcp", cfg.Address)
 	}
+	if cfg.Network == "tcp" || cfg.Network == "tcp4" || cfg.Network == "tcp6" {
+		return newTCPSyslogWriter(cfg, facility)
+	}
 
 	// an empty network dials the local syslog socket
 	writer, err := syslog.Dial(cfg.Network, cfg.Address, facility, cfg.Tag)
@@ -86,5 +89,20 @@ func (w *syslogWriter) writeFunc(level slog.Level) func(string) error {
 		return w.writer.Info
 	default:
 		return w.writer.Debug
+	}
+}
+
+func syslogSeverity(level slog.Level) syslog.Priority {
+	switch {
+	case level >= LevelFatal:
+		return syslog.LOG_CRIT
+	case level >= slog.LevelError:
+		return syslog.LOG_ERR
+	case level >= slog.LevelWarn:
+		return syslog.LOG_WARNING
+	case level >= slog.LevelInfo:
+		return syslog.LOG_INFO
+	default:
+		return syslog.LOG_DEBUG
 	}
 }
