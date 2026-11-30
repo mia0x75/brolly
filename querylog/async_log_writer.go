@@ -137,7 +137,8 @@ func (w *AsyncLogWriter) Close() error {
 	return w.CloseContext(context.Background())
 }
 
-// CloseContext cancels storage work at the shutdown deadline and waits for it to exit.
+// CloseContext bounds waiting for the final flush and storage workers.
+// On timeout, an in-flight commit may still complete; Close waits for final cleanup.
 func (w *AsyncLogWriter) CloseContext(ctx context.Context) error {
 	stop := context.AfterFunc(ctx, w.cancelFlush)
 	defer stop()
@@ -145,9 +146,15 @@ func (w *AsyncLogWriter) CloseContext(ctx context.Context) error {
 		w.cancelFlush()
 	}
 	w.stop()
-	<-w.done
 
-	return errors.Join(w.closeErr, ctx.Err())
+	select {
+	case <-w.done:
+		return errors.Join(w.closeErr, ctx.Err())
+	case <-ctx.Done():
+		w.cancelFlush()
+
+		return ctx.Err()
+	}
 }
 
 func (w *AsyncLogWriter) stop() {
