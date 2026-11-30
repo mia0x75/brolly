@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Window } from "happy-dom";
 import { act } from "react";
 
-test("auto-enable polling publishes a slow status without restarting it", async () => {
+test("auto-enable polling accepts renewed deadlines and preserves near-zero transitions", async () => {
   const window = new Window({ url: "https://localhost/" });
   const globals = {
     window,
@@ -90,6 +90,76 @@ test("auto-enable polling publishes a slow status without restarting it", async 
     assert.match(container.textContent ?? "", /Blocking is currently enabled/);
     await tick();
     assert.equal(requests, 1);
+
+    const nearZero = Promise.withResolvers<Response>();
+    globalThis.fetch = () => nearZero.promise;
+    await act(async () => {
+      client.setQueryData(["blocking-status"], {
+        enabled: false,
+        autoEnableInSec: 1,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    await tick();
+    assert.match(container.textContent ?? "", /Re-enabling/);
+    await act(async () => {
+      nearZero.resolve(Response.json({ enabled: false, autoEnableInSec: 1 }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    assert.match(container.textContent ?? "", /Re-enabling/);
+    assert.doesNotMatch(container.textContent ?? "", /Auto-enables in/);
+
+    globalThis.fetch = async () =>
+      Response.json({ enabled: false, autoEnableInSec: 300 });
+    await tick();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    assert.match(container.textContent ?? "", /Auto-enables in 5m 00s/);
+    for (const remaining of ["4m 59s", "4m 58s", "4m 57s"]) {
+      await tick();
+      assert.ok(
+        container.textContent?.includes(`Auto-enables in ${remaining}`),
+      );
+      assert.doesNotMatch(container.textContent ?? "", /Re-enabling/);
+    }
+    await act(async () => {
+      client.setQueryData(["blocking-status"], {
+        enabled: false,
+        autoEnableInSec: 297,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    assert.match(container.textContent ?? "", /Auto-enables in 4m 57s/);
+
+    const renewed = Promise.withResolvers<Response>();
+    globalThis.fetch = () => renewed.promise;
+    now += 296_000;
+    await tick();
+    assert.match(container.textContent ?? "", /Re-enabling/);
+    await act(async () => {
+      renewed.resolve(Response.json({ enabled: false, autoEnableInSec: 297 }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    assert.match(container.textContent ?? "", /Auto-enables in 4m 57s/);
+    globalThis.fetch = async () =>
+      Response.json({ enabled: true, autoEnableInSec: 0 });
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["blocking-status"] });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    assert.match(container.textContent ?? "", /Blocking is currently enabled/);
+    await act(async () => {
+      client.setQueryData(["blocking-status"], {
+        enabled: false,
+        autoEnableInSec: 0,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    assert.match(
+      container.textContent ?? "",
+      /disabled until manually enabled/,
+    );
   } finally {
     await act(async () => root.unmount());
     client.clear();

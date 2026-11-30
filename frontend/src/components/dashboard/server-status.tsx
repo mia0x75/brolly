@@ -17,7 +17,7 @@ import {
   enableBlocking,
   disableBlocking,
 } from "~/lib/api";
-import { startTransition, useEffect, useState } from "react";
+import { startTransition, useEffect, useEffectEvent, useState } from "react";
 import { cn } from "~/lib/utils";
 
 const DURATION_PRESETS = [
@@ -31,6 +31,7 @@ export function ServerStatus() {
   const queryClient = useQueryClient();
   const {
     data: status,
+    dataUpdatedAt,
     isLoading,
     error,
   } = useQuery({
@@ -45,11 +46,8 @@ export function ServerStatus() {
   // blocking was re-enabled.
   const [awaitingAutoEnable, setAwaitingAutoEnable] = useState(false);
 
-  // Pick up the auto-enable deadline reported by the server.
-  useEffect(() => {
-    const seconds = status?.autoEnableInSec ?? 0;
-
-    if (status?.enabled) {
+  const updateDeadline = useEffectEvent((enabled: boolean, seconds: number) => {
+    if (enabled) {
       startTransition(() => {
         setDeadline(null);
         setCountdown(null);
@@ -59,12 +57,8 @@ export function ServerStatus() {
     }
 
     if (seconds > 0) {
-      // The local countdown already ran out and we are waiting for the server
-      // to confirm the re-enable. Its timer fires a moment after the deadline,
-      // so the server can still report a remaining second here. Restarting the
-      // countdown would send the message back to "Auto-enables in …", so keep
-      // waiting instead.
-      if (awaitingAutoEnable) return;
+      // A remaining second can lag expiry; a longer deadline is a renewal.
+      if (awaitingAutoEnable && seconds <= 1) return;
 
       // A re-enable is scheduled: (re)start the local countdown with the
       // remaining time the server reported.
@@ -82,7 +76,12 @@ export function ServerStatus() {
       setCountdown(null);
       setAwaitingAutoEnable(false);
     });
-  }, [status?.enabled, status?.autoEnableInSec, awaitingAutoEnable]);
+  });
+
+  // Only a server update may start a new deadline, not the local expiry.
+  useEffect(() => {
+    updateDeadline(status?.enabled ?? false, status?.autoEnableInSec ?? 0);
+  }, [status?.enabled, status?.autoEnableInSec, dataUpdatedAt]);
 
   const enableMutation = useMutation({
     mutationFn: () => enableBlocking(),

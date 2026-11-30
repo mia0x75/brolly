@@ -73,13 +73,20 @@ export function Operations() {
   // Point in time the running cleanup was started.
   const cleanupStartedAt = useRef(0);
 
-  const invalidateStatistics = () => {
-    void queryClient.invalidateQueries({ queryKey: ["stats-snapshot"] });
-    void queryClient.invalidateQueries({ queryKey: ["queries-over-time"] });
-    void queryClient.invalidateQueries({ queryKey: ["top-list"] });
-    void queryClient.invalidateQueries({ queryKey: ["filter-suggestions"] });
-    void queryClient.invalidateQueries({ queryKey: ["search-domains"] });
-    void queryClient.invalidateQueries({ queryKey: ["search-clients"] });
+  const invalidateStatistics = async () => {
+    await Promise.all(
+      [
+        "stats-snapshot",
+        "queries-over-time",
+        "top-list",
+        "filter-suggestions",
+        "search-domains",
+        "search-clients",
+      ].map(async (key) => {
+        await queryClient.cancelQueries({ queryKey: [key] });
+        await queryClient.invalidateQueries({ queryKey: [key] });
+      }),
+    );
   };
 
   const clearCacheMutation = useMutation({
@@ -109,7 +116,7 @@ export function Operations() {
   const refreshStatisticsMutation = useMutation({
     mutationFn: refreshStatistics,
     onSuccess: () => {
-      invalidateStatistics();
+      void invalidateStatistics();
       toast.success("Statistics have been refreshed");
     },
     onError: (error: Error) => {
@@ -167,7 +174,7 @@ export function Operations() {
       });
     },
     onSettled: () => {
-      invalidateStatistics();
+      void invalidateStatistics();
       void invalidateQueryLogs(queryClient);
       cleanupStarted.current = false;
     },

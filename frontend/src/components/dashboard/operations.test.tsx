@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   type QueryClient,
   QueryClientProvider,
+  QueryObserver,
   onlineManager,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -299,3 +300,239 @@ test(
     }
   },
 );
+
+for (const scenario of [
+  { operation: "refresh", cached: false },
+  { operation: "purge", cached: false },
+  { operation: "partial purge", cached: false },
+  { operation: "refresh", cached: true },
+] as const) {
+  test(`${scenario.operation} replaces an in-flight ${scenario.cached ? "cached" : "first"} statistics response`, async () => {
+    const window = new Window({ url: "https://localhost/" });
+    const globals = {
+      window,
+      document: window.document,
+      navigator: window.navigator,
+      HTMLElement: window.HTMLElement,
+      HTMLInputElement: window.HTMLInputElement,
+      HTMLButtonElement: window.HTMLButtonElement,
+      Element: window.Element,
+      Node: window.Node,
+      NodeFilter: window.NodeFilter,
+      DocumentFragment: window.DocumentFragment,
+      MutationObserver: window.MutationObserver,
+      CustomEvent: window.CustomEvent,
+      Event: window.Event,
+      getComputedStyle: window.getComputedStyle.bind(window),
+      requestAnimationFrame: window.requestAnimationFrame.bind(window),
+      cancelAnimationFrame: window.cancelAnimationFrame.bind(window),
+      IS_REACT_ACT_ENVIRONMENT: true,
+    };
+    const originals = new Map(
+      Object.keys(globals).map((key) => [
+        key,
+        Object.getOwnPropertyDescriptor(globalThis, key),
+      ]),
+    );
+    for (const [key, value] of Object.entries(globals)) {
+      Object.defineProperty(globalThis, key, { configurable: true, value });
+    }
+    const originalFetch = globalThis.fetch;
+    const { createRoot } = await import("react-dom/client");
+    const { Operations } = await import("~/components/dashboard/operations");
+    const { StatisticsOverview } =
+      await import("~/components/dashboard/statistics/statistics-overview");
+    const { toast } = await import("sonner");
+    let capturedClient: QueryClient | undefined;
+    function CaptureClient() {
+      capturedClient = useQueryClient();
+      return null;
+    }
+    renderToStaticMarkup(
+      <QueryProvider>
+        <CaptureClient />
+      </QueryProvider>,
+    );
+    assert.ok(capturedClient);
+    const client = capturedClient;
+    const container = globalThis.document.createElement("div");
+    globalThis.document.body.append(container);
+    const root = createRoot(container);
+    const staleSummary = Promise.withResolvers<Response>();
+    const summary = {
+      totalQueries: 42,
+      blocked: 0,
+      blockedPercentage: 0,
+      cached: 0,
+      forwarded: 42,
+      filtered: 0,
+      local: 0,
+      errors: 0,
+      other: 0,
+      dropped: 0,
+      cacheHitRate: 0,
+      avgResponseMs: 1,
+      cacheEntries: 0,
+    };
+    const listed = { denylistGroups: 0, listedDomains: 0, allowlistDomains: 0 };
+    let totalQueries = 42;
+    let summaryRequests = 0;
+    let mutationRequests = 0;
+    const relatedQueries = [
+      ["queries-over-time", "24h", "none", ""],
+      ["top-list", "domains", "24h"],
+      ["filter-suggestions", "domains", "24h"],
+      ["search-domains", "24h", "example"],
+      ["search-clients", "24h", "example"],
+    ].map((queryKey) => {
+      const stale = Promise.withResolvers<number>();
+      let requests = 0;
+      let staleSignal: AbortSignal | undefined;
+      if (scenario.cached) client.setQueryData(queryKey, 10);
+      client.setQueryData([queryKey[0], "inactive"], 10);
+      const observer = new QueryObserver(client, {
+        queryKey,
+        staleTime: 0,
+        queryFn: ({ signal }) => {
+          requests++;
+          if (requests === 1) {
+            staleSignal = signal;
+            return stale.promise;
+          }
+          return Promise.resolve(totalQueries);
+        },
+      });
+      const unsubscribe = observer.subscribe(() => {});
+      return { queryKey, stale, unsubscribe, signal: () => staleSignal };
+    });
+    globalThis.fetch = async (input, options) => {
+      const url = String(input);
+      if (url === "/api/stats/summary") {
+        summaryRequests++;
+        if (summaryRequests === 1) return staleSummary.promise;
+        return Response.json({
+          ...summary,
+          totalQueries,
+          forwarded: totalQueries,
+        });
+      }
+      if (url === "/api/stats/lists") return Response.json(listed);
+      assert.equal(options?.method, "POST");
+      assert.equal(
+        url,
+        scenario.operation === "refresh"
+          ? "/api/stats/refresh"
+          : "/api/stats/cleanup?months=1",
+      );
+      mutationRequests++;
+      totalQueries = 200;
+      return Response.json(
+        { months: 1, queryLogsDeleted: 1, metricsDeleted: 0 },
+        { status: scenario.operation === "partial purge" ? 500 : 200 },
+      );
+    };
+    const waitFor = async (check: () => boolean) => {
+      for (let attempt = 0; attempt < 100; attempt++) {
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        });
+        if (check()) return;
+      }
+      assert.fail("Timed out waiting for statistics to settle");
+    };
+    const clickButton = async (label: string) => {
+      const button = Array.from(
+        window.document.querySelectorAll("button"),
+      ).find((button) => button.textContent?.trim() === label);
+      assert.ok(button, `Missing button: ${label}`);
+      await act(async () => button.click());
+    };
+    try {
+      if (scenario.cached) {
+        client.setQueryData(["stats-snapshot"], {
+          summary: { ...summary, ...listed, totalQueries: 10 },
+        });
+        await client.invalidateQueries({ queryKey: ["stats-snapshot"] });
+      }
+      await act(async () => {
+        root.render(
+          <QueryClientProvider client={client}>
+            <Operations />
+            <StatisticsOverview />
+          </QueryClientProvider>,
+        );
+      });
+      await waitFor(() => summaryRequests === 1);
+      if (scenario.operation === "refresh") {
+        await clickButton("Refresh Stats");
+      } else {
+        await clickButton("Purge Logs");
+        await clickButton("Confirm");
+      }
+      await waitFor(() => !client.isMutating());
+      assert.equal(totalQueries, 200);
+      await act(async () => {
+        staleSummary.resolve(Response.json(summary));
+        for (const query of relatedQueries) query.stale.resolve(42);
+      });
+      await waitFor(() => client.isFetching() === 0);
+      assert.equal(
+        client.getQueryData<{ summary: { totalQueries: number } }>([
+          "stats-snapshot",
+        ])?.summary.totalQueries,
+        200,
+      );
+      assert.match(container.textContent ?? "", /200/);
+      assert.doesNotMatch(container.textContent ?? "", /42/);
+      assert.equal(summaryRequests, 2);
+      assert.equal(mutationRequests, 1, "maintenance mutations must not retry");
+      for (const query of relatedQueries) {
+        assert.equal(client.getQueryData(query.queryKey), 200);
+        assert.equal(query.signal()?.aborted, true);
+        assert.equal(
+          client.getQueryState([query.queryKey[0], "inactive"])?.isInvalidated,
+          true,
+        );
+      }
+      if (scenario.operation === "refresh" && !scenario.cached) {
+        const attemptedOnline: boolean[] = [];
+        globalThis.fetch = async (input, options) => {
+          assert.equal(String(input), "/api/stats/refresh");
+          assert.equal(options?.method, "POST");
+          attemptedOnline.push(onlineManager.isOnline());
+          throw new TypeError("Offline");
+        };
+        onlineManager.setOnline(false);
+        await clickButton("Refresh Stats");
+        await waitFor(() => !client.isMutating());
+        onlineManager.setOnline(true);
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+        assert.deepEqual(
+          attemptedOnline,
+          [false],
+          "never queue or retry refresh",
+        );
+      }
+    } finally {
+      staleSummary.resolve(Response.json(summary));
+      for (const query of relatedQueries) {
+        query.stale.resolve(42);
+        query.unsubscribe();
+      }
+      await act(async () => {
+        toast.dismiss();
+        root.unmount();
+      });
+      client.clear();
+      onlineManager.setOnline(true);
+      globalThis.fetch = originalFetch;
+      await window.happyDOM.close();
+      for (const [key, descriptor] of originals) {
+        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+        else Reflect.deleteProperty(globalThis, key);
+      }
+    }
+  });
+}
