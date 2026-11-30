@@ -592,6 +592,7 @@ func createQueryResolver(
 
 	r := resolver.Chain(
 		resolver.NewStatsResolver(ctx, cfg.Statistics),
+		parts.queryLogging,
 		// stays above the ECS and client-name lookups: its bucket key must remain the
 		// connection's source IP. Keyed on the ECS address instead (ecs.useAsClient), the
 		// key would be attacker-controlled, letting a client both evade its own bucket and
@@ -608,7 +609,6 @@ func createQueryResolver(
 		// and the statistics would attribute those to the raw client IP while the same
 		// client's other queries are attributed to its name
 		parts.clientNames,
-		parts.queryLogging,
 		resolver.NewFilteringResolver(cfg.Filtering),
 		resolver.NewFQDNOnlyResolver(cfg.FQDNOnly),
 		resolver.NewEDEResolver(cfg.EDE),

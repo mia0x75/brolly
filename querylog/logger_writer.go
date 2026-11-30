@@ -29,6 +29,8 @@ func (d *LoggerWriter) RecordError() {
 	// Nothing to do
 }
 
+func (d *LoggerWriter) RecordDrop() {}
+
 func (d *LoggerWriter) CleanUp() {
 	// Nothing to do
 }

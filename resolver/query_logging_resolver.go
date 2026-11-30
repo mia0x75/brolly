@@ -300,7 +300,11 @@ func (r *QueryLoggingResolver) Resolve(ctx context.Context, request *model.Reque
 	duration := time.Since(start).Milliseconds()
 
 	if err != nil {
-		r.writer.RecordError()
+		if errors.Is(err, ErrRateLimited) {
+			r.writer.RecordDrop()
+		} else {
+			r.writer.RecordError()
+		}
 
 		return nil, err
 	}
