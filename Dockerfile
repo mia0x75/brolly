@@ -87,6 +87,13 @@ LABEL org.opencontainers.image.title="brolly" \
 
 
 
+COPY <<'EOF' /etc/passwd
+brolly:x:100:0:Brolly:/app:/sbin/nologin
+EOF
+COPY <<'EOF' /etc/group
+brolly:x:100:
+EOF
+
 USER 100
 WORKDIR /app
 

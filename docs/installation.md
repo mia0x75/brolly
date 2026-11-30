@@ -112,7 +112,9 @@ may not match the access address, and is rejected by the CLI. See
 
     !!! note "Writable mounts and file permissions"
 
-        The container runs as the unprivileged user **UID 100**. Any directory Brolly
+        The container runs as the unprivileged user `brolly` (**UID 100**, primary **GID 0**).
+        A named group `brolly` (**GID 100**) is also defined, so `user: "brolly:brolly"` works.
+        Any directory Brolly
         writes to - the query log target, or `loading.downloads.cachePath` - must be
         writable by that user, otherwise Brolly logs a `permission denied` error and
         continues without writing.
