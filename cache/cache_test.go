@@ -30,6 +30,35 @@ func TestNewCache_BasicOperations(t *testing.T) {
 	assert.Equal(t, 0, c.TotalCount())
 }
 
+func TestCacheOverwriteKeepsValueAndExpiryTogether(t *testing.T) {
+	c := NewCache[int](Options{})
+	short, long := 1, 2
+	c.Put("key", &short, time.Minute)
+	done := make(chan struct{})
+	var writer sync.WaitGroup
+	writer.Go(func() {
+		for {
+			select {
+			case <-done:
+				return
+			default:
+			}
+			c.Put("key", &short, time.Minute)
+			c.Put("key", &long, time.Hour)
+		}
+	})
+	defer func() { close(done); writer.Wait() }()
+	for range 100_000 {
+		value, ttl := c.Get("key")
+		require.NotNil(t, value)
+		if *value == short {
+			require.LessOrEqual(t, ttl, time.Minute)
+		} else {
+			require.Greater(t, ttl, 30*time.Minute)
+		}
+	}
+}
+
 func TestNewCache_ZeroExpirationNotCached(t *testing.T) {
 	c := NewCache[string](Options{})
 	c.Start(t.Context())

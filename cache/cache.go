@@ -53,7 +53,7 @@ type PrefetchingOptions[T any] struct {
 
 // ttlCache is a ttlcache-backed ExpiringCache with context-bound expiration sweeps.
 type ttlCache[T any] struct {
-	cache           *ttlcache.Cache[string, T]
+	cache           *ttlcache.Cache[string, cacheEntry[T]]
 	onExpired       OnExpirationCallback[T]
 	onHit           func(key string)
 	onMiss          func(key string)
@@ -62,6 +62,11 @@ type ttlCache[T any] struct {
 	cleanupMu       sync.Mutex
 	cleanupCancel   context.CancelFunc
 	cleanupDone     chan struct{}
+}
+
+type cacheEntry[T any] struct {
+	value     T
+	expiresAt time.Time
 }
 
 // NewCache creates an in-memory TTL cache with optional capacity and callbacks.
@@ -82,9 +87,9 @@ func NewCacheWithOnExpired[T any](opts Options, onExpired OnExpirationCallback[T
 		onPut:     opts.OnAfterPutFn,
 	}
 
-	cacheOpts := []ttlcache.Option[string, T]{ttlcache.WithDisableTouchOnHit[string, T]()}
+	cacheOpts := []ttlcache.Option[string, cacheEntry[T]]{ttlcache.WithDisableTouchOnHit[string, cacheEntry[T]]()}
 	if opts.MaxSize > 0 {
-		cacheOpts = append(cacheOpts, ttlcache.WithCapacity[string, T](uint64(opts.MaxSize)))
+		cacheOpts = append(cacheOpts, ttlcache.WithCapacity[string, cacheEntry[T]](uint64(opts.MaxSize)))
 	}
 
 	c.cache = ttlcache.New(cacheOpts...)
@@ -100,7 +105,7 @@ func NewCacheWithOnExpired[T any](opts Options, onExpired OnExpirationCallback[T
 // handleEviction re-inserts keep-alive entries whose callback returns a fresh
 // value, and otherwise lets ttlcache drop them.
 func (c *ttlCache[T]) handleEviction(
-	ctx context.Context, reason ttlcache.EvictionReason, item *ttlcache.Item[string, T],
+	ctx context.Context, reason ttlcache.EvictionReason, item *ttlcache.Item[string, cacheEntry[T]],
 ) {
 	if c.onExpired == nil || reason != ttlcache.EvictionReasonExpired {
 		return
@@ -108,7 +113,7 @@ func (c *ttlCache[T]) handleEviction(
 
 	val, ttl := c.onExpired(ctx, item.Key())
 	if val != nil && ttl > 0 {
-		c.cache.Set(item.Key(), *val, ttl)
+		c.cache.Set(item.Key(), cacheEntry[T]{value: *val, expiresAt: time.Now().Add(ttl)}, ttl)
 	}
 }
 
@@ -154,7 +159,7 @@ func (c *ttlCache[T]) Put(key string, val *T, expiration time.Duration) {
 		return
 	}
 
-	c.cache.Set(key, *val, expiration)
+	c.cache.Set(key, cacheEntry[T]{value: *val, expiresAt: time.Now().Add(expiration)}, expiration)
 
 	if c.onPut != nil {
 		c.onPut(c.TotalCount())
@@ -175,10 +180,10 @@ func (c *ttlCache[T]) Get(key string) (*T, time.Duration) {
 		c.onHit(key)
 	}
 
-	val := item.Value()
-	remaining := max(time.Until(item.ExpiresAt()), 0)
+	entry := item.Value()
+	remaining := max(time.Until(entry.expiresAt), 0)
 
-	return &val, remaining
+	return &entry.value, remaining
 }
 
 func (c *ttlCache[T]) TotalCount() int {
@@ -303,8 +308,8 @@ func (c *prefetchingCache[T]) Get(key string) (*T, time.Duration) {
 		}
 
 		c.entryMu.Lock()
-		item := c.cache.Set(key, *val, ttl)
-		expiresAt := item.ExpiresAt()
+		expiresAt := time.Now().Add(ttl)
+		c.cache.Set(key, cacheEntry[T]{value: *val, expiresAt: expiresAt}, ttl)
 		c.entryMu.Unlock()
 
 		if c.onPrefetchEntryReloaded != nil {
@@ -330,10 +335,9 @@ func (c *prefetchingCache[T]) getEntry(key string) (*T, time.Time) {
 		return nil, time.Time{}
 	}
 
-	value := item.Value()
-	expiresAt := item.ExpiresAt()
+	entry := item.Value()
 
-	return &value, expiresAt
+	return &entry.value, entry.expiresAt
 }
 
 func copyPrefetchResult[T any](result any, err error) (*T, time.Duration) {
@@ -373,7 +377,7 @@ func (c *prefetchingCache[T]) Put(key string, val *T, expiration time.Duration) 
 	}
 
 	c.entryMu.Lock()
-	c.cache.Set(key, *val, expiration)
+	c.cache.Set(key, cacheEntry[T]{value: *val, expiresAt: time.Now().Add(expiration)}, expiration)
 	c.entryMu.Unlock()
 
 	if c.onPut != nil {
