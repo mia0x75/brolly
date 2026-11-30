@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"time"
@@ -655,8 +656,17 @@ func handleRefreshStats(w http.ResponseWriter, _ *http.Request) {
 // only removes rows older than the cutoff and preserves all-time counters plus
 // global daily history.
 func handleCleanupHistory(w http.ResponseWriter, r *http.Request) {
-	months := queryInt(r, "months", minHistoryMonths)
-	if months < minHistoryMonths || months > maxHistoryMonths {
+	months := minHistoryMonths
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	if err == nil && values.Has("months") {
+		if len(values["months"]) != 1 {
+			writeErr(w, http.StatusBadRequest, "months must be supplied once")
+
+			return
+		}
+		months, err = strconv.Atoi(values.Get("months"))
+	}
+	if err != nil || months < minHistoryMonths || months > maxHistoryMonths {
 		writeErr(w, http.StatusBadRequest, fmt.Sprintf("months must be between %d and %d",
 			minHistoryMonths, maxHistoryMonths))
 
