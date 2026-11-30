@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"slices"
 	"strings"
 	"time"
 
@@ -214,6 +215,7 @@ func (r *ClientNamesResolver) getNameFromIPMapping(ip net.IP, result []string) [
 			}
 		}
 	}
+	slices.Sort(result)
 
 	return result
 }
