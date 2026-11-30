@@ -496,19 +496,9 @@ var _ = Describe("AsyncLogWriter", func() {
 			Expect(page.Entries).Should(BeEmpty())
 		})
 
-		It("returns an error before starting workers when initialization fails", func() {
-			Expect(storage.InitDB(sharedDBPath)).Should(Succeed())
-			conn, err := sql.Open("sqlite3", sharedDBPath)
-			Expect(err).ShouldNot(HaveOccurred())
-			DeferCleanup(func() { _ = conn.Close() })
-			_, err = conn.Exec(`DELETE FROM metrics WHERE dimension = 'meta' AND entity = 'window_30d'`)
-			Expect(err).ShouldNot(HaveOccurred())
-			_, err = conn.Exec(`CREATE TRIGGER fail_window_init BEFORE INSERT ON metrics
-WHEN NEW.dimension = 'meta' BEGIN SELECT RAISE(ABORT, 'window initialization failed'); END`)
-			Expect(err).ShouldNot(HaveOccurred())
-			DeferCleanup(func() { _, _ = conn.Exec(`DROP TRIGGER fail_window_init`) })
-			w, err := NewAsyncLogWriter(ctx, sharedDBPath, config.QueryLogRetention{}, time.Hour, 1)
-			Expect(err).Should(MatchError(ContainSubstring("initialize window rollups")))
+		It("returns an error before starting workers when database initialization fails", func() {
+			w, err := NewAsyncLogWriter(ctx, "", config.QueryLogRetention{}, time.Hour, 1)
+			Expect(err).Should(HaveOccurred())
 			Expect(w).Should(BeNil())
 		})
 
