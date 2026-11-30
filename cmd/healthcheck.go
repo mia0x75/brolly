@@ -69,7 +69,10 @@ func healthcheck(cmd *cobra.Command, args []string, network string) error {
 	m.SetQuestion("healthcheck.brolly.", dns.TypeA)
 
 	addr := net.JoinHostPort(bindIP, strconv.FormatUint(uint64(port), 10))
-	_, _, err := c.Exchange(m, addr)
+	response, _, err := c.Exchange(m, addr)
+	if err == nil && response.Rcode != dns.RcodeSuccess {
+		err = fmt.Errorf("DNS response: %s", dns.RcodeToString[response.Rcode])
+	}
 
 	if err == nil {
 		fmt.Println("OK")
