@@ -9,6 +9,7 @@ type LogEntry struct {
 	DurationMs     int64
 	ResponseReason string
 	ResponseType   string
+	Outcome        string
 	ResponseCode   string
 	QuestionType   string
 	QuestionName   string
