@@ -16,6 +16,15 @@ type SourceOpener interface {
 	Open(ctx context.Context) (io.ReadCloser, error)
 }
 
+// CommitSource publishes a staged download only after parsing has succeeded.
+func CommitSource(reader io.ReadCloser) error {
+	if staged, ok := reader.(interface{ Commit() error }); ok {
+		return staged.Commit()
+	}
+
+	return nil
+}
+
 func NewSourceOpener(txtLocInfo string, source config.BytesSource, downloader FileDownloader) (SourceOpener, error) {
 	switch source.Type {
 	case config.BytesSourceTypeText:

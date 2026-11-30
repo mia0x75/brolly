@@ -123,8 +123,7 @@ func (c *cachingDownloader) DownloadFile(ctx context.Context, link string) (io.R
 	return c.serveAndStore(link, resp)
 }
 
-// serveAndStore returns a reader over the 200 body that tees into a temp file and,
-// once fully read, atomically renames it to the cache file and stores the validators.
+// serveAndStore stages a download until its consumer accepts the parsed source.
 func (c *cachingDownloader) serveAndStore(link string, resp *downloadResponse) (io.ReadCloser, error) {
 	tmp, err := os.CreateTemp(c.dir, "dl-*.tmp")
 	if err != nil {
@@ -206,14 +205,7 @@ func (w *tolerantFileWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// cacheFinalizer tees the network body into a temp file and finalizes (rename +
-// store validators) exactly once when the whole body has been teed to disk.
-// If the consumer stops before EOF (e.g. the parser aborts after too many errors),
-// Close drains the rest of the body into the temp file so the cache still captures
-// the full download and the HTTP connection can be reused; a read error during the
-// drain (e.g. context cancellation or a mid-stream network failure) leaves the temp
-// file discarded and any previous cached copy untouched.
-// It is not safe for concurrent use; it follows the single-consumer io.ReadCloser contract.
+// cacheFinalizer keeps failed parses from replacing the last usable download.
 type cacheFinalizer struct {
 	body     io.ReadCloser
 	tee      io.Reader
@@ -223,27 +215,22 @@ type cacheFinalizer struct {
 }
 
 func (f *cacheFinalizer) Read(p []byte) (int, error) {
-	n, err := f.tee.Read(p)
-	if errors.Is(err, io.EOF) && !f.done {
+	return f.tee.Read(p)
+}
+
+func (f *cacheFinalizer) Commit() error {
+	if !f.done {
+		if _, err := io.Copy(io.Discard, f.tee); err != nil {
+			return err
+		}
 		f.done = true
 		f.finalize()
 	}
 
-	return n, err
+	return nil
 }
 
 func (f *cacheFinalizer) Close() error {
-	if !f.done {
-		// Drain whatever the consumer left unread through the tee so the cache file
-		// holds the complete body. io.Copy treats io.EOF as success; any other error
-		// (cancelled context, mid-stream reset) leaves done=false and the temp file is
-		// discarded below.
-		if _, err := io.Copy(io.Discard, f.tee); err == nil {
-			f.done = true
-			f.finalize()
-		}
-	}
-
 	err := f.body.Close()
 
 	if !f.done {
