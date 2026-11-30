@@ -363,10 +363,17 @@ func deleteExpiredQueryLogs(
 ) (int, error) {
 	// The ID ceiling excludes concurrent inserts, including backdated entries.
 	var next queryLogCleanupCursor
-	err := tx.QueryRowContext(ctx, `SELECT timestamp, id FROM (
-SELECT timestamp, id FROM query_logs WHERE timestamp < ? AND id <= ? AND (timestamp, id) > (?, ?)
-ORDER BY timestamp, id LIMIT ?) ORDER BY timestamp DESC, id DESC LIMIT 1`,
-		cutoff.UnixMilli(), maxID, cursor.timestamp, cursor.id, cleanupBatchSize).Scan(&next.timestamp, &next.id)
+	err := tx.QueryRowContext(ctx, `SELECT timestamp, id FROM query_logs
+WHERE timestamp < ? AND id <= ? AND (timestamp, id) > (?, ?)
+ORDER BY timestamp, id LIMIT 1 OFFSET ?`,
+		cutoff.UnixMilli(), maxID, cursor.timestamp, cursor.id, cleanupBatchSize-1).Scan(&next.timestamp, &next.id)
+	if errors.Is(err, sql.ErrNoRows) {
+		// The final partial batch uses the index in reverse, avoiding a sort of every full batch.
+		err = tx.QueryRowContext(ctx, `SELECT timestamp, id FROM query_logs
+WHERE timestamp < ? AND id <= ? AND (timestamp, id) > (?, ?)
+ORDER BY timestamp DESC, id DESC LIMIT 1`,
+			cutoff.UnixMilli(), maxID, cursor.timestamp, cursor.id).Scan(&next.timestamp, &next.id)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}
@@ -504,11 +511,16 @@ func deleteMetricBuckets(
 	ctx context.Context, tx *sql.Tx, granularity, dimension string, cutoff int64, limit int, cursor *metricCleanupCursor,
 ) (int, error) {
 	var next metricCleanupCursor
-	err := tx.QueryRowContext(ctx, `SELECT bucket_start, entity FROM (
-SELECT bucket_start, entity FROM metrics
+	err := tx.QueryRowContext(ctx, `SELECT bucket_start, entity FROM metrics
 WHERE granularity = ? AND dimension = ? AND bucket_start < ? AND (bucket_start, entity) >= (?, ?)
-ORDER BY bucket_start, entity LIMIT ?) ORDER BY bucket_start DESC, entity DESC LIMIT 1`,
-		granularity, dimension, cutoff, cursor.bucket, cursor.entity, limit).Scan(&next.bucket, &next.entity)
+ORDER BY bucket_start, entity LIMIT 1 OFFSET ?`,
+		granularity, dimension, cutoff, cursor.bucket, cursor.entity, limit-1).Scan(&next.bucket, &next.entity)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = tx.QueryRowContext(ctx, `SELECT bucket_start, entity FROM metrics
+WHERE granularity = ? AND dimension = ? AND bucket_start < ? AND (bucket_start, entity) >= (?, ?)
+ORDER BY bucket_start DESC, entity DESC LIMIT 1`,
+			granularity, dimension, cutoff, cursor.bucket, cursor.entity).Scan(&next.bucket, &next.entity)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}

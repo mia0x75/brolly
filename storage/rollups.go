@@ -368,7 +368,15 @@ WHERE granularity = ? AND dimension = ? AND bucket_start = 0 AND entity = ?`,
 }
 
 func windowDeltasMatch(inputs map[string]*MetricInput, granularity string, state windowState) (bool, int64) {
-	expected := make(map[string]MetricsDelta)
+	type entityKey struct{ dimension, entity string }
+	windowCount := 0
+	for _, input := range inputs {
+		if input.Granularity == granularity {
+			windowCount++
+		}
+	}
+	// Reuse the input strings and reserve the window's entity count to avoid key formatting and map growth.
+	expected := make(map[entityKey]MetricsDelta, windowCount)
 	latest := state.latest
 	for _, input := range inputs {
 		if input.Granularity != GranularityDay ||
@@ -379,23 +387,30 @@ func windowDeltasMatch(inputs map[string]*MetricInput, granularity string, state
 		if input.BucketStart < state.start || input.BucketStart > state.end {
 			continue
 		}
-		id := metricID(input.Dimension, granularity, 0, input.Entity)
-		delta := expected[id]
+		key := entityKey{input.Dimension, input.Entity}
+		delta := expected[key]
 		delta.Add(input.Delta)
-		expected[id] = delta
+		expected[key] = delta
 	}
-	for id, delta := range expected {
-		if input := inputs[id]; input == nil || input.Delta != delta {
+	for _, input := range inputs {
+		if input.Granularity != granularity {
+			continue
+		}
+		if input.BucketStart != 0 {
+			if input.Delta != (MetricsDelta{}) {
+				return false, latest
+			}
+
+			continue
+		}
+		key := entityKey{input.Dimension, input.Entity}
+		if input.Delta != expected[key] {
 			return false, latest
 		}
-	}
-	for id, input := range inputs {
-		if input.Granularity == granularity && input.Delta != expected[id] {
-			return false, latest
-		}
+		delete(expected, key)
 	}
 
-	return latest <= state.latest, latest
+	return len(expected) == 0 && latest <= state.latest, latest
 }
 
 // writeWindowStart persists the rollup watermark.
