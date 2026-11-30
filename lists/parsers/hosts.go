@@ -511,7 +511,7 @@ func validateHostsListEntry(host string) error {
 	}
 
 	if isRegex(host) {
-		if _, err := regexp.Compile(host); err != nil {
+		if _, err := regexp.Compile(strings.TrimSpace(host[1 : len(host)-1])); err != nil {
 			return fmt.Errorf("invalid regex in hosts entry '%s': %w", host, err)
 		}
 

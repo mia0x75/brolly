@@ -141,6 +141,8 @@ var _ = Describe("Hosts", func() {
 				"0.0.0.0 xn---mllerk1va.com",
 				"*.xn---mllerk1va.com",
 				`/invalid regex ??/`,
+				`/trailing\/`,
+				`/ trailing\ /`,
 				"invalid.*.wildcard",
 				// brackets are only valid around an IPv6 address
 				"[example.com]",

@@ -14,6 +14,33 @@ import (
 )
 
 var _ = Describe("List refresh memory bound", func() {
+	It("retains working rules when stripped regexes exceed the error budget", func(ctx context.Context) {
+		var refreshing atomic.Bool
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if refreshing.Load() {
+				for range 6 {
+					_, _ = fmt.Fprintln(w, `/trailing\/`)
+				}
+
+				return
+			}
+			_, _ = fmt.Fprintln(w, "blocked.example")
+		}))
+		DeferCleanup(server.Close)
+		cfg, err := config.WithDefaults[config.SourceLoading]()
+		Expect(err).To(Succeed())
+		cfg.RefreshPeriod = -1
+		cfg.Strategy = config.InitStrategyFailOnError
+		cfg.MaxErrorsPerSource = 5
+		cache, err := NewListCache(ctx, ListCacheTypeDenylist, cfg, map[string][]config.BytesSource{
+			"ads": config.NewBytesSources(server.URL),
+		}, NewDownloader(cfg.Downloads, nil))
+		Expect(err).To(Succeed())
+		refreshing.Store(true)
+		Expect(cache.Refresh(ctx)).To(HaveOccurred())
+		Expect(cache.Match("blocked.example", []string{"ads"})).To(Equal(map[string]string{"ads": "blocked.example"}))
+	})
+
 	It("rebuilds one group at a time when groupConcurrency is 1 while keeping old rules",
 		func(ctx context.Context) {
 			started := make(chan struct{}, 4)
