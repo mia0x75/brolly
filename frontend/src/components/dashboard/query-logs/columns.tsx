@@ -50,6 +50,7 @@ export const columns: ColumnDef<typeof logTableFeatures, LogEntry>[] = [
   {
     accessorKey: "clientName",
     header: "Client Name",
+    cell: ({ row }) => row.original.clientName || row.original.clientIp,
   },
   {
     accessorKey: "questionName",

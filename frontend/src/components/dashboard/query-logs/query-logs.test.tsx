@@ -45,6 +45,17 @@ test("Next waits for a pending page before advancing its cursor", async () => {
   const cursors: Array<string | null> = [];
   const filters: URLSearchParams[] = [];
   const pending = Promise.withResolvers<Response>();
+  const items = ["", null, "known-client"].map((clientName, index) => ({
+    id: String(index + 1),
+    requestTs: "2026-11-29T12:00:00Z",
+    clientIp: `192.0.2.${index + 1}`,
+    clientName,
+    durationMs: 1,
+    reason: "test upstream",
+    questionName: "client-fallback.test",
+    responseType: "RESOLVED",
+    questionType: "A",
+  }));
   globalThis.fetch = async (input) => {
     const url = new URL(String(input), "https://localhost/");
     if (url.pathname !== "/api/logs/query") return Response.json([]);
@@ -53,7 +64,7 @@ test("Next waits for a pending page before advancing its cursor", async () => {
     cursors.push(cursor);
     return cursor
       ? pending.promise
-      : Response.json({ items: [], nextCursor: "page-two", hasMore: true });
+      : Response.json({ items, nextCursor: "page-two", hasMore: true });
   };
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -86,6 +97,9 @@ test("Next waits for a pending page before advancing its cursor", async () => {
       );
     });
     await waitFor(() => !next().disabled);
+    assert.match(container.textContent ?? "", /192\.0\.2\.1/);
+    assert.match(container.textContent ?? "", /192\.0\.2\.2/);
+    assert.match(container.textContent ?? "", /known-client/);
     await act(async () => {
       next().click();
     });
