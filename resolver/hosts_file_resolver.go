@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"sync"
+	"sync/atomic"
 
 	"github.com/mia0x75/brolly/log"
 
@@ -32,7 +34,8 @@ type HostsFileResolver struct {
 	NextResolver
 	typed
 
-	hosts      splitHostsFileData
+	hosts      atomic.Pointer[splitHostsFileData]
+	loadMu     sync.Mutex
 	downloader lists.FileDownloader
 }
 
@@ -46,6 +49,8 @@ func NewHostsFileResolver(ctx context.Context,
 
 		downloader: lists.NewDownloader(cfg.Loading.Downloads, bootstrap.NewHTTPTransport()),
 	}
+
+	r.hosts.Store(&splitHostsFileData{})
 
 	err := cfg.Loading.StartPeriodicRefresh(ctx, r.loadSources, func(err error) {
 		_, logger := r.log(ctx)
@@ -62,7 +67,7 @@ func NewHostsFileResolver(ctx context.Context,
 func (r *HostsFileResolver) LogConfig(logger *slog.Logger) {
 	r.cfg.LogConfig(logger)
 
-	logger.Info(fmt.Sprintf("cache entries = %d", r.hosts.len()))
+	logger.Info(fmt.Sprintf("cache entries = %d", r.hosts.Load().len()))
 }
 
 func (r *HostsFileResolver) handleReverseDNS(request *model.Request) *model.Response {
@@ -105,9 +110,10 @@ func (r *HostsFileResolver) lookupHostNames(ip net.IP) []string {
 	}
 
 	// search only in the hosts with an IP version that matches the question
-	hostsData := r.hosts.v4
+	hosts := r.hosts.Load()
+	hostsData := hosts.v4
 	if ip.To4() == nil {
-		hostsData = r.hosts.v6
+		hostsData = hosts.v6
 	}
 
 	for host, hostData := range hostsData.hosts {
@@ -165,7 +171,7 @@ func (r *HostsFileResolver) Resolve(ctx context.Context, request *model.Request)
 }
 
 func (r *HostsFileResolver) resolve(question dns.Question, domain string) []dns.RR {
-	ip := r.hosts.getIP(dns.Type(question.Qtype), domain)
+	ip := r.hosts.Load().getIP(dns.Type(question.Qtype), domain)
 	if ip == nil {
 		return nil
 	}
@@ -176,6 +182,9 @@ func (r *HostsFileResolver) resolve(question dns.Question, domain string) []dns.
 }
 
 func (r *HostsFileResolver) loadSources(ctx context.Context) error {
+	r.loadMu.Lock()
+	defer r.loadMu.Unlock()
+
 	if !r.IsEnabled() {
 		return nil
 	}
@@ -212,7 +221,7 @@ func (r *HostsFileResolver) loadSources(ctx context.Context) error {
 		})
 	}
 
-	newHosts := newSplitHostsDataWithSameCapacity(r.hosts)
+	newHosts := newSplitHostsDataWithSameCapacity(*r.hosts.Load())
 
 	producers.GoConsume(func(ctx context.Context, ch <-chan *HostsFileEntry) error {
 		for entry := range ch {
@@ -227,7 +236,8 @@ func (r *HostsFileResolver) loadSources(ctx context.Context) error {
 		return fmt.Errorf("failed to load hosts file sources: %w", err)
 	}
 
-	r.hosts = newHosts
+	// Published snapshots are immutable so lookups can continue during refresh.
+	r.hosts.Store(&newHosts)
 
 	return nil
 }
