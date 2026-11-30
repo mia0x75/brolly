@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mia0x75/brolly/helpertest"
+	"github.com/mia0x75/brolly/resolver"
 	"github.com/mia0x75/brolly/storage"
 	"github.com/miekg/dns"
 	. "github.com/onsi/ginkgo/v2"
@@ -169,6 +170,9 @@ var _ = Describe("Serve command", func() {
 
 	When("Serve command is called with valid config", func() {
 		It("should fail if server start fails", func() {
+			upstream := resolver.NewMockUDPUpstreamServer().
+				WithAnswerRR("example.com. 60 IN A 192.0.2.1").
+				Start()
 			listener, err := net.Listen("tcp", "127.0.0.1:"+port)
 			Expect(err).Should(Succeed())
 			DeferCleanup(func() { _ = listener.Close() })
@@ -178,7 +182,7 @@ var _ = Describe("Serve command", func() {
 					"upstreams:",
 					"  groups:",
 					"    default:",
-					"      - 1.1.1.1",
+					"      - "+upstream.String(),
 					"ports:",
 					"  dns: "+dnsPort,
 					"  http: "+port)
