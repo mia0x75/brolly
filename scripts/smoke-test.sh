@@ -15,12 +15,17 @@
 #   4. it reads the query log back through the API and fails when the entry
 #      does not show up.
 #
-# Usage: scripts/smoke-test.sh <path-to-brolly-binary>
+# Usage: scripts/smoke-test.sh <path-to-brolly-binary> | --image <image-reference>
 set -euo pipefail
 
 BIN="${1:-}"
+IMAGE=""
+if [ "$BIN" = --image ]; then
+  IMAGE="${2:?image reference required}"
+  BIN="container"
+fi
 if [ -z "$BIN" ]; then
-  echo "usage: $0 <path-to-brolly-binary>" >&2
+  echo "usage: $0 <path-to-brolly-binary> | --image <image-reference>" >&2
   exit 2
 fi
 
@@ -30,7 +35,9 @@ case "$(uname -s)" in
 esac
 
 # Windows has no executable bit, so only the file itself is checked there.
-if [ "$OS" = "windows" ]; then
+if [ -n "$IMAGE" ]; then
+  docker pull "$IMAGE"
+elif [ "$OS" = "windows" ]; then
   if [ ! -f "$BIN" ]; then
     echo "smoke-test: $BIN is not a file" >&2
     exit 2
@@ -50,8 +57,12 @@ WORKDIR=$(mktemp -d)
 SERVER_PID=""
 SERVER_LOG="$WORKDIR/server.log"
 BIN_NAME="$(basename "$BIN")"
+CONTAINER_NAME="brolly-smoke-$(basename "$WORKDIR")"
 
 cleanup() {
+  if [ -n "$IMAGE" ]; then
+    docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
+  fi
   if [ -n "$SERVER_PID" ]; then
     if [ "$OS" = "windows" ]; then
       # Git Bash reports an MSYS PID, which is not the PID Windows knows the
@@ -64,6 +75,17 @@ cleanup() {
   rm -rf "$WORKDIR"
 }
 trap cleanup EXIT
+
+run_binary() {
+  if [ -n "$IMAGE" ]; then
+    # Match the host owner so auth can atomically rewrite the mounted 0600 config.
+    exec docker run --rm -i --name "$CONTAINER_NAME" --network host \
+      --user "$(id -u):$(id -g)" \
+      --mount "type=bind,src=$WORKDIR,dst=$WORKDIR" "$IMAGE" "$@"
+  else
+    exec "$BIN" "$@"
+  fi
+}
 
 DB="$WORKDIR/brolly.db"
 CONFIG="$WORKDIR/config.yml"
@@ -101,10 +123,10 @@ EOF
 
 # Test-only credentials; the CLI must hash them and atomically write a 0600 config.
 SMOKE_PASSWORD=test-only-smoke-password
-printf '%s\n' "$SMOKE_PASSWORD" | "$BIN" auth --config "$CONFIG" --username admin --password-stdin
+printf '%s\n' "$SMOKE_PASSWORD" | run_binary auth --config "$CONFIG" --username admin --password-stdin
 
 echo "smoke-test: starting $BIN"
-"$BIN" serve --config "$CONFIG" >"$SERVER_LOG" 2>&1 &
+run_binary serve --config "$CONFIG" >"$SERVER_LOG" 2>&1 &
 SERVER_PID=$!
 
 fail() {
@@ -164,6 +186,24 @@ TOKEN=$(printf '%s' "$LOGIN" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
 if [[ ! "$TOKEN" =~ ^[A-Za-z0-9_-]{43}$ ]]; then
   fail "management login did not return a valid token"
 fi
+
+# A placeholder embed can pass the API checks while shipping no usable dashboard.
+curl -kfsS --max-time 5 "$ADMIN/" -H "Authorization: Bearer $TOKEN" -o "$WORKDIR/dashboard.html" ||
+  fail "dashboard HTML is missing"
+grep -qi '<html' "$WORKDIR/dashboard.html" || fail "dashboard response is not HTML"
+grep -oE 'src="/_next/static/[^"<> ]+\.js"' "$WORKDIR/dashboard.html" |
+  cut -d '"' -f 2 | sort -u >"$WORKDIR/dashboard-scripts" || fail "dashboard has no JavaScript assets"
+[ -s "$WORKDIR/dashboard-scripts" ] || fail "dashboard has no JavaScript assets"
+while IFS= read -r ASSET; do
+  CONTENT_TYPE=$(curl -kfsS --max-time 15 "$ADMIN$ASSET" -o "$WORKDIR/dashboard.js" -w '%{content_type}') ||
+    fail "dashboard JavaScript is missing"
+  case "$CONTENT_TYPE" in
+    *javascript*) ;;
+    *) fail "dashboard JavaScript has an invalid content type" ;;
+  esac
+  [ -s "$WORKDIR/dashboard.js" ] || fail "dashboard JavaScript is empty"
+done <"$WORKDIR/dashboard-scripts"
+
 if [ "$(curl -ksS --max-time 5 -o /dev/null -w '%{http_code}' "$API")" != 401 ]; then
   fail "management API allowed an unauthenticated request"
 fi
@@ -203,4 +243,4 @@ if [ "$FOUND" != 1 ]; then
   fail "the query was not written to the SQLite query log"
 fi
 
-echo "smoke-test: OK - HTTPS login, listener isolation, public DoH and SQLite query logging"
+echo "smoke-test: OK - dashboard, HTTPS login, listener isolation, public DoH and SQLite query logging"
