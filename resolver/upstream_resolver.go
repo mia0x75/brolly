@@ -592,6 +592,11 @@ func responseMatchesRequest(req, resp *dns.Msg) bool {
 	return true
 }
 
+func validUpstreamResponse(req, resp *dns.Msg) bool {
+	return resp != nil && resp.Response && resp.Opcode == req.Opcode &&
+		(len(resp.Question) > 0 || resp.Rcode != dns.RcodeSuccess) && responseMatchesRequest(req, resp)
+}
+
 // NewUpstreamResolver creates new resolver instance
 func NewUpstreamResolver(
 	ctx context.Context, cfg upstreamConfig, bootstrap *Bootstrap,
@@ -669,6 +674,9 @@ func (r *UpstreamResolver) Resolve(ctx context.Context, request *model.Request) 
 			defer cancel()
 
 			response, rtt, err := r.upstreamClient.callExternal(ctx, request.Req, upstreamURL)
+			if (err == nil || response != nil) && !validUpstreamResponse(request.Req, response) {
+				return fmt.Errorf("upstream %s returned a response that does not match the request", r.cfg)
+			}
 			if err != nil {
 				return fmt.Errorf("can't resolve request via upstream server %s (%s): %w", r.cfg, upstreamURL, err)
 			}
