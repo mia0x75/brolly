@@ -77,14 +77,15 @@ func TestDashboardMetricsHandlers(t *testing.T) {
 	t.Run("refresh invalidates the cached snapshots", func(t *testing.T) {
 		testDashboardRefresh(t, fixture)
 	})
+	// Cleanup now initializes the windows, so seed the initial rollup first.
+	t.Run("top lists are served from the window rollups", func(t *testing.T) {
+		testDashboardWindowRollups(t, fixture)
+	})
 	t.Run("cleanup only removes expired history", func(t *testing.T) {
 		testDashboardCleanup(t, fixture)
 	})
 	t.Run("cleanup rejects an out-of-range window", func(t *testing.T) {
 		testDashboardCleanupRange(t, fixture)
-	})
-	t.Run("top lists are served from the window rollups", func(t *testing.T) {
-		testDashboardWindowRollups(t, fixture)
 	})
 	t.Run("stale window rollups fall back to the day buckets", func(t *testing.T) {
 		testDashboardStaleWindowRollups(t, fixture)

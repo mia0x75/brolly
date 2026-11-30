@@ -496,7 +496,7 @@ WHEN NEW.dimension = 'meta' BEGIN SELECT RAISE(ABORT, 'window initialization fai
 			Expect(err).Should(Succeed())
 			DeferCleanup(func() { _ = w.Close() })
 
-			Expect(storage.WindowRollupsReady()).Should(BeTrue())
+			Eventually(storage.WindowRollupsReady).Should(BeTrue())
 
 			const domain = "rollup-spec.test"
 

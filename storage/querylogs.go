@@ -276,21 +276,27 @@ func CleanUp(months int) (CleanupResult, error) {
 func CleanUpContext(ctx context.Context, months int) (CleanupResult, error) {
 	var result CleanupResult
 
-	cutoff := retentionCutoff(time.Now(), months)
-
-	err := withTxContext(ctx, func(tx *sql.Tx) error {
-		deleted, err := deleteExpiredQueryLogs(ctx, tx, cutoff)
-		if err != nil {
+	err := WithWindowRollupUpdateContext(ctx, func() error {
+		now := time.Now()
+		if err := maintainWindowRollups(ctx, now); err != nil {
 			return err
 		}
-		result.QueryLogsDeleted = deleted
-		deleted, err = deleteExpiredMetrics(ctx, tx, cutoff)
-		if err != nil {
-			return err
-		}
-		result.MetricsDeleted = deleted
+		cutoff := retentionCutoff(now, months)
 
-		return nil
+		return withTxContext(ctx, func(tx *sql.Tx) error {
+			deleted, err := deleteExpiredQueryLogs(ctx, tx, cutoff)
+			if err != nil {
+				return err
+			}
+			result.QueryLogsDeleted = deleted
+			deleted, err = deleteExpiredMetrics(ctx, tx, cutoff, now)
+			if err != nil {
+				return err
+			}
+			result.MetricsDeleted = deleted
+
+			return nil
+		})
 	})
 	if err != nil {
 		return CleanupResult{}, err
@@ -340,7 +346,7 @@ func deleteExpiredQueryLogs(ctx context.Context, conn *sql.Tx, cutoff time.Time)
 
 // deleteExpiredMetrics deletes the short-lived metric buckets older than the
 // cutoff. The global daily metrics and the all_time counters are kept.
-func deleteExpiredMetrics(ctx context.Context, conn *sql.Tx, cutoff time.Time) (int, error) {
+func deleteExpiredMetrics(ctx context.Context, conn *sql.Tx, cutoff, now time.Time) (int, error) {
 	cutoffSec := cutoff.Unix()
 	cutoffDay := DayBucket(cutoff)
 
@@ -348,7 +354,7 @@ func deleteExpiredMetrics(ctx context.Context, conn *sql.Tx, cutoff time.Time) (
 	// from the day bucket of that day. Keep a safety margin of whole days so a
 	// cleanup can never remove a day bucket before the rollup has expired it.
 	rollupCutoff := DayBucket(
-		time.Now().AddDate(0, 0, -(window30dDays + rollupRetentionMarginDays)),
+		now.AddDate(0, 0, -(window30dDays + rollupRetentionMarginDays)),
 	)
 	if rollupCutoff < cutoffDay {
 		cutoffDay = rollupCutoff
