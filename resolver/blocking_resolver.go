@@ -642,49 +642,65 @@ func (r *BlockingResolver) Resolve(ctx context.Context, request *model.Request) 
 	}
 
 	for _, rr := range respFromNext.Res.Answer {
-		entryToCheck, tName := extractEntryToCheckFromResponse(rr)
-		if entryToCheck == "" {
-			continue
-		}
-
-		if matches := r.matches(groupsToCheck, r.allowlistMatcher, entryToCheck); len(matches) > 0 {
-			if logger.Enabled(ctx, slog.LevelDebug) {
-				logger.LogAttrs(
-					ctx,
-					slog.LevelDebug,
-					tName+" is allowlisted",
-					slog.Any("response_entry", util.Obfuscated(entryToCheck)),
-					slog.Any("matches", obfuscateMatches(matches)),
-				)
+		entries, tName := extractEntriesToCheckFromResponse(rr)
+		for _, entryToCheck := range entries {
+			if entryToCheck == "" {
+				continue
 			}
 
-			continue
-		}
-		if matches := r.matches(groupsToCheck, r.denylistMatcher, entryToCheck); len(matches) > 0 {
-			return r.handleBlocked(ctx, logger, request, request.Req.Question[0],
-				formatBlockReason(matches, tName), formatBlockReasonLabel(matches, tName),
-				slog.Any("response_entry", util.Obfuscated(entryToCheck)))
+			if matches := r.matches(groupsToCheck, r.allowlistMatcher, entryToCheck); len(matches) > 0 {
+				if logger.Enabled(ctx, slog.LevelDebug) {
+					logger.LogAttrs(
+						ctx,
+						slog.LevelDebug,
+						tName+" is allowlisted",
+						slog.Any("response_entry", util.Obfuscated(entryToCheck)),
+						slog.Any("matches", obfuscateMatches(matches)),
+					)
+				}
+
+				continue
+			}
+			if matches := r.matches(groupsToCheck, r.denylistMatcher, entryToCheck); len(matches) > 0 {
+				return r.handleBlocked(ctx, logger, request, request.Req.Question[0],
+					formatBlockReason(matches, tName), formatBlockReasonLabel(matches, tName),
+					slog.Any("response_entry", util.Obfuscated(entryToCheck)))
+			}
 		}
 	}
 
 	return respFromNext, err
 }
 
-func extractEntryToCheckFromResponse(rr dns.RR) (entryToCheck, tName string) {
+func extractEntriesToCheckFromResponse(rr dns.RR) (entries []string, tName string) {
+	var values []dns.SVCBKeyValue
 	switch v := rr.(type) {
 	case *dns.A:
-		entryToCheck = v.A.String()
-		tName = "IP"
+		return []string{v.A.String()}, "IP"
 	case *dns.AAAA:
 		// net.IP.String already emits lower-case hex, so no ToLower is needed.
-		entryToCheck = v.AAAA.String()
-		tName = "IP"
+		return []string{v.AAAA.String()}, "IP"
 	case *dns.CNAME:
-		entryToCheck = util.ExtractDomainOnly(v.Target)
-		tName = "CNAME"
+		return []string{util.ExtractDomainOnly(v.Target)}, "CNAME"
+	case *dns.HTTPS:
+		values = v.Value
+	case *dns.SVCB:
+		values = v.Value
+	}
+	for _, value := range values {
+		var hints []net.IP
+		switch hint := value.(type) {
+		case *dns.SVCBIPv4Hint:
+			hints = hint.Hint
+		case *dns.SVCBIPv6Hint:
+			hints = hint.Hint
+		}
+		for _, ip := range hints {
+			entries = append(entries, ip.String())
+		}
 	}
 
-	return entryToCheck, tName
+	return entries, "IP"
 }
 
 // groupsToCheckForClient returns the groups which should be checked for the client's

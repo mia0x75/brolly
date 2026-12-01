@@ -30,6 +30,52 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestBlockingResponseAddressHints(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		record  string
+		allowed string
+		blocked bool
+	}{
+		{name: "A", record: "A 192.0.2.123", blocked: true},
+		{name: "AAAA", record: "AAAA 2001:db8::123", blocked: true},
+		{name: "HTTPS IPv4", record: "HTTPS 1 . ipv4hint=192.0.2.1,192.0.2.123", blocked: true},
+		{name: "SVCB IPv6", record: "SVCB 1 . ipv6hint=2001:db8::1,2001:db8::123", blocked: true},
+		{name: "HTTPS IPv6", record: "HTTPS 1 . ipv6hint=2001:db8::123", blocked: true},
+		{name: "SVCB IPv4", record: "SVCB 1 . ipv4hint=192.0.2.123", blocked: true},
+		{name: "allowed hint", record: "HTTPS 1 . ipv4hint=192.0.2.123", allowed: "192.0.2.123"},
+		{name: "allowed hint does not hide denied hint", record: "HTTPS 1 . ipv4hint=192.0.2.123 ipv6hint=2001:db8::123", allowed: "192.0.2.123", blocked: true},
+		{name: "no hints", record: "HTTPS 1 . alpn=h2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Blocking{
+				Denylists:         map[string][]config.BytesSource{"default": {config.TextBytesSource("192.0.2.123\n2001:db8::123")}},
+				Allowlists:        map[string][]config.BytesSource{"default": {config.TextBytesSource(tc.allowed)}},
+				ClientGroupsBlock: map[string][]string{"default": {"default"}},
+				Loading:           config.SourceLoading{Init: config.Init{Strategy: config.InitStrategyFailOnError}, Concurrency: 1},
+				BlockType:         "nxdomain",
+			}
+			deny, allow, err := newListCaches(t.Context(), cfg, nil)
+			require.NoError(t, err)
+			r := &BlockingResolver{configurable: withConfig(&cfg), typed: withType("blocking"),
+				denylistMatcher: deny, allowlistMatcher: allow, status: &status{},
+				clientGroups: newClientGroupsIndex(cfg), blockHandler: nxDomainBlockHandler{BlockTimeSec: 60}}
+			rr, err := dns.NewRR("host.example. 60 IN " + tc.record)
+			require.NoError(t, err)
+			upstream := NewMockChainedResolver(t)
+			upstream.EXPECT().Resolve(mock.Anything, mock.Anything).Return(&Response{Res: &dns.Msg{Answer: []dns.RR{rr}}}, nil).Once()
+			r.Next(upstream)
+			response, err := r.Resolve(t.Context(), newRequestWithClient("host.example.", dns.Type(rr.Header().Rrtype), "198.51.100.1"))
+			require.NoError(t, err)
+			if tc.blocked {
+				require.Equal(t, ResponseTypeBLOCKED, response.RType)
+			} else {
+				require.Equal(t, ResponseTypeRESOLVED, response.RType)
+			}
+		})
+	}
+}
+
 func TestDisableBlockingRejectedGroupPreservesRecovery(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := config.Blocking{}
