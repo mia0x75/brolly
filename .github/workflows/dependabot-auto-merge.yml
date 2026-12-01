@@ -16,12 +16,6 @@ jobs:
     if: github.actor == 'dependabot[bot]'
 
     steps:
-      - name: Get PR metadata
-        id: metadata
-        uses: dependabot/fetch-metadata@v3
-        with:
-          github-token: "${{ secrets.GITHUB_TOKEN }}"
-
       - name: Auto-approve PR
         run: gh pr review --approve "$PR_URL"
         env:
