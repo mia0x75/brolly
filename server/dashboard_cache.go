@@ -228,15 +228,19 @@ func buildTopSnapshot(ctx context.Context, dimension, window string) (*topWindow
 // buildTopSnapshotAt builds one snapshot from a single timestamp so the ranked
 // entities and the denominator always cover the same window.
 func buildTopSnapshotAt(ctx context.Context, now time.Time, dimension, window string) (*topWindowSnapshot, error) {
-	entityGranularity, entityStart, entityEnd := topEntityBounds(ctx, now, window)
+	var entities []storage.EntityMetric
+	var global storage.GlobalStats
+	// Maintenance must not replace a selected rollup before the counts are read.
+	err := storage.WithWindowRollupUpdateContext(ctx, func() error {
+		entityGranularity, entityStart, entityEnd := topEntityBounds(ctx, now, window)
+		totalGranularity, totalStart, totalEnd := topWindowBounds(now, window)
+		var err error
+		entities, global, err = storage.GetTopEntitiesWithTotals(ctx, dimension,
+			storage.MetricRange{Granularity: entityGranularity, Start: entityStart, End: entityEnd},
+			storage.MetricRange{Granularity: totalGranularity, Start: totalStart, End: totalEnd})
 
-	// The percentages always use the complete window as the denominator, even
-	// when the entities themselves come from the trailing rollup.
-	totalGranularity, totalStart, totalEnd := topWindowBounds(now, window)
-
-	entities, global, err := storage.GetTopEntitiesWithTotals(ctx, dimension,
-		storage.MetricRange{Granularity: entityGranularity, Start: entityStart, End: entityEnd},
-		storage.MetricRange{Granularity: totalGranularity, Start: totalStart, End: totalEnd})
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
