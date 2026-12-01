@@ -121,8 +121,8 @@ func (r *DNS64Resolver) Resolve(ctx context.Context, request *model.Request) (*m
 		return response, err
 	}
 
-	// Check if response has AAAA records that are NOT all in exclusion set
-	if r.hasValidAAAARecords(ctx, response, logger) {
+	response, hasAAAA := r.filterAAAARecords(response)
+	if hasAAAA {
 		logger.DebugContext(ctx, "existing valid AAAA found, skipping synthesis")
 
 		return response, nil
@@ -134,57 +134,31 @@ func (r *DNS64Resolver) Resolve(ctx context.Context, request *model.Request) (*m
 	return r.synthesizeFromA(ctx, request, response, logger)
 }
 
-// hasValidAAAARecords checks if response has any AAAA records not in exclusion set
-func (r *DNS64Resolver) hasValidAAAARecords(
-	ctx context.Context,
-	response *model.Response,
-	logger *slog.Logger,
-) bool {
-	aaaaRecords := util.ExtractRecords[*dns.AAAA](response.Res)
-	if len(aaaaRecords) == 0 {
-		logger.DebugContext(ctx, "no AAAA records in response")
-
-		return false
-	}
-
-	if logger.Enabled(ctx, slog.LevelDebug) {
-		logger.DebugContext(ctx, fmt.Sprintf("found %d AAAA record(s), checking exclusion set", len(aaaaRecords)))
-	}
-
-	// Check if all AAAA records are in exclusion set
-	allExcluded := true
-	excludedCount := 0
-
-	for _, aaaa := range aaaaRecords {
-		if r.isInExclusionSet(aaaa.AAAA) {
-			if logger.Enabled(ctx, slog.LevelDebug) {
-				logger.DebugContext(ctx, fmt.Sprintf("AAAA record %s is in exclusion set", aaaa.AAAA))
-			}
-			excludedCount++
-		} else {
-			allExcluded = false
-
-			break
+func (r *DNS64Resolver) filterAAAARecords(response *model.Response) (*model.Response, bool) {
+	hasUsable, hasExcluded := false, false
+	for _, rr := range response.Res.Answer {
+		if aaaa, ok := rr.(*dns.AAAA); ok {
+			excluded := r.isInExclusionSet(aaaa.AAAA)
+			hasUsable = hasUsable || !excluded
+			hasExcluded = hasExcluded || excluded
 		}
 	}
-
-	if allExcluded {
-		if logger.Enabled(ctx, slog.LevelDebug) {
-			logger.DebugContext(ctx, fmt.Sprintf("all %d AAAA record(s) in exclusion set, will synthesize", excludedCount))
-		}
-
-		return false
+	if !hasExcluded {
+		return response, hasUsable
 	}
 
-	if logger.Enabled(ctx, slog.LevelDebug) {
-		logger.DebugContext(ctx, fmt.Sprintf(
-			"%d of %d AAAA record(s) not in exclusion set, using original response",
-			len(aaaaRecords)-excludedCount,
-			len(aaaaRecords),
-		))
-	}
+	// Cached upstream replies may be shared, so only edit a private copy.
+	filtered := *response
+	filtered.Res = response.Res.Copy()
+	filtered.Res.Answer = slices.DeleteFunc(filtered.Res.Answer, func(rr dns.RR) bool {
+		aaaa, ok := rr.(*dns.AAAA)
 
-	return true
+		return ok && r.isInExclusionSet(aaaa.AAAA)
+	})
+	filtered.Res.Answer = removeSignaturesCovering(filtered.Res.Answer, map[uint16]struct{}{dns.TypeAAAA: {}})
+	filtered.Res.AuthenticatedData = false
+
+	return &filtered, hasUsable
 }
 
 // isInExclusionSet checks if an IPv6 address is in the exclusion set

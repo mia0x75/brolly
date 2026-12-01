@@ -656,7 +656,8 @@ var _ = Describe("DNS64Resolver", func() {
 				resp, err := sut.Resolve(ctx, &model.Request{Req: request})
 
 				Expect(err).Should(Succeed())
-				Expect(resp.Res.Answer).Should(HaveLen(2)) // Return both as-is
+				Expect(resp.Res.Answer).Should(HaveLen(1))
+				Expect(resp.Res.Answer[0].(*dns.AAAA).AAAA.String()).Should(Equal("2001:db8::1"))
 				// Should NOT call A query
 				m.AssertNumberOfCalls(GinkgoT(), "Resolve", 1)
 			})
