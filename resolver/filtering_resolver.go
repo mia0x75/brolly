@@ -2,6 +2,7 @@ package resolver
 
 import (
 	"context"
+	"slices"
 
 	"github.com/mia0x75/brolly/config"
 	"github.com/mia0x75/brolly/model"
@@ -80,6 +81,15 @@ func removeIPv6Hints(msg *dns.Msg) {
 		filtered := make([]dns.SVCBKeyValue, 0, len(*values)-1)
 
 		for _, kv := range *values {
+			if mandatory, ok := kv.(*dns.SVCBMandatory); ok {
+				codes := slices.DeleteFunc(slices.Clone(mandatory.Code), func(key dns.SVCBKey) bool {
+					return key == dns.SVCB_IPV6HINT
+				})
+				if len(codes) == 0 {
+					continue
+				}
+				kv = &dns.SVCBMandatory{Code: codes}
+			}
 			if kv.Key() != dns.SVCB_IPV6HINT {
 				filtered = append(filtered, kv)
 			}
