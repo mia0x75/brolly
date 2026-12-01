@@ -624,7 +624,8 @@ func responseMatchesRequest(req, resp *dns.Msg) bool {
 }
 
 func validUpstreamResponse(req, resp *dns.Msg) bool {
-	return resp != nil && resp.Response && resp.Opcode == req.Opcode &&
+	// Unverified TSIG records must not enter the cache or disable client-side truncation.
+	return resp != nil && resp.IsTsig() == nil && resp.Response && resp.Opcode == req.Opcode &&
 		(len(resp.Question) > 0 || resp.Rcode != dns.RcodeSuccess) && responseMatchesRequest(req, resp)
 }
 

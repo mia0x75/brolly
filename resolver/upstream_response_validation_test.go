@@ -29,6 +29,9 @@ func TestUpstreamValidatesDoHResponseBeforeCaching(t *testing.T) {
 		{name: "query instead of response", change: func(m *dns.Msg) { m.Response = false }},
 		{name: "wrong opcode", change: func(m *dns.Msg) { m.Opcode = dns.OpcodeStatus }},
 		{name: "empty success question", change: func(m *dns.Msg) { m.Question = nil }},
+		{name: "unsolicited TSIG", change: func(m *dns.Msg) {
+			m.SetTsig("unexpected.example.", dns.HmacSHA256, 300, time.Now().Unix())
+		}},
 		{name: "empty refused question", valid: true, change: func(m *dns.Msg) { m.Question = nil; m.Answer = nil; m.Rcode = dns.RcodeRefused }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
