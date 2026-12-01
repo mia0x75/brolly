@@ -220,15 +220,27 @@ func resolveDBPath(dbPath string) (string, error) {
 }
 
 func secureDBFile(path string, create bool) error {
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return fmt.Errorf("can't open SQLite directory: %w", err)
+	}
+	defer root.Close()
+	name := filepath.Base(path)
+	before, err := root.Lstat(name)
 	flags := os.O_RDWR
-	if create {
-		flags |= os.O_CREATE
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		if !create {
+			return nil
+		}
+		flags |= os.O_CREATE | os.O_EXCL
+	case err != nil:
+		return fmt.Errorf("can't stat SQLite file %s: %w", path, err)
+	case !before.Mode().IsRegular():
+		return fmt.Errorf("SQLite file %s is not a regular file", path)
 	}
 
-	file, err := os.OpenFile(path, flags, dbPerm)
-	if !create && errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+	file, err := root.OpenFile(name, flags, dbPerm)
 	if err != nil {
 		return fmt.Errorf("can't open SQLite file %s: %w", path, err)
 	}
@@ -240,6 +252,10 @@ func secureDBFile(path string, create bool) error {
 	}
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("SQLite file %s is not a regular file", path)
+	}
+	// Confinement and identity checks prevent a replaced path from redirecting chmod.
+	if before != nil && !os.SameFile(before, info) {
+		return fmt.Errorf("SQLite file %s changed while opening", path)
 	}
 	if err := file.Chmod(dbPerm); err != nil {
 		return fmt.Errorf("can't secure SQLite file %s: %w", path, err)

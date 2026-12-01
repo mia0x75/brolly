@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -113,6 +114,48 @@ func TestInitDBRejectsDirectorySidecar(t *testing.T) {
 	info, err := os.Stat(path + "-wal")
 	require.NoError(t, err)
 	require.True(t, info.IsDir())
+}
+
+func TestSecureDBFileRejectsSymlinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires privileges on Windows")
+	}
+	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+		for _, dangling := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/dangling=%t", suffix, dangling), func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), dbFileName) + suffix
+				target := filepath.Join(t.TempDir(), "outside.txt")
+				contents := []byte("MOCK_EXTERNAL_FILE")
+				if !dangling {
+					require.NoError(t, os.WriteFile(target, contents, 0o600))
+					require.NoError(t, os.Chmod(target, 0o644))
+				}
+				require.NoError(t, os.Symlink(target, path))
+				require.Error(t, secureDBFile(path, suffix == ""))
+				if dangling {
+					_, err := os.Stat(target)
+					require.ErrorIs(t, err, os.ErrNotExist, "a rejected link must not create its target")
+
+					return
+				}
+				info, err := os.Stat(target)
+				require.NoError(t, err)
+				require.Equal(t, os.FileMode(0o644), info.Mode().Perm())
+				after, err := os.ReadFile(target)
+				require.NoError(t, err)
+				require.Equal(t, contents, after)
+			})
+		}
+	}
+}
+
+func TestSecureDBFileSkipsMissingSidecars(t *testing.T) {
+	path := filepath.Join(t.TempDir(), dbFileName)
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		require.NoError(t, secureDBFile(path+suffix, false))
+		_, err := os.Lstat(path + suffix)
+		require.ErrorIs(t, err, os.ErrNotExist)
+	}
 }
 
 // TestStorage exercises the two-table store end to end: atomic query-log and
