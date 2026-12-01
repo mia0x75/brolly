@@ -336,23 +336,27 @@ paths:
       summary: Query statistics trend over time
       description: >-
         Returns a zero-filled time axis of query counts, ordered oldest first.
-        Granularity depends on the parameters: minute buckets are used when
-        `hours <= 1`, hourly buckets otherwise, and daily buckets when `days` is
-        set (the days parameter wins). Timestamps are UTC; daily rows use
-        `YYYY-MM-DD`.
+        The range selects the chart density: `1h` returns 60 one-minute points,
+        `24h` returns 144 ten-minute points, `7d` returns 168 hourly points, and
+        `30d` returns 180 four-hour points. Timestamps are RFC 3339 bucket
+        starts with the server's time-zone offset. The default range is `24h`.
       parameters:
+        - $ref: '#/components/parameters/DashboardRange'
         - name: hours
           in: query
-          description: Number of hourly buckets to return (default 24).
+          description: >-
+            Legacy window selector when range is absent or unrecognized and
+            days is below 7. Only 1 selects 1h; all other values select 24h.
           schema:
             type: integer
             default: 24
-        - name: days
+        - $ref: '#/components/parameters/DashboardDays'
+        - name: client
           in: query
           description: >-
-            If set, returns `days` daily buckets instead of hourly ones.
+            Optional client IP to filter the trend. Omit for global counts.
           schema:
-            type: integer
+            type: string
       responses:
         '200':
           description: Trend entries, oldest first.
@@ -375,36 +379,30 @@ paths:
         - dashboard
       summary: Top queried domains
       description: >-
-        Aggregates the per-day top_domains table over the last `days` days and
-        returns the `limit` most queried domains, sorted by count descending.
-        When `hours` is set it scans the query_logs detail for that rolling
-        window instead (used by the "1h" dashboard view).
+        Returns up to 50 domains ranked by total queries, or independently by
+        blocked queries when blocked=true. Uses SQLite metrics and current
+        trailing-window rollups, with day-bucket fallback while rollups are
+        stale. Snapshots are cached for 30 seconds; expired snapshots may be
+        served while a refresh runs. The default range is 24h.
       parameters:
-        - name: days
-          in: query
-          description: Number of days to aggregate (default 7).
-          schema:
-            type: integer
-            default: 7
-        - name: hours
-          in: query
-          description: >-
-            Rolling hour window to aggregate (when > 0, preferred over `days`,
-            clamped to 24). Reads are served from the raw query_logs detail.
-          schema:
-            type: integer
-            default: 0
+        - $ref: '#/components/parameters/DashboardRange'
+        - $ref: '#/components/parameters/DashboardDays'
+        - $ref: '#/components/parameters/DashboardHours'
         - name: limit
           in: query
-          description: Maximum number of entries (default 10).
+          description: >-
+            Maximum entries to return, capped at 50. Omitted or nonpositive
+            values use 50.
           schema:
             type: integer
-            default: 10
+            default: 50
         - name: blocked
           in: query
           description: >-
-            Optional filter: `true` returns only domains that had at least one
-            blocked query, `false` only domains that never were blocked.
+            `true` ranks only domains with blocked queries and sets count to
+            the blocked count. `false` or omission ranks all domains by total
+            count, including domains with blocked queries. Percentage uses
+            the complete window's blocked or total count respectively.
           schema:
             type: string
             enum: [ 'true', 'false' ]
@@ -430,38 +428,30 @@ paths:
         - dashboard
       summary: Top querying clients
       description: >-
-        Aggregates the per-day top_clients table over the last `days` days and
-        returns the `limit` most active clients, sorted by count descending.
-        With `blocked=true` the returned count is the number of blocked queries
-        per client. When `hours` is set it scans the query_logs detail for that
-        rolling window instead (used by the "1h" dashboard view).
+        Returns up to 50 clients ranked by total queries, or independently by
+        blocked queries when blocked=true. Uses SQLite metrics and current
+        trailing-window rollups, with day-bucket fallback while rollups are
+        stale. Snapshots are cached for 30 seconds; expired snapshots may be
+        served while a refresh runs. The default range is 24h.
       parameters:
-        - name: days
-          in: query
-          description: Number of days to aggregate (default 7).
-          schema:
-            type: integer
-            default: 7
-        - name: hours
-          in: query
-          description: >-
-            Rolling hour window to aggregate (when > 0, preferred over `days`,
-            clamped to 24). Reads are served from the raw query_logs detail.
-          schema:
-            type: integer
-            default: 0
+        - $ref: '#/components/parameters/DashboardRange'
+        - $ref: '#/components/parameters/DashboardDays'
+        - $ref: '#/components/parameters/DashboardHours'
         - name: limit
           in: query
-          description: Maximum number of entries (default 10).
+          description: >-
+            Maximum entries to return, capped at 50. Omitted or nonpositive
+            values use 50.
           schema:
             type: integer
-            default: 10
+            default: 50
         - name: blocked
           in: query
           description: >-
-            Optional filter: `true` returns only clients with at least one
-            blocked query (count becomes the blocked count), `false` only
-            clients without any blocked queries.
+            `true` ranks only clients with blocked queries and sets count to
+            the blocked count. `false` or omission ranks all clients by total
+            count, including clients with blocked queries. Percentage uses
+            the complete window's blocked or total count respectively.
           schema:
             type: string
             enum: [ 'true', 'false' ]
@@ -489,14 +479,10 @@ paths:
       description: >-
         Returns domains whose names contain `query` (case-insensitive), sorted
         by count descending and truncated to `limit`. Used by the dashboard's
-        domain autocomplete.
+        domain autocomplete. The default range is 24h.
       parameters:
-        - name: days
-          in: query
-          description: Number of days to aggregate (default 7).
-          schema:
-            type: integer
-            default: 7
+        - $ref: '#/components/parameters/DashboardRange'
+        - $ref: '#/components/parameters/DashboardDays'
         - name: query
           in: query
           description: Substring to search for within domain names.
@@ -504,7 +490,8 @@ paths:
             type: string
         - name: limit
           in: query
-          description: Maximum number of entries (default 10).
+          description: >-
+            Maximum entries, capped at 50 (default 10). Nonpositive values use 50.
           schema:
             type: integer
             default: 10
@@ -532,14 +519,11 @@ paths:
       description: >-
         Returns clients whose IP address or name contains `query`
         (case-insensitive), sorted by count descending and truncated to
-        `limit`. Used by the dashboard's client autocomplete.
+        `limit`. Used by the dashboard's client autocomplete. The default
+        range is 24h.
       parameters:
-        - name: days
-          in: query
-          description: Number of days to aggregate (default 7).
-          schema:
-            type: integer
-            default: 7
+        - $ref: '#/components/parameters/DashboardRange'
+        - $ref: '#/components/parameters/DashboardDays'
         - name: query
           in: query
           description: Substring to search for within client IP or name.
@@ -547,7 +531,8 @@ paths:
             type: string
         - name: limit
           in: query
-          description: Maximum number of entries (default 10).
+          description: >-
+            Maximum entries, capped at 50 (default 10). Nonpositive values use 50.
           schema:
             type: integer
             default: 10
@@ -622,29 +607,71 @@ paths:
               schema:
                 type: string
                 example: statistics are disabled
-  /stats/recalculate:
+  /stats/refresh:
     post:
-      operationId: dashboardStatsRecalculate
+      operationId: dashboardStatsRefresh
       tags:
         - dashboard
-      summary: Recalculate statistics
+      summary: Invalidate cached dashboard statistics
       description: >-
-        Rebuilds the global and per-day query_stats counters from the
-        authoritative stats_daily table (e.g. after an external edit of the
-        store). Per-query-type counters are left untouched.
+        Invalidates dashboard snapshots so subsequent reads rebuild them from
+        authoritative SQLite metrics. Does not recalculate counters from raw
+        query logs. Cookie-authenticated requests require X-Brolly-CSRF: 1.
       responses:
         '200':
-          description: Recalculation finished
+          description: Dashboard snapshots invalidated
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/api.RecalculateResponse'
-        '500':
-          description: Recalculation failed
+                $ref: '#/components/schemas/api.RefreshResponse'
+  /stats/cleanup:
+    post:
+      operationId: dashboardStatsCleanup
+      tags:
+        - dashboard
+      summary: Remove expired query history
+      description: >-
+        Deletes expired query logs and detailed metrics using the requested
+        retention period. Preserves all-time counters and global daily history;
+        metric retention also covers complete dashboard windows and aligned
+        buckets. Invalidates dashboard snapshots after cleanup. Committed
+        deletions remain effective if a later stage fails; the error response
+        includes those counts. Cookie-authenticated requests require
+        X-Brolly-CSRF: 1.
+      parameters:
+        - name: months
+          in: query
+          description: >-
+            Retention period in calendar months, supplied at most once.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 12
+            default: 1
+      responses:
+        '200':
+          description: Cleanup completed
           content:
-            text/plain:
+            application/json:
               schema:
-                type: string
+                $ref: '#/components/schemas/api.CleanupResponse'
+        '400':
+          description: Malformed, repeated or out-of-range months parameter
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                required:
+                  - error
+        '500':
+          description: Cleanup failed; counts include deletions already committed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/api.CleanupResponse'
   /logs/query:
     get:
       operationId: dashboardQueryLogs
@@ -706,6 +733,38 @@ paths:
               schema:
                 type: string
 components:
+  parameters:
+    DashboardRange:
+      name: range
+      in: query
+      description: >-
+        Dashboard window (default 24h). A recognized range takes precedence
+        over the legacy days and hours parameters where supported.
+      schema:
+        type: string
+        enum: [ '1h', '24h', '7d', '30d' ]
+    DashboardDays:
+      name: days
+      in: query
+      description: >-
+        Legacy window selector. Values of 30 or greater select 30d, and values
+        from 7 through 29 select 7d. Lower values defer to hours where
+        supported, otherwise select 24h. Trend and Top endpoints use days when
+        range is absent or unrecognized. Search endpoints use days only when
+        range is absent or empty; a nonempty unrecognized range selects 24h
+        and ignores days.
+      schema:
+        type: integer
+        default: 0
+    DashboardHours:
+      name: hours
+      in: query
+      description: >-
+        Legacy window selector when range is absent or unrecognized and days
+        is below 7. Only 1 selects 1h; all other values select 24h.
+      schema:
+        type: integer
+        default: 0
   securitySchemes:
     bearerAuth:
       type: http
@@ -1016,8 +1075,8 @@ components:
         time:
           type: string
           description: >-
-            Start of the bucket. UTC RFC 3339 for minute/hour buckets,
-            YYYY-MM-DD for daily buckets.
+            Start of the chart bucket as an RFC 3339 timestamp with the
+            server's time-zone offset.
         total:
           type: integer
         blocked:
@@ -1040,9 +1099,25 @@ components:
           type: string
         count:
           type: integer
+          description: Total queries, or blocked queries when blocked=true.
+        total:
+          type: integer
+          description: All queries for this domain in the window.
+        blocked:
+          type: integer
+          description: Blocked queries for this domain in the window.
+        percentage:
+          type: number
+          format: double
+          description: >-
+            Share of all queries in the complete window, or of all blocked
+            queries when blocked=true, from 0 to 100.
       required:
         - name
         - count
+        - total
+        - blocked
+        - percentage
     api.TopClientEntry:
       type: object
       properties:
@@ -1053,12 +1128,24 @@ components:
           type: integer
           description: >-
             Query count; the blocked count when filtered with blocked=true.
+        total:
+          type: integer
+          description: All queries for this client in the window.
         blocked:
           type: integer
+          description: Blocked queries for this client in the window.
+        percentage:
+          type: number
+          format: double
+          description: >-
+            Share of all queries in the complete window, or of all blocked
+            queries when blocked=true, from 0 to 100.
       required:
         - name
         - count
+        - total
         - blocked
+        - percentage
     api.SearchDomainEntry:
       type: object
       properties:
@@ -1112,7 +1199,7 @@ components:
         - denylistGroups
         - listedDomains
         - allowlistDomains
-    api.RecalculateResponse:
+    api.RefreshResponse:
       type: object
       properties:
         status:
@@ -1120,6 +1207,26 @@ components:
           enum: [ ok ]
       required:
         - status
+    api.CleanupResponse:
+      type: object
+      properties:
+        months:
+          type: integer
+          minimum: 1
+          maximum: 12
+        queryLogsDeleted:
+          type: integer
+          description: Query log rows whose deletion was committed.
+        metricsDeleted:
+          type: integer
+          description: Metric rows whose deletion was committed.
+        error:
+          type: string
+          description: Present when cleanup stops before completion.
+      required:
+        - months
+        - queryLogsDeleted
+        - metricsDeleted
     api.QueryLogResponse:
       type: object
       properties:
