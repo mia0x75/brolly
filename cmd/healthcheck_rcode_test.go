@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"net"
-	"net/url"
 	"testing"
 
 	"github.com/miekg/dns"
@@ -32,7 +31,7 @@ func TestHealthcheckRequiresSuccessfulDNSResponse(t *testing.T) {
 			command := NewHealthcheckCommand()
 			require.NoError(t, command.Flags().Set("port", port))
 			require.NoError(t, command.Flags().Set("bindip", host))
-			err = healthcheck(command, nil, &dns.Client{Net: "tcp"}, url.URL{})
+			err = healthcheck(command, nil, &dns.Client{Net: "tcp"}, healthcheckEndpoint{})
 			if code == dns.RcodeSuccess {
 				require.NoError(t, err)
 			} else {

@@ -31,9 +31,15 @@ const (
 	healthcheckDNSContentType = "application/dns-message"
 )
 
+type healthcheckEndpoint struct {
+	url.URL
+
+	proxyProtocol bool
+}
+
 func NewHealthcheckCommand() *cobra.Command {
 	client := &dns.Client{Net: "tcp"}
-	var endpoint url.URL
+	var endpoint healthcheckEndpoint
 	c := &cobra.Command{
 		Use:   "healthcheck",
 		Short: "performs healthcheck",
@@ -50,7 +56,7 @@ func NewHealthcheckCommand() *cobra.Command {
 				cfg, err = initConfig()
 			}
 			client = &dns.Client{Net: "tcp"}
-			endpoint = url.URL{}
+			endpoint = healthcheckEndpoint{}
 			if err != nil {
 				log.Log().Warn(fmt.Sprintf("using the flag defaults: %v", err))
 
@@ -71,32 +77,35 @@ func NewHealthcheckCommand() *cobra.Command {
 	return c
 }
 
-func configureHealthcheck(cmd *cobra.Command, cfg *config.Config, client *dns.Client) (url.URL, error) {
+func configureHealthcheck(cmd *cobra.Command, cfg *config.Config, client *dns.Client) (healthcheckEndpoint, error) {
 	if len(cfg.Ports.DNS) != 0 {
 		if cfg.Ports.ProxyProtocol.Has(config.ProxyProtocolTypeDns) {
 			client.Net = "udp"
 		}
 
-		return url.URL{}, nil
+		return healthcheckEndpoint{}, nil
 	}
-	var endpoint url.URL
+	var endpoint healthcheckEndpoint
 	var address string
 	switch {
 	case len(cfg.Ports.TLS) != 0:
 		address = cfg.Ports.TLS[0]
 		client.Net = "tcp-tls"
+		endpoint.proxyProtocol = cfg.Ports.ProxyProtocol.Has(config.ProxyProtocolTypeTls)
 	case len(cfg.Ports.HTTPS) != 0:
 		address = cfg.Ports.HTTPS[0]
-		endpoint = url.URL{Scheme: "https", Path: cfg.Ports.DOHPath}
+		endpoint.URL = url.URL{Scheme: "https", Path: cfg.Ports.DOHPath}
+		endpoint.proxyProtocol = cfg.Ports.ProxyProtocol.Has(config.ProxyProtocolTypeHttps)
 	case len(cfg.Ports.HTTP) != 0:
 		address = cfg.Ports.HTTP[0]
-		endpoint = url.URL{Scheme: "http", Path: cfg.Ports.DOHPath}
+		endpoint.URL = url.URL{Scheme: "http", Path: cfg.Ports.DOHPath}
+		endpoint.proxyProtocol = cfg.Ports.ProxyProtocol.Has(config.ProxyProtocolTypeHttp)
 	default:
-		return url.URL{}, nil
+		return healthcheckEndpoint{}, nil
 	}
 	host, port, err := splitListenAddress(address)
 	if err != nil {
-		return url.URL{}, fmt.Errorf("can't parse healthcheck listener: %w", err)
+		return healthcheckEndpoint{}, fmt.Errorf("can't parse healthcheck listener: %w", err)
 	}
 	dnsHost, dnsPort = defaultIPAddress, port
 	if host != "" && !net.ParseIP(host).IsUnspecified() {
@@ -109,7 +118,7 @@ func configureHealthcheck(cmd *cobra.Command, cfg *config.Config, client *dns.Cl
 		}
 		client.TLSConfig, err = healthcheckTLSConfig(cfg.CertFile, tlsHost)
 		if err != nil {
-			return url.URL{}, err
+			return healthcheckEndpoint{}, err
 		}
 	}
 
@@ -151,20 +160,24 @@ func healthcheckTLSConfig(certFile, host string) (*tls.Config, error) {
 }
 
 func exchangeHealthcheckDoH(
-	ctx context.Context, endpoint string, query *dns.Msg, tlsConfig *tls.Config,
+	ctx context.Context, endpoint healthcheckEndpoint, query *dns.Msg, tlsConfig *tls.Config,
 ) (*dns.Msg, error) {
 	wire, err := query.Pack()
 	if err != nil {
 		return nil, fmt.Errorf("can't encode healthcheck DNS query: %w", err)
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(wire))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), bytes.NewReader(wire))
 	if err != nil {
 		return nil, err
 	}
 	request.Header.Set("Content-Type", healthcheckDNSContentType)
 	request.Header.Set("Accept", healthcheckDNSContentType)
+	transport := &http.Transport{TLSClientConfig: tlsConfig}
+	if endpoint.proxyProtocol {
+		transport.DialContext = dialHealthcheckProxy
+	}
 	client := &http.Client{
-		Transport: &http.Transport{TLSClientConfig: tlsConfig},
+		Transport: transport,
 		Timeout:   healthcheckTimeout,
 		// A redirect must not carry the local TLS policy to a different endpoint.
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
@@ -197,7 +210,46 @@ func exchangeHealthcheckDoH(
 	return reply, nil
 }
 
-func healthcheck(cmd *cobra.Command, args []string, client *dns.Client, endpoint url.URL) error {
+func dialHealthcheckProxy(ctx context.Context, network, address string) (net.Conn, error) {
+	conn, err := (&net.Dialer{Timeout: healthcheckTimeout}).DialContext(ctx, network, address)
+	if err != nil {
+		return nil, err
+	}
+	if err = conn.SetDeadline(time.Now().Add(healthcheckTimeout)); err == nil {
+		// The prefix must reach the listener before any HTTP or TLS bytes.
+		_, err = io.WriteString(conn, "PROXY UNKNOWN\r\n")
+	}
+	if err != nil {
+		_ = conn.Close()
+
+		return nil, fmt.Errorf("can't send healthcheck PROXY header: %w", err)
+	}
+
+	return conn, nil
+}
+
+func exchangeHealthcheckProxyDNS(
+	ctx context.Context, client *dns.Client, query *dns.Msg, address string,
+) (*dns.Msg, error) {
+	conn, err := dialHealthcheckProxy(ctx, "tcp", address)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	configuration := client.TLSConfig.Clone()
+	if configuration.ServerName == "" {
+		configuration.ServerName, _, _ = net.SplitHostPort(address)
+	}
+	secure := tls.Client(conn, configuration)
+	if err := secure.HandshakeContext(ctx); err != nil {
+		return nil, fmt.Errorf("healthcheck TLS handshake: %w", err)
+	}
+	response, _, err := client.ExchangeWithConnContext(ctx, query, &dns.Conn{Conn: secure})
+
+	return response, err
+}
+
+func healthcheck(cmd *cobra.Command, args []string, client *dns.Client, endpoint healthcheckEndpoint) error {
 	_ = args
 	port, _ := cmd.Flags().GetUint16("port")
 	bindIP, _ := cmd.Flags().GetString("bindip")
@@ -217,11 +269,14 @@ func healthcheck(cmd *cobra.Command, args []string, client *dns.Client, endpoint
 	addr := net.JoinHostPort(bindIP, strconv.FormatUint(uint64(port), 10))
 	var response *dns.Msg
 	var err error
-	if endpoint.Scheme != "" {
+	switch {
+	case endpoint.Scheme != "":
 		target := endpoint
 		target.Host = addr
-		response, err = exchangeHealthcheckDoH(cmd.Context(), target.String(), m, client.TLSConfig)
-	} else {
+		response, err = exchangeHealthcheckDoH(cmd.Context(), target, m, client.TLSConfig)
+	case endpoint.proxyProtocol:
+		response, err = exchangeHealthcheckProxyDNS(cmd.Context(), client, m, addr)
+	default:
 		response, _, err = client.Exchange(m, addr)
 	}
 	if err == nil && (response == nil || !response.Response || response.Id != m.Id || response.Opcode != m.Opcode ||
