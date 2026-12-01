@@ -42,6 +42,8 @@ func TestAuthValidation(t *testing.T) {
 		{name: "invalid hash", auth: Auth{Username: "admin", PasswordHash: "plaintext"}},
 		{name: "surrounding whitespace", auth: Auth{Username: " admin", PasswordHash: valid.PasswordHash}},
 		{name: "control character", auth: Auth{Username: "ad\tmin", PasswordHash: valid.PasswordHash}},
+		{name: "invalid UTF-8", auth: Auth{Username: string([]byte{'a', 0xff, 'b'}), PasswordHash: valid.PasswordHash}},
+		{name: "Unicode", auth: Auth{Username: "管理员", PasswordHash: valid.PasswordHash}, ok: true},
 		{name: "oversized name", auth: Auth{Username: strings.Repeat("a", 65), PasswordHash: valid.PasswordHash}},
 		{name: "invalid trusted IP", auth: Auth{TrustedIPs: []string{"admin.example"}}},
 		{name: "empty trusted IP", auth: Auth{TrustedIPs: []string{""}}},
@@ -310,6 +312,45 @@ func TestSetAuthTargets(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, testAuth(), credentials)
 	})
+}
+
+func TestSetAuthRefusesShadowedDirectoryCredentials(t *testing.T) {
+	t.Parallel()
+	for _, merge := range []string{
+		"<<: {auth: {username: previous-admin, passwordHash: '%s'}}\n",
+		"<<: [{auth: {username: previous-admin, passwordHash: '%s'}}]\n",
+	} {
+		t.Run(merge, func(t *testing.T) {
+			path := t.TempDir()
+			first := []byte("auth: {username: previous-admin}\n" + fmt.Sprintf(merge, testAuth().PasswordHash))
+			last := []byte("# keep the last file\nlog: {level: info}\n")
+			require.NoError(t, os.WriteFile(filepath.Join(path, "a.yml"), first, 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(path, "z.yml"), last, 0o644))
+			require.ErrorContains(t, SetAuth(path, testAuth()), "effective credentials")
+			for name, expected := range map[string][]byte{"a.yml": first, "z.yml": last} {
+				actual, err := os.ReadFile(filepath.Join(path, name))
+				require.NoError(t, err)
+				assert.Equal(t, expected, actual)
+			}
+			entries, err := os.ReadDir(path)
+			require.NoError(t, err)
+			assert.Len(t, entries, 2, "refused writes must not leave locks or temporary files")
+		})
+	}
+}
+
+func TestSetAuthInvalidUTF8KeepsCredentials(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "config.yml")
+	require.NoError(t, SetAuth(path, testAuth()))
+	before, err := os.ReadFile(path)
+	require.NoError(t, err)
+	invalid := testAuth()
+	invalid.Username = string([]byte{'a', 0xff, 'b'})
+	require.ErrorContains(t, SetAuth(path, invalid), "UTF-8")
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
 }
 
 func TestSetAuthRefusesUnsafeWrites(t *testing.T) {

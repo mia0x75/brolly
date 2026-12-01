@@ -84,6 +84,24 @@ func TestAuthCommandEnvironmentPath(t *testing.T) {
 	assert.True(t, auth.VerifyPassword(cfg.Auth.PasswordHash, []byte("password")))
 }
 
+func TestAuthCommandInvalidUsernameKeepsCredentials(t *testing.T) {
+	saveCommandGlobals(t)
+	path := filepath.Join(t.TempDir(), "config.yml")
+	before := []byte("# preserve existing credentials\nauth: {username: admin}\n")
+	require.NoError(t, os.WriteFile(path, before, 0o600))
+	command := NewRootCommand()
+	command.SetOut(io.Discard)
+	command.SetErr(io.Discard)
+	input := strings.NewReader("MOCK_PASSWORD\n")
+	command.SetIn(input)
+	command.SetArgs([]string{"auth", "--username", string([]byte{'a', 0xff, 'b'}), "--password-stdin", "--config", path})
+	require.ErrorContains(t, command.Execute(), "UTF-8")
+	assert.Equal(t, len("MOCK_PASSWORD\n"), input.Len(), "invalid usernames must be rejected before reading a password")
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+}
+
 func TestAuthCommandExplicitDefaultConfigPath(t *testing.T) {
 	saveCommandGlobals(t)
 	t.Chdir(t.TempDir())

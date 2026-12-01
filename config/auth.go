@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/mia0x75/brolly/auth"
 	yaml "gopkg.in/yaml.v2"
@@ -95,6 +96,9 @@ func (cfg *Config) ValidateAdminListeners(logger *slog.Logger) error {
 // ValidateUsername rejects empty, oversized, or ambiguous administrator names.
 func ValidateUsername(username string) error {
 	const maxUsernameBytes = 64
+	if !utf8.ValidString(username) {
+		return errors.New("username must be valid UTF-8")
+	}
 	if username == "" || len(username) > maxUsernameBytes || strings.TrimSpace(username) != username {
 		return errors.New("username must contain between 1 and 64 bytes without surrounding whitespace")
 	}
@@ -122,6 +126,10 @@ func (cfg *Config) ReadAuth() (Auth, error) {
 		return Auth{}, err
 	}
 
+	return decodeAuth(data)
+}
+
+func decodeAuth(data []byte) (Auth, error) {
 	var document struct {
 		Auth  Auth           `yaml:"auth"`
 		Other map[string]any `yaml:",inline"`
@@ -139,7 +147,7 @@ func (cfg *Config) ReadAuth() (Auth, error) {
 }
 
 // SetAuth atomically updates credentials, preserving the other YAML values, comments and quoting.
-// In directory mode the last YAML file wins, so it receives the complete auth block.
+// In directory mode it verifies the effective merged credentials before writing the last YAML file.
 func SetAuth(path string, credentials Auth) error {
 	if !credentials.IsEnabled() {
 		return errors.New("both username and password hash are required")
@@ -163,17 +171,46 @@ func SetAuth(path string, credentials Auth) error {
 		_ = os.Remove(lock.Name())
 	}()
 
-	data, err := os.ReadFile(target)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	data, err := readAuthFile(target)
+	if err != nil {
+		return err
+	}
+	output, err := encodeAuthFile(data, credentials)
+	if err != nil {
 		return err
 	}
 
+	candidate, err := authCandidateData(path, target, output)
+	if err != nil {
+		return fmt.Errorf("can't verify updated authentication configuration: %w", err)
+	}
+	effective, err := decodeAuth(candidate)
+	if err != nil {
+		return fmt.Errorf("can't verify updated authentication configuration: %w", err)
+	}
+	if effective.Username != credentials.Username || effective.PasswordHash != credentials.PasswordHash {
+		return errors.New("YAML merges override the effective credentials; move merge keys before auth and retry")
+	}
+
+	return writeAuthFile(target, output)
+}
+
+func readAuthFile(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+
+	return data, nil
+}
+
+func encodeAuthFile(data []byte, credentials Auth) ([]byte, error) {
 	documents, err := decodeYAMLDocuments(data)
 	if err != nil {
-		return fmt.Errorf("can't parse configuration: %w", err)
+		return nil, fmt.Errorf("can't parse configuration: %w", err)
 	}
 	if len(documents) > 1 {
-		return errors.New("auth cannot rewrite a multi-document file; move credentials to a single YAML document")
+		return nil, errors.New("auth cannot rewrite a multi-document file; move credentials to a single YAML document")
 	}
 
 	root := &yaml3.Node{Kind: yaml3.MappingNode, Tag: "!!map"}
@@ -185,7 +222,7 @@ func SetAuth(path string, credentials Auth) error {
 	if err := newAuth.Encode(struct {
 		Auth Auth `yaml:"auth"`
 	}{Auth: credentials}); err != nil {
-		return err
+		return nil, err
 	}
 	mergeMappingNodes(root, &newAuth)
 	appendAuthOverrides(root, &newAuth)
@@ -194,13 +231,45 @@ func SetAuth(path string, credentials Auth) error {
 	encoder := yaml3.NewEncoder(&output)
 	encoder.SetIndent(2)
 	if err := encoder.Encode(root); err != nil {
-		return err
+		return nil, err
 	}
 	if err := encoder.Close(); err != nil {
-		return err
+		return nil, err
 	}
 
-	return writeAuthFile(target, output.Bytes())
+	return output.Bytes(), nil
+}
+
+func authCandidateData(path, target string, data []byte) ([]byte, error) {
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) || (err == nil && !info.IsDir()) {
+		return data, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	files, err := readFromDir(path)
+	if err != nil {
+		return nil, err
+	}
+	for i := range files {
+		resolved, err := filepath.EvalSymlinks(files[i].path)
+		if err != nil {
+			return nil, err
+		}
+		resolved, err = filepath.Abs(resolved)
+		if err != nil {
+			return nil, err
+		}
+		if resolved == target {
+			files[i].data = data
+		}
+	}
+	if len(files) == 0 {
+		files = append(files, configFile{path: target, data: data})
+	}
+
+	return mergeConfigFiles(files)
 }
 
 // yaml.v2 applies later merge keys to structs, so credential overrides must follow them.
