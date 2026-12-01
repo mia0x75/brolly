@@ -191,10 +191,13 @@ for (const scenario of [
           </AuthGuard>
         </QueryClientProvider>,
       );
-      assert.equal(
-        html,
-        scenario.visible ? "<p>Protected dashboard</p>" : loadingDashboard,
-      );
+      if (scenario.visible) {
+        assert.equal(html, "<p>Protected dashboard</p>");
+      } else {
+        assert.match(html, /role="alert"/);
+        assert.match(html, />Retry</);
+        assert.doesNotMatch(html, /Protected dashboard/);
+      }
     } finally {
       client.clear();
       if (originalWindow) {

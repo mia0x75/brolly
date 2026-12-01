@@ -22,16 +22,11 @@ export class UnauthorizedError extends Error {
   }
 }
 
-/**
- * Sign out only on a definite answer: authentication enabled without a session,
- * or no status at all because the check failed. A failed background refresh
- * keeps the last answer, so a network blip does not end a valid session.
- */
+// An outage does not confirm that the shared browser session has expired.
 export function shouldSignOut(
   status: { enabled: boolean; authenticated: boolean } | undefined,
-  statusFailed: boolean,
 ): boolean {
-  return status ? status.enabled && !status.authenticated : statusFailed;
+  return status ? status.enabled && !status.authenticated : false;
 }
 
 export function redirectToLogin(): void {
@@ -73,7 +68,7 @@ export async function apiFetch(
     if (version === sessionVersion) {
       // Another tab may have replaced the shared cookie after this request began.
       const status = await fetchAuthStatus().catch(() => undefined);
-      if (version === sessionVersion && status && shouldSignOut(status, false))
+      if (version === sessionVersion && status && shouldSignOut(status))
         redirectToLogin();
     }
     throw new UnauthorizedError();
@@ -162,6 +157,5 @@ export async function logout(): Promise<void> {
   await apiFetch("/api/logout", { method: "POST" });
   if (version !== sessionVersion) return;
   const status = await fetchAuthStatus();
-  if (version === sessionVersion && shouldSignOut(status, false))
-    redirectToLogin();
+  if (version === sessionVersion && shouldSignOut(status)) redirectToLogin();
 }

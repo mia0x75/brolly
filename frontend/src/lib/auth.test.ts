@@ -82,20 +82,10 @@ afterEach(() => {
 });
 
 test("the guard uses server authentication state", () => {
-  assert.equal(shouldSignOut(undefined, false), false);
-  assert.equal(shouldSignOut(undefined, true), true);
-  assert.equal(
-    shouldSignOut({ enabled: true, authenticated: false }, false),
-    true,
-  );
-  assert.equal(
-    shouldSignOut({ enabled: true, authenticated: true }, true),
-    false,
-  );
-  assert.equal(
-    shouldSignOut({ enabled: false, authenticated: false }, true),
-    false,
-  );
+  assert.equal(shouldSignOut(undefined), false);
+  assert.equal(shouldSignOut({ enabled: true, authenticated: false }), true);
+  assert.equal(shouldSignOut({ enabled: true, authenticated: true }), false);
+  assert.equal(shouldSignOut({ enabled: false, authenticated: false }), false);
 });
 
 test("browser writes use cookies and a CSRF header while preserving the body", async () => {
