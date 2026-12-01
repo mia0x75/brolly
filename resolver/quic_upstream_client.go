@@ -69,12 +69,24 @@ func (r *quicUpstreamClient) callExternal(
 
 	// Ensure the stream read side is cancelled on any failure path
 	defer stream.CancelRead(0)
+	// A request owns its stream, while the connection may serve other requests.
+	stopCancellation := context.AfterFunc(ctx, func() {
+		stream.CancelRead(0)
+		stream.CancelWrite(0)
+	})
+	defer stopCancellation()
 
 	resp, err := r.exchangeDoQ(ctx, msg, stream)
 	if err != nil {
 		stream.CancelWrite(0)
+		if ctx.Err() != nil {
+			err = errors.Join(err, ctx.Err())
+		}
 
 		return nil, 0, fmt.Errorf("DoQ exchange with %s failed: %w", upstreamURL, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, 0, err
 	}
 
 	return resp, time.Since(start), servFailToError(resp)
