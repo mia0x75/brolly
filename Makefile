@@ -1,4 +1,4 @@
-.PHONY: all clean serve_docs generate generate-check dashboard build test race fuzz e2e-test e2e-test-coverage lint run fmt docker-build help check-tools check-go check-docker check-bun codeql check-codeql
+.PHONY: all clean serve_docs generate generate-check dashboard build test test-release-gating race fuzz e2e-test e2e-test-coverage lint run fmt docker-build help check-tools check-go check-docker check-bun codeql check-codeql
 .DEFAULT_GOAL:=help
 
 VERSION?=$(shell git describe --always --tags)
@@ -166,6 +166,9 @@ endif
 test: check-go ## run tests
 	go tool ginkgo --label-filter="!e2e" --coverprofile=coverage.txt --covermode=atomic --cover -r ${GINKGO_PROCS} --timeout 5m --flake-attempts=1
 	go tool cover -html coverage.txt -o coverage.html
+
+test-release-gating: ## Verify release workflow promotion gates
+	python3 scripts/test-release-gating.py
 
 fuzz: check-go ## run each fuzz target for FUZZ_TIME (default 30s); e.g. make fuzz FUZZ_TIME=2m
 	@set -e; \

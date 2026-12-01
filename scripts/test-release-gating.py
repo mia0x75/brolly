@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Check that release channels only receive the tested candidate digest."""
+"""Check that release channels only receive the tested candidate digest.
+
+Install dependencies with: python3 -m pip install -r scripts/requirements-test.txt
+Run from the repository root with: make test-release-gating
+"""
 
 import json
 import os

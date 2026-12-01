@@ -4,12 +4,15 @@ on:
   push:
     paths:
       - .github/workflows/makefile.yml
+      - .github/workflows/release.yml
       - Dockerfile
       - Makefile
       - "**.go"
       - "go.*"
       - "frontend/**"
       - "helpertest/data/**"
+      - scripts/test-release-gating.py
+      - scripts/requirements-test.txt
   pull_request:
 
 permissions:
@@ -29,11 +32,15 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        make: [build, test, race, docker-build, e2e-test, goreleaser, lint, generate-check, frontend-verify]
+        make: [build, test, test-release-gating, race, docker-build, e2e-test, goreleaser, lint, generate-check, frontend-verify]
 
     steps:
       - name: Check out code into the Go module directory
         uses: actions/checkout@v7
+
+      - name: Install release test dependencies
+        if: matrix.make == 'test-release-gating'
+        run: python3 -m pip install --requirement scripts/requirements-test.txt
 
       - name: Setup Golang
         uses: actions/setup-go@v7
