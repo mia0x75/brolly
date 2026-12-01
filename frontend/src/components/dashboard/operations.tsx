@@ -92,6 +92,7 @@ export function Operations() {
   const clearCacheMutation = useMutation({
     mutationFn: flushCache,
     onSuccess: () => {
+      void invalidateStatistics();
       toast.success("Cache has been cleared");
     },
     onError: (error: Error) => {
@@ -104,6 +105,7 @@ export function Operations() {
   const refreshListsMutation = useMutation({
     mutationFn: refreshLists,
     onSuccess: () => {
+      void invalidateStatistics();
       toast.success("Lists have been refreshed");
     },
     onError: (error: Error) => {

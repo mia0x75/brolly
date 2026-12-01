@@ -306,8 +306,17 @@ for (const scenario of [
   { operation: "purge", cached: false },
   { operation: "partial purge", cached: false },
   { operation: "refresh", cached: true },
+  { operation: "clear cache", cached: false },
+  { operation: "clear cache", cached: true },
+  { operation: "reload lists", cached: false },
+  { operation: "reload lists", cached: true },
+  { operation: "failed clear cache", cached: false },
+  { operation: "failed reload lists", cached: true },
 ] as const) {
-  test(`${scenario.operation} replaces an in-flight ${scenario.cached ? "cached" : "first"} statistics response`, async () => {
+  test(`${scenario.operation} ${scenario.operation.startsWith("failed") ? "keeps" : "replaces"} an in-flight ${scenario.cached ? "cached" : "first"} statistics response`, async () => {
+    const failed = scenario.operation.startsWith("failed");
+    const clearsCache = scenario.operation.includes("cache");
+    const reloadsLists = scenario.operation.includes("lists");
     const window = new Window({ url: "https://localhost/" });
     const globals = {
       window,
@@ -422,13 +431,19 @@ for (const scenario of [
         url,
         scenario.operation === "refresh"
           ? "/api/stats/refresh"
-          : "/api/stats/cleanup?months=1",
+          : clearsCache
+            ? "/api/cache/flush"
+            : reloadsLists
+              ? "/api/lists/refresh"
+              : "/api/stats/cleanup?months=1",
       );
       mutationRequests++;
-      totalQueries = 200;
+      if (!failed) totalQueries = 200;
       return Response.json(
         { months: 1, queryLogsDeleted: 1, metricsDeleted: 0 },
-        { status: scenario.operation === "partial purge" ? 500 : 200 },
+        {
+          status: failed || scenario.operation === "partial purge" ? 500 : 200,
+        },
       );
     };
     const waitFor = async (check: () => boolean) => {
@@ -465,12 +480,16 @@ for (const scenario of [
       await waitFor(() => summaryRequests === 1);
       if (scenario.operation === "refresh") {
         await clickButton("Refresh Stats");
+      } else if (clearsCache) {
+        await clickButton("Clear DNS Cache");
+      } else if (reloadsLists) {
+        await clickButton("Reload Lists");
       } else {
         await clickButton("Purge Logs");
         await clickButton("Confirm");
       }
       await waitFor(() => !client.isMutating());
-      assert.equal(totalQueries, 200);
+      assert.equal(totalQueries, failed ? 42 : 200);
       await act(async () => {
         staleSummary.resolve(Response.json(summary));
         for (const query of relatedQueries) query.stale.resolve(42);
@@ -480,18 +499,18 @@ for (const scenario of [
         client.getQueryData<{ summary: { totalQueries: number } }>([
           "stats-snapshot",
         ])?.summary.totalQueries,
-        200,
+        failed ? 42 : 200,
       );
-      assert.match(container.textContent ?? "", /200/);
-      assert.doesNotMatch(container.textContent ?? "", /42/);
-      assert.equal(summaryRequests, 2);
+      assert.match(container.textContent ?? "", failed ? /42/ : /200/);
+      assert.doesNotMatch(container.textContent ?? "", failed ? /200/ : /42/);
+      assert.equal(summaryRequests, failed ? 1 : 2);
       assert.equal(mutationRequests, 1, "maintenance mutations must not retry");
       for (const query of relatedQueries) {
-        assert.equal(client.getQueryData(query.queryKey), 200);
-        assert.equal(query.signal()?.aborted, true);
+        assert.equal(client.getQueryData(query.queryKey), failed ? 42 : 200);
+        assert.equal(query.signal()?.aborted, !failed);
         assert.equal(
           client.getQueryState([query.queryKey[0], "inactive"])?.isInvalidated,
-          true,
+          !failed,
         );
       }
       if (scenario.operation === "refresh" && !scenario.cached) {
