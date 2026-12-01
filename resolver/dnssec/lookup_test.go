@@ -70,8 +70,10 @@ var _ = Describe("Validation that cannot be completed", func() {
 		return Verdict{Result: ValidationResultBogus, EDE: noReachableAuthority, Text: text, NoReply: true}
 	}
 
-	BeforeEach(func(specCtx SpecContext) {
-		ctx = specCtx
+	BeforeEach(func() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(context.Background())
+		DeferCleanup(cancel)
 		c = newRepliedChain()
 		once = map[string]*dns.Msg{}
 		upstream = &mockResolver{ResolveFn: func(ctx context.Context, req *model.Request) (*model.Response, error) {

@@ -122,8 +122,10 @@ var _ = Describe("Lifetime of what validation verified", func() {
 		return out
 	}
 
-	BeforeEach(func(specCtx SpecContext) {
-		ctx = withQueryBudget(specCtx, 30)
+	BeforeEach(func() {
+		live, cancel := context.WithCancel(context.Background())
+		DeferCleanup(cancel)
+		ctx = withQueryBudget(live, 30)
 		c = newRepliedChain()
 		clock = &uniClock{entries: map[string]uniClockEntry{}}
 		v = validator(c.anchors, 10)

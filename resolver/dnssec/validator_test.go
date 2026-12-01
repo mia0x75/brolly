@@ -294,8 +294,10 @@ var _ = Describe("DNSSECValidator", func() {
 		budget       int
 	)
 
-	BeforeEach(func(specCtx SpecContext) {
-		ctx = specCtx
+	BeforeEach(func() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(context.Background())
+		DeferCleanup(cancel)
 		budget = maxZoneKeyVerifications
 
 		// Create trust anchor store with default root anchors
@@ -4359,8 +4361,10 @@ var _ = Describe("Additional Validator Coverage", func() {
 		ctx          context.Context
 	)
 
-	BeforeEach(func(specCtx SpecContext) {
-		ctx = specCtx
+	BeforeEach(func() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(context.Background())
+		DeferCleanup(cancel)
 
 		var err error
 		trustStore, err = NewTrustAnchorStore(nil)

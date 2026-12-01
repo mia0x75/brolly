@@ -16,8 +16,10 @@ var _ = Describe("Local alias validation regressions", func() {
 	var ctx context.Context
 	var mockUpstream *mockResolver
 	var sut *Validator
-	BeforeEach(func(specCtx SpecContext) {
-		ctx = specCtx
+	BeforeEach(func() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(context.Background())
+		DeferCleanup(cancel)
 		mockUpstream = &mockResolver{}
 		logger, _ := log.NewMockLogger()
 		anchors, err := NewTrustAnchorStore(nil)

@@ -17,8 +17,10 @@ var _ = Describe("NSEC validation", func() {
 		ctx        context.Context
 	)
 
-	BeforeEach(func(specCtx SpecContext) {
-		ctx = specCtx
+	BeforeEach(func() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(context.Background())
+		DeferCleanup(cancel)
 
 		var err error
 		trustStore, err = NewTrustAnchorStore(nil)

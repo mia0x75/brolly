@@ -1,10 +1,68 @@
 package dnssec
 
 import (
+	"context"
+	"fmt"
+	"log/slog"
 	"testing"
 
 	"github.com/miekg/dns"
 )
+
+type countedAnswerRecord struct {
+	dns.RR
+
+	visits *int
+}
+
+func (r countedAnswerRecord) Header() *dns.RR_Header {
+	*r.visits++
+
+	return r.RR.Header()
+}
+
+func aliasCycle(count int) []dns.RR {
+	records := make([]dns.RR, count)
+	for i := range records {
+		records[i] = &dns.CNAME{
+			Hdr:    dns.RR_Header{Name: fmt.Sprintf("x%d.example.", i), Rrtype: dns.TypeCNAME, Class: dns.ClassINET},
+			Target: fmt.Sprintf("x%d.example.", (i+1)%count),
+		}
+	}
+
+	return records
+}
+
+func TestAnswerTerminalBoundsRecordVisits(t *testing.T) {
+	t.Parallel()
+	const aliases = 100
+	visits := 0
+	records := append(aliasCycle(aliases), countedAnswerRecord{
+		RR:     &dns.TXT{Hdr: dns.RR_Header{Name: "unrelated.example.", Rrtype: dns.TypeTXT, Class: dns.ClassINET}},
+		visits: &visits,
+	})
+	_, _, err := answerTerminal(t.Context(), records, dns.Question{Name: "x0.example.", Qtype: dns.TypeA, Qclass: dns.ClassINET})
+	if err == nil || visits > 2 {
+		t.Fatalf("cyclic answer error=%v; unrelated record inspected %d times, want at most twice", err, visits)
+	}
+}
+
+func TestAnswerValidationHonorsCancellation(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	visits := 0
+	record := countedAnswerRecord{
+		RR:     &dns.TXT{Hdr: dns.RR_Header{Name: "unrelated.example.", Rrtype: dns.TypeTXT, Class: dns.ClassINET}},
+		visits: &visits,
+	}
+	validator := &Validator{logger: slog.New(slog.DiscardHandler)}
+	verdict := validator.Validate(ctx, &dns.Msg{Answer: append(aliasCycle(2), record)},
+		dns.Question{Name: "x0.example.", Qtype: dns.TypeA, Qclass: dns.ClassINET})
+	if visits != 0 || verdict.Result != ValidationResultBogus {
+		t.Fatalf("cancelled validation inspected %d records and returned %s", visits, verdict.Result)
+	}
+}
 
 func TestAnswerTerminal(t *testing.T) {
 	t.Parallel()
@@ -29,7 +87,8 @@ func TestAnswerTerminal(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			name, complete, valid := answerTerminal(tt.records, dns.Question{Name: "alias.example.", Qtype: tt.qtype, Qclass: dns.ClassINET})
+			name, complete, err := answerTerminal(t.Context(), tt.records, dns.Question{Name: "alias.example.", Qtype: tt.qtype, Qclass: dns.ClassINET})
+			valid := err == nil
 			if name != tt.terminal || complete != tt.complete || valid != tt.valid {
 				t.Fatalf("got (%s, %t, %t), want (%s, %t, %t)", name, complete, valid, tt.terminal, tt.complete, tt.valid)
 			}

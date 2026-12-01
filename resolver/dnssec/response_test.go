@@ -88,8 +88,10 @@ var _ = Describe("Status of a reply", func() {
 
 	const noError, nameError = dns.RcodeSuccess, dns.RcodeNameError
 
-	BeforeEach(func(specCtx SpecContext) {
-		ctx = specCtx
+	BeforeEach(func() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(context.Background())
+		DeferCleanup(cancel)
 		chain = newSignedChain()
 
 		cut := newRR(insecure + " 300 IN NSEC " + child + " NS RRSIG NSEC")

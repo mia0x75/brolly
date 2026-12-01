@@ -362,8 +362,8 @@ func CoversNoRRset(rrs []dns.RR) func(dns.RR) bool {
 // The status comes as a verdict, which says why a reply is Bogus, and for how long each RRset of
 // a Secure reply is authentic (see newVerdict).
 func (v *Validator) responseStatus(ctx context.Context, response *dns.Msg, question dns.Question) Verdict {
-	if _, _, valid := answerTerminal(response.Answer, question); !valid {
-		return newVerdict(ValidationResultBogus, bogus("the answer has a cyclic or conflicting CNAME chain"))
+	if _, _, err := answerTerminal(ctx, response.Answer, question); err != nil {
+		return newVerdict(ValidationResultBogus, err)
 	}
 	chain := followAnswer(response, question)
 
