@@ -8,7 +8,9 @@ Run from the repository root with: make test-release-gating
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
+import tempfile
 import unittest
 
 import yaml
@@ -150,6 +152,85 @@ docker() { printf '%s\\n' "$*"; }
             capture_output=True,
             check=False,
         )
+
+
+class SmokeProcessTest(unittest.TestCase):
+    def run_function(self, name, owned_alive=False, winpid="4242", platform="windows"):
+        source = (ROOT / "scripts/smoke-test.sh").read_text()
+        match = re.search(r"(?ms)^" + name + r"\(\) \{.*?^\}", source)
+        self.assertIsNotNone(match)
+        helper = re.search(r"(?ms)^windows_server_pid\(\) \{.*?^\}", source)
+        with tempfile.TemporaryDirectory() as workdir:
+            owned = Path(workdir) / "owned"
+            owned.mkdir()
+            calls = Path(workdir) / "calls"
+            kills = Path(workdir) / "kills"
+            result = subprocess.run(
+                ["bash", "-c", '''
+set -euo pipefail
+IMAGE=
+SERVER_PID=42
+SERVER_WINPID=
+BIN_NAME=brolly.exe
+CONTAINER_NAME=unused
+cat() {
+  [ "$*" = /proc/42/winpid ] || return 1
+  printf '%s' "$WINPID"
+}
+kill() { printf '%s\\n' "$*" > "$KILLS_FILE"; }
+taskkill() { printf '%s\\n' "$*" > "$CALLS_FILE"; }
+tasklist() {
+  if [[ "$*" == *'PID eq 4242'* ]]; then
+    if [ "$OWNED_ALIVE" = 1 ]; then
+      printf '"brolly.exe","4242","Console","1","1 K"\\n'
+    else
+      printf 'INFO: No tasks are running which match the specified criteria.\\n'
+    fi
+  else
+    printf '"brolly.exe","9999","Console","1","1 K"\\n'
+  fi
+}
+''' + (helper[0] + "\n" if helper else "") + match[0] + "\n" + name],
+                env={
+                    **os.environ, "WORKDIR": str(owned), "CALLS_FILE": str(calls),
+                    "KILLS_FILE": str(kills), "OWNED_ALIVE": "1" if owned_alive else "0",
+                    "WINPID": winpid, "OS": platform,
+                },
+                text=True, capture_output=True, check=False,
+            )
+            return (
+                result,
+                calls.read_text().strip() if calls.exists() else "",
+                kills.read_text().strip() if kills.exists() else "",
+            )
+
+    def test_cleanup_targets_only_the_owned_windows_pid(self):
+        result, calls, kills = self.run_function("cleanup")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls, "//PID 4242 //T //F")
+        self.assertEqual(kills, "")
+
+    def test_same_name_process_does_not_keep_the_owned_instance_alive(self):
+        result, _, _ = self.run_function("server_running")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        result, _, _ = self.run_function("server_running", owned_alive=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_invalid_mapping_never_calls_taskkill(self):
+        for winpid in ("", "0", "-1", "4242 9999", "brolly.exe"):
+            with self.subTest(winpid=winpid):
+                result, calls, kills = self.run_function("cleanup", winpid=winpid)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(calls, "")
+                self.assertEqual(kills, "42")
+                result, _, _ = self.run_function("server_running", winpid=winpid)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+    def test_unix_cleanup_retains_the_owned_pid(self):
+        result, calls, kills = self.run_function("cleanup", platform="unix")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls, "")
+        self.assertEqual(kills, "42")
 
 
 if __name__ == "__main__":

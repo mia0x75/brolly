@@ -55,19 +55,23 @@ DNS_PORT=${SMOKE_DNS_PORT:-15053}
 
 WORKDIR=$(mktemp -d)
 SERVER_PID=""
+SERVER_WINPID=""
 SERVER_LOG="$WORKDIR/server.log"
-BIN_NAME="$(basename "$BIN")"
 CONTAINER_NAME="brolly-smoke-$(basename "$WORKDIR")"
+
+windows_server_pid() {
+  # Native exec can change the Windows PID, so resolve the owned MSYS PID at use time.
+  SERVER_WINPID=$(cat "/proc/$SERVER_PID/winpid" 2>/dev/null) || return 1
+  [[ "$SERVER_WINPID" =~ ^[1-9][0-9]*$ ]]
+}
 
 cleanup() {
   if [ -n "$IMAGE" ]; then
     docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
   fi
   if [ -n "$SERVER_PID" ]; then
-    if [ "$OS" = "windows" ]; then
-      # Git Bash reports an MSYS PID, which is not the PID Windows knows the
-      # process by, so the process is stopped by its image name instead.
-      taskkill //IM "$BIN_NAME" //T //F >/dev/null 2>&1 || true
+    if [ "$OS" = "windows" ] && windows_server_pid; then
+      taskkill //PID "$SERVER_WINPID" //T //F >/dev/null 2>&1 || true
     else
       kill "$SERVER_PID" >/dev/null 2>&1 || true
     fi
@@ -136,11 +140,11 @@ fail() {
   exit 1
 }
 
-# Git Bash cannot use "kill -0" on a native Windows process, and its PID is
-# not the PID Windows uses, so the process list is queried by image name.
+# Git Bash's native process checks require the Windows PID rather than the MSYS PID.
 server_running() {
   if [ "$OS" = "windows" ]; then
-    tasklist //FI "IMAGENAME eq $BIN_NAME" //NH 2>/dev/null | grep -qi "$BIN_NAME"
+    windows_server_pid || return 1
+    tasklist //FI "PID eq $SERVER_WINPID" //FO CSV //NH 2>/dev/null | grep -Fq "\"$SERVER_WINPID\""
   else
     kill -0 "$SERVER_PID" 2>/dev/null
   fi
