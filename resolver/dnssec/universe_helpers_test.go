@@ -1269,6 +1269,14 @@ func (c *uniClock) Get(key string) (*zoneStatus, time.Duration) {
 	return entry.status, max(entry.expires-c.now, 0)
 }
 
+func (c *uniClock) GetContext(ctx context.Context, key string) (*zoneStatus, time.Duration) {
+	if ctx.Err() != nil {
+		return nil, 0
+	}
+
+	return c.Get(key)
+}
+
 func (c *uniClock) TotalCount() int { return len(c.entries) }
 
 func (c *uniClock) Clear() { clear(c.entries) }

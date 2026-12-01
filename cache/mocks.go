@@ -5,6 +5,7 @@
 package cache
 
 import (
+	"context"
 	"time"
 
 	mock "github.com/stretchr/testify/mock"
@@ -128,6 +129,74 @@ func (_c *MockExpiringCache_Get_Call[T]) Return(val *T, expiration time.Duration
 }
 
 func (_c *MockExpiringCache_Get_Call[T]) RunAndReturn(run func(key string) (*T, time.Duration)) *MockExpiringCache_Get_Call[T] {
+	_c.Call.Return(run)
+	return _c
+}
+
+// GetContext provides a mock function for the type MockExpiringCache
+func (_mock *MockExpiringCache[T]) GetContext(ctx context.Context, key string) (*T, time.Duration) {
+	ret := _mock.Called(ctx, key)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetContext")
+	}
+
+	var r0 *T
+	var r1 time.Duration
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) (*T, time.Duration)); ok {
+		return returnFunc(ctx, key)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) *T); ok {
+		r0 = returnFunc(ctx, key)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*T)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string) time.Duration); ok {
+		r1 = returnFunc(ctx, key)
+	} else {
+		r1 = ret.Get(1).(time.Duration)
+	}
+	return r0, r1
+}
+
+// MockExpiringCache_GetContext_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetContext'
+type MockExpiringCache_GetContext_Call[T any] struct {
+	*mock.Call
+}
+
+// GetContext is a helper method to define mock.On call
+//   - ctx context.Context
+//   - key string
+func (_e *MockExpiringCache_Expecter[T]) GetContext(ctx interface{}, key interface{}) *MockExpiringCache_GetContext_Call[T] {
+	return &MockExpiringCache_GetContext_Call[T]{Call: _e.mock.On("GetContext", ctx, key)}
+}
+
+func (_c *MockExpiringCache_GetContext_Call[T]) Run(run func(ctx context.Context, key string)) *MockExpiringCache_GetContext_Call[T] {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExpiringCache_GetContext_Call[T]) Return(val *T, expiration time.Duration) *MockExpiringCache_GetContext_Call[T] {
+	_c.Call.Return(val, expiration)
+	return _c
+}
+
+func (_c *MockExpiringCache_GetContext_Call[T]) RunAndReturn(run func(ctx context.Context, key string) (*T, time.Duration)) *MockExpiringCache_GetContext_Call[T] {
 	_c.Call.Return(run)
 	return _c
 }

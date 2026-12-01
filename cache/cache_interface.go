@@ -1,6 +1,9 @@
 package cache
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 type ExpiringCache[T any] interface {
 	// Put adds the value to the cache unter the passed key with expiration. If expiration <=0, entry will NOT be cached
@@ -8,6 +11,7 @@ type ExpiringCache[T any] interface {
 
 	// Get returns the value of cached entry with remained TTL. If entry is not cached, returns nil
 	Get(key string) (val *T, expiration time.Duration)
+	GetContext(ctx context.Context, key string) (val *T, expiration time.Duration)
 
 	// TotalCount returns the total count of valid (not expired) elements
 	TotalCount() int

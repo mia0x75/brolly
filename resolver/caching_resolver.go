@@ -193,6 +193,9 @@ func (r *CachingResolver) Resolve(ctx context.Context, request *model.Request) (
 		if !request.AskedAgain {
 			val, ttl = r.getFromCache(ctx, logger, cacheKey, domain)
 		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 
 		if val != nil {
 			if logger.Enabled(ctx, slog.LevelDebug) {
@@ -260,7 +263,7 @@ func (r *CachingResolver) getFromCache(
 	logger *slog.Logger,
 	key, domain string,
 ) (*dns.Msg, time.Duration) {
-	val, ttl := r.resultCache.Get(key)
+	val, ttl := r.resultCache.GetContext(ctx, key)
 	if val == nil || ttl <= 0 {
 		return nil, 0
 	}

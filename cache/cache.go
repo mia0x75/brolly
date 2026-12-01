@@ -10,6 +10,8 @@ import (
 	"golang.org/x/sync/singleflight"
 )
 
+const prefetchReloadTimeout = 30 * time.Second
+
 // Options configures an in-memory expiring cache.
 type Options struct {
 	// CleanupInterval controls expiration sweeps (default: one second).
@@ -154,6 +156,14 @@ func (c *ttlCache[T]) Stop() {
 	}
 }
 
+func (c *ttlCache[T]) GetContext(ctx context.Context, key string) (*T, time.Duration) {
+	if ctx.Err() != nil {
+		return nil, 0
+	}
+
+	return c.Get(key)
+}
+
 func (c *ttlCache[T]) Put(key string, val *T, expiration time.Duration) {
 	if expiration <= 0 || val == nil {
 		return
@@ -249,6 +259,7 @@ func NewPrefetchingCache[T any](
 
 	pc.counts = ttlcache.New(countOpts...)
 	countsCtx, cancel := context.WithCancel(ctx)
+	pc.ctx = countsCtx
 	pc.countsCleanupCancel = cancel
 	pc.countsCleanupDone = make(chan struct{})
 	go func() {
@@ -273,6 +284,13 @@ func NewPrefetchingCache[T any](
 
 // Get counts the lookup, serves a hit or prefetches a hot expired entry.
 func (c *prefetchingCache[T]) Get(key string) (*T, time.Duration) {
+	return c.GetContext(c.ctx, key)
+}
+
+func (c *prefetchingCache[T]) GetContext(ctx context.Context, key string) (*T, time.Duration) {
+	if ctx.Err() != nil {
+		return nil, 0
+	}
 	// A key is only eligible for prefetching once it has been seen before: the
 	// first lookup of a new key must go through the caller's normal resolution
 	// path, not the loader.
@@ -299,12 +317,36 @@ func (c *prefetchingCache[T]) Get(key string) (*T, time.Duration) {
 		return nil, 0
 	}
 
-	result, err, _ := c.reloadGroup.Do(key, func() (any, error) {
+	result := c.reload(ctx, key)
+	select {
+	case <-ctx.Done():
+		return nil, 0
+	case reloaded := <-result:
+		if ctx.Err() != nil {
+			return nil, 0
+		}
+
+		return copyPrefetchResult[T](reloaded.Val, reloaded.Err)
+	}
+}
+
+func (c *prefetchingCache[T]) reload(ctx context.Context, key string) <-chan singleflight.Result {
+	return c.reloadGroup.DoChan(key, func() (any, error) {
 		if val, expiresAt := c.getEntry(key); val != nil {
 			return prefetchResult[T]{value: val, expiresAt: expiresAt}, nil
 		}
 
-		val, ttl := c.reloadFn(c.ctx, key)
+		// Shared work outlives a single waiter, but never the cache lifetime or this deadline.
+		reloadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), prefetchReloadTimeout)
+		defer cancel()
+		go func() {
+			select {
+			case <-c.ctx.Done():
+				cancel()
+			case <-reloadCtx.Done():
+			}
+		}()
+		val, ttl := c.reloadFn(reloadCtx, key)
 		if val == nil || ttl <= 0 {
 			return prefetchResult[T]{}, nil
 		}
@@ -324,8 +366,6 @@ func (c *prefetchingCache[T]) Get(key string) (*T, time.Duration) {
 
 		return prefetchResult[T]{value: val, expiresAt: expiresAt}, nil
 	})
-
-	return copyPrefetchResult[T](result, err)
 }
 
 func (c *prefetchingCache[T]) getEntry(key string) (*T, time.Time) {

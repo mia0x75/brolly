@@ -76,7 +76,7 @@ func TestCachingResolverDoesNotInsertZeroNegativeTTL(t *testing.T) {
 			g.Expect(calls).To(Equal(2))
 			g.Expect(resolver.EntryCount()).To(BeZero())
 			storage := cache.NewMockExpiringCache[[]byte](t)
-			storage.On("Get", mock.Anything).Return((*[]byte)(nil), time.Duration(0)).Once()
+			storage.On("GetContext", mock.Anything, mock.Anything).Return((*[]byte)(nil), time.Duration(0)).Once()
 			storage.On("Put", mock.Anything, mock.Anything, mock.Anything).Maybe()
 			resolver.resultCache = storage
 			_, err := chain.Resolve(t.Context(), newRequest("host.example.", A))
@@ -377,13 +377,13 @@ var _ = Describe("CachingResolver", func() {
 				mockAnswer.Rcode = rcode
 				mockAnswer.Answer = nil
 				sut.resultCache = cacheMock
-				cacheMock.On("Get", mock.Anything).Return((*[]byte)(nil), time.Duration(0)).Once()
+				cacheMock.On("GetContext", mock.Anything, mock.Anything).Return((*[]byte)(nil), time.Duration(0)).Once()
 				var packed *[]byte
 				cacheMock.On("Put", mock.Anything, mock.Anything, 10*time.Second).Run(func(args mock.Arguments) {
 					packed = args.Get(1).(*[]byte)
 				}).Once()
 				Expect(sut.Resolve(ctx, newRequest("example.com.", A))).To(HaveResponseType(ResponseTypeRESOLVED))
-				cacheMock.On("Get", mock.Anything).Return(packed, 4*time.Second).Once()
+				cacheMock.On("GetContext", mock.Anything, mock.Anything).Return(packed, 4*time.Second).Once()
 				hit, err := sut.Resolve(ctx, newRequest("example.com.", A))
 				Expect(err).To(Succeed())
 				Expect(hit.RType).To(Equal(ResponseTypeCACHED))
@@ -395,7 +395,7 @@ var _ = Describe("CachingResolver", func() {
 			It("does not store or prefetch an entry with an expired proof", func() {
 				sig.Expiration = 1
 				sut.resultCache = cacheMock
-				cacheMock.On("Get", mock.Anything).Return((*[]byte)(nil), time.Duration(0)).Once()
+				cacheMock.On("GetContext", mock.Anything, mock.Anything).Return((*[]byte)(nil), time.Duration(0)).Once()
 				Expect(sut.Resolve(ctx, newRequest("example.com.", A))).To(HaveResponseType(ResponseTypeRESOLVED))
 				packed, ttl := sut.reloadCacheEntry(ctx, util.GenerateCacheKey(A, "example.com"))
 				Expect(packed).To(BeNil())
@@ -407,7 +407,7 @@ var _ = Describe("CachingResolver", func() {
 				mockAnswer.Answer = nil
 				sig.Hdr.Ttl, sig.OrigTtl = 3600, 3600
 				sut.resultCache = cacheMock
-				cacheMock.On("Get", mock.Anything).Return((*[]byte)(nil), time.Duration(0)).Once()
+				cacheMock.On("GetContext", mock.Anything, mock.Anything).Return((*[]byte)(nil), time.Duration(0)).Once()
 				cacheMock.On("Put", mock.Anything, mock.Anything, time.Minute).Once()
 				Expect(sut.Resolve(ctx, newRequest("example.com.", A))).To(HaveResponseType(ResponseTypeRESOLVED))
 			}, Entry("NXDOMAIN", dns.RcodeNameError), Entry("NODATA", dns.RcodeSuccess))
@@ -426,7 +426,7 @@ var _ = Describe("CachingResolver", func() {
 			})
 			JustBeforeEach(func() {
 				sut.resultCache = cacheMock
-				cacheMock.On("Get", mock.Anything).Return((*[]byte)(nil), time.Duration(0)).Once()
+				cacheMock.On("GetContext", mock.Anything, mock.Anything).Return((*[]byte)(nil), time.Duration(0)).Once()
 			})
 
 			It("stores the entry no longer than the maximum caching time", func() {
@@ -794,7 +794,7 @@ var _ = Describe("CachingResolver", func() {
 						Expect(err).Should(Succeed())
 						sut.resultCache = cacheMock
 						for _, remaining := range []time.Duration{0, -time.Second} {
-							cacheMock.On("Get", mock.Anything).Return(&packed, remaining).Once()
+							cacheMock.On("GetContext", mock.Anything, mock.Anything).Return(&packed, remaining).Once()
 							cacheMock.On("Put", mock.Anything, mock.Anything, time.Second).Once()
 							Expect(sut.Resolve(ctx, newRequest("example.com.", A))).
 								Should(HaveResponseType(ResponseTypeRESOLVED))
@@ -1325,7 +1325,7 @@ var _ = Describe("CachingResolver", func() {
 			request = newRequest(domain, A)
 			sut, _ = NewCachingResolver(ctx, sutConfig, config.DNSSEC{})
 			m.ResponseFn = func(*dns.Msg) *dns.Msg { return mockAnswer }
-			cacheMock.On("Get", mock.Anything).Maybe().Return((*[]byte)(nil), 10*time.Second)
+			cacheMock.On("GetContext", mock.Anything, mock.Anything).Maybe().Return((*[]byte)(nil), 10*time.Second)
 			cacheMock.On("Put", mock.Anything, mock.Anything, mock.Anything).Maybe().Return()
 			sut.Next(m)
 			sut.resultCache = cacheMock
