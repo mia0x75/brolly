@@ -508,17 +508,7 @@ func handleSearchDomains(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	granularity, start, end := topEntityBounds(r.Context(), time.Now(), window)
-
-	entities, err := storage.GetEntitySuggestions(
-		r.Context(),
-		storage.DimensionDomain,
-		granularity,
-		start,
-		end,
-		query,
-		limit,
-	)
+	entities, err := searchEntitySuggestions(r.Context(), storage.DimensionDomain, window, query, limit)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, fmt.Sprintf("can't read domain metrics: %v", err))
 
@@ -549,17 +539,7 @@ func handleSearchClients(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	granularity, start, end := topEntityBounds(r.Context(), time.Now(), window)
-
-	entities, err := storage.GetEntitySuggestions(
-		r.Context(),
-		storage.DimensionClient,
-		granularity,
-		start,
-		end,
-		query,
-		limit,
-	)
+	entities, err := searchEntitySuggestions(r.Context(), storage.DimensionClient, window, query, limit)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, fmt.Sprintf("can't read client metrics: %v", err))
 
@@ -576,6 +556,21 @@ func handleSearchClients(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, result)
+}
+
+func searchEntitySuggestions(
+	ctx context.Context, dimension, window, query string, limit int,
+) ([]storage.EntityMetric, error) {
+	var entities []storage.EntityMetric
+	err := storage.WithWindowRollupUpdateContext(ctx, func() error {
+		granularity, start, end := topEntityBounds(ctx, time.Now(), window)
+		var err error
+		entities, err = storage.GetEntitySuggestions(ctx, dimension, granularity, start, end, query, limit)
+
+		return err
+	})
+
+	return entities, err
 }
 
 func windowFromRequest(r *http.Request) string {
