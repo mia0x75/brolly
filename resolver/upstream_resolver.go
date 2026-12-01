@@ -722,7 +722,11 @@ func (r *UpstreamResolver) Resolve(ctx context.Context, request *model.Request) 
 		retry.DelayType(retry.FixedDelay),
 		retry.Delay(1*time.Millisecond),
 		retry.LastErrorOnly(true),
-		retry.RetryIf(isTimeout),
+		retry.RetryIf(func(err error) bool {
+			var networkError *net.OpError
+
+			return isTimeout(err) || errors.As(err, &networkError)
+		}),
 		retry.OnRetry(func(n uint, err error) {
 			if logger.Enabled(ctx, slog.LevelDebug) {
 				logger.LogAttrs(ctx, slog.LevelDebug, fmt.Sprintf("%s, retrying...", err),
