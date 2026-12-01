@@ -21,8 +21,9 @@ const (
 	WellKnownDNS64Prefix = "64:ff9b::/96"
 
 	// DNS constants
-	edns0BufferSize = 4096 // RFC 6891 standard EDNS0 buffer size
-	ipv6Length      = 16
+	edns0BufferSize  = 4096 // RFC 6891 standard EDNS0 buffer size
+	ipv6Length       = 16
+	dns64FallbackTTL = 600
 
 	// RFC 6052 prefix lengths (bits)
 	prefixLen96 = 96
@@ -304,7 +305,8 @@ func (r *DNS64Resolver) synthesizeFromA(
 	}
 
 	// Synthesize AAAA records
-	synthesizedAAAA := r.synthesizeAAAARecords(ctx, aRecords, cnameRecords, dnameRecords, logger)
+	synthesizedAAAA := r.synthesizeAAAARecords(ctx, aRecords, cnameRecords, dnameRecords,
+		dns64NegativeTTL(aaaaResponse.Res), logger)
 
 	// Build response
 	syntheticResponse := new(dns.Msg)
@@ -394,10 +396,11 @@ func (r *DNS64Resolver) synthesizeAAAARecords(
 	aRecords []*dns.A,
 	cnameRecords []*dns.CNAME,
 	dnameRecords []*dns.DNAME,
+	negativeTTL uint32,
 	logger *slog.Logger,
 ) []*dns.AAAA {
 	// Calculate minimum TTL across ALL records in the resolution chain for cache coherency
-	minTTL := calculateMinimumTTL(ctx, aRecords, cnameRecords, dnameRecords, logger)
+	minTTL := min(negativeTTL, calculateMinimumTTL(ctx, aRecords, cnameRecords, dnameRecords, logger))
 
 	// Synthesize AAAA records
 	var aaaaRecords []*dns.AAAA
@@ -440,6 +443,23 @@ func (r *DNS64Resolver) synthesizeAAAARecords(
 	}
 
 	return aaaaRecords
+}
+
+func dns64NegativeTTL(response *dns.Msg) uint32 {
+	minTTL := uint32(math.MaxUint32)
+	found := false
+	for _, rr := range response.Ns {
+		if soa, ok := rr.(*dns.SOA); ok && soa.Hdr.Class == dns.ClassINET {
+			minTTL = min(minTTL, soa.Hdr.Ttl)
+			found = true
+		}
+	}
+	if !found {
+		// RFC 6147 bounds synthesis without a negative SOA to ten minutes.
+		return dns64FallbackTTL
+	}
+
+	return minTTL
 }
 
 // embedIPv4InIPv6 embeds an IPv4 address into an IPv6 prefix per RFC 6052

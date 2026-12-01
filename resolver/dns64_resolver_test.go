@@ -1198,9 +1198,8 @@ var _ = Describe("DNS64Resolver", func() {
 				Expect(err).Should(Succeed())
 				Expect(resp.RType).Should(Equal(model.ResponseTypeSYNTHESIZED))
 
-				// Verify synthesized AAAA has proper TTL (should match A record TTL)
 				aaaa := resp.Res.Answer[0].(*dns.AAAA)
-				Expect(aaaa.Hdr.Ttl).Should(Equal(uint32(1800)))
+				Expect(aaaa.Hdr.Ttl).Should(Equal(uint32(600)))
 
 				// Verify response is cacheable (has positive TTL)
 				Expect(aaaa.Hdr.Ttl).Should(BeNumerically(">", 0))
