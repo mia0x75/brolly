@@ -36,5 +36,15 @@
     regular-font="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif"
     mono-font="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, monospace"
   ></rapi-doc>
+  <script id="brolly-api-csrf">
+    document.addEventListener('before-try', (event) => {
+      const request = event.detail.request;
+      if (location.origin !== 'null' &&
+          new URL(request.url, location.href).origin === location.origin &&
+          !['GET', 'HEAD', 'OPTIONS'].includes(request.method.toUpperCase())) {
+        request.headers.set('X-Brolly-CSRF', '1');
+      }
+    });
+  </script>
 </body>
 </html>
