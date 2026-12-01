@@ -75,13 +75,15 @@ export interface StatsSnapshotSummary {
   avgResponseMs: number;
   cacheHitRate: number;
   cacheEntries: number;
-  denylistGroups: number;
-  listedDomains: number;
-  allowlistDomains: number;
 }
 
 export interface StatsSnapshot {
   summary: StatsSnapshotSummary;
+  lists: {
+    denylistGroups: number;
+    listedDomains: number;
+    allowlistDomains: number;
+  } | null;
 }
 
 export interface BlockingStatus {

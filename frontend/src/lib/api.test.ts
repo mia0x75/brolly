@@ -120,11 +120,32 @@ test("summary cards do not depend on top-list endpoints", async () => {
     const snapshot = await fetchStatsSnapshot();
     assert.equal(snapshot.summary.totalQueries, 42);
     assert.equal(snapshot.summary.cacheHitRate, 50);
-    assert.equal(snapshot.summary.listedDomains, 12);
+    assert.equal(snapshot.lists?.listedDomains, 12);
     assert.deepEqual(requests.sort(), [
       "/api/stats/lists",
       "/api/stats/summary",
     ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("unavailable list statistics keep the summary without inventing zeros", async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    for (const networkFailure of [false, true]) {
+      globalThis.fetch = async (input) => {
+        if (String(input) === "/api/stats/summary") {
+          return Response.json({ totalQueries: 42, cacheHitRate: 0.5 });
+        }
+        if (networkFailure) throw new Error("MOCK_NETWORK_FAILURE");
+        return Response.json({ error: "unavailable" }, { status: 503 });
+      };
+      const snapshot = await fetchStatsSnapshot();
+      assert.equal(snapshot.summary.totalQueries, 42);
+      assert.equal(snapshot.summary.cacheHitRate, 50);
+      assert.equal(snapshot.lists, null);
+    }
   } finally {
     globalThis.fetch = originalFetch;
   }

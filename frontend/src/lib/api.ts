@@ -76,11 +76,7 @@ async function fetchSfsDbSnapshot(): Promise<StatsSnapshot> {
       denylistGroups: number;
       listedDomains: number;
       allowlistDomains: number;
-    }>("/api/stats/lists").catch(() => ({
-      denylistGroups: 0,
-      listedDomains: 0,
-      allowlistDomains: 0,
-    })),
+    }>("/api/stats/lists").catch(() => null),
   ]);
 
   return {
@@ -94,10 +90,8 @@ async function fetchSfsDbSnapshot(): Promise<StatsSnapshot> {
       // The Go API reports cacheHitRate as a fraction; the UI shows a percent.
       cacheHitRate: summary.cacheHitRate * 100,
       cacheEntries: summary.cacheEntries,
-      denylistGroups: listed.denylistGroups,
-      listedDomains: listed.listedDomains,
-      allowlistDomains: listed.allowlistDomains,
     },
+    lists: listed,
   };
 }
 

@@ -12,6 +12,7 @@ export function StatisticsOverview() {
     queryFn: fetchStatsSnapshot,
   });
   const overview = snapshot?.summary;
+  const listed = snapshot?.lists;
 
   if (!isLoading && !overview) {
     return null;
@@ -66,14 +67,14 @@ export function StatisticsOverview() {
       />
       <StatCard
         title="Listed Domains"
-        value={overview?.listedDomains ?? 0}
+        value={listed?.listedDomains ?? "Unavailable"}
         icon={List}
         isLoading={isLoading}
         tooltip="Total domains in blocklists"
         detail={
-          overview
-            ? `${overview.denylistGroups} deny groups · ${formatCount(overview.allowlistDomains)} allowlisted`
-            : "0 deny groups · 0 allowlisted"
+          listed
+            ? `${listed.denylistGroups} deny groups · ${formatCount(listed.allowlistDomains)} allowlisted`
+            : "List statistics are unavailable."
         }
       />
     </div>
