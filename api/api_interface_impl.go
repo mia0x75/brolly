@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -65,7 +66,19 @@ type StatsProvider interface {
 func RegisterOpenAPIEndpoints(router chi.Router, impl StrictServerInterface) {
 	middleware := []StrictMiddlewareFunc{ctxWithHTTPRequestMiddleware}
 
-	HandlerFromMuxWithBaseURL(NewStrictHandler(impl, middleware), router, "/api")
+	HandlerFromMuxWithBaseURL(NewStrictHandler(impl, middleware), router.With(validateRawQuery), "/api")
+}
+
+func validateRawQuery(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// URL.Query drops malformed entries, which could turn a limited action into an unrestricted one.
+		if _, err := url.ParseQuery(r.URL.RawQuery); err != nil {
+			http.Error(w, "Invalid query parameters", http.StatusBadRequest)
+
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func ctxWithHTTPRequestMiddleware(handler StrictHandlerFunc, operationID string) StrictHandlerFunc {
