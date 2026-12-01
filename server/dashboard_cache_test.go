@@ -52,7 +52,7 @@ func TestTopSnapshotReadsOneDatabaseSnapshot(t *testing.T) {
 	}()
 	defer func() { close(stop); require.NoError(t, <-result) }()
 	for range 200 {
-		snapshot, err := buildTopSnapshotAt(now, storage.DimensionDomain, windowOneHour)
+		snapshot, err := buildTopSnapshotAt(t.Context(), now, storage.DimensionDomain, windowOneHour)
 		require.NoError(t, err)
 		require.Len(t, snapshot.All, 1)
 		require.Equal(t, snapshot.Total, snapshot.All[0].Count)
@@ -111,7 +111,7 @@ func TestTop24HourWindowMatchesTrendMinuteWindow(t *testing.T) {
 	require.Equal(t, storage.GranularityMinute, granularity)
 	require.Equal(t, chartStart.Unix(), start)
 	require.Equal(t, now.Truncate(time.Minute).Unix(), end)
-	snapshot, err := buildTopSnapshotAt(now, storage.DimensionDomain, window24Hours)
+	snapshot, err := buildTopSnapshotAt(t.Context(), now, storage.DimensionDomain, window24Hours)
 	require.NoError(t, err)
 	require.Equal(t, uint64(3), snapshot.Total)
 	require.Len(t, snapshot.All, 1)

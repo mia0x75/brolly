@@ -404,7 +404,7 @@ func handleTopEntities[T topEntry](w http.ResponseWriter, r *http.Request, dimen
 	limit := clampTopLimit(queryInt(r, "limit", topSnapshotCap))
 	blocked := queryString(r, "blocked") == blockedFilterTrue
 
-	snapshot, err := dashboardCache.getTop(dimension, window)
+	snapshot, err := dashboardCache.getTop(r.Context(), dimension, window)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, fmt.Sprintf("can't read top %s: %v", label, err))
 
@@ -508,7 +508,7 @@ func handleSearchDomains(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	granularity, start, end := topEntityBounds(time.Now(), window)
+	granularity, start, end := topEntityBounds(r.Context(), time.Now(), window)
 
 	entities, err := storage.GetEntitySuggestions(
 		r.Context(),
@@ -549,7 +549,7 @@ func handleSearchClients(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	granularity, start, end := topEntityBounds(time.Now(), window)
+	granularity, start, end := topEntityBounds(r.Context(), time.Now(), window)
 
 	entities, err := storage.GetEntitySuggestions(
 		r.Context(),

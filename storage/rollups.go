@@ -111,6 +111,10 @@ func WindowRollupsCurrent(now time.Time) bool {
 	return windowRollupsCurrent(context.Background(), now, false)
 }
 
+func WindowRollupsCurrentContext(ctx context.Context, now time.Time) bool {
+	return windowRollupsCurrent(ctx, now, false)
+}
+
 func windowRollupsCurrent(ctx context.Context, now time.Time, requireComplete bool) bool {
 	conn, err := getDB()
 	if err != nil {

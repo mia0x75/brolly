@@ -117,10 +117,13 @@ func (c *dashboardSnapshotCache) getSummary(ctx context.Context) (storage.Global
 // refreshes it, so a slow 30-day rebuild never stalls the dashboard. A cold
 // window (no snapshot yet) is built synchronously, and concurrent callers wait
 // for that first build instead of starting their own.
-func (c *dashboardSnapshotCache) getTop(dimension, window string) (*topWindowSnapshot, error) {
+func (c *dashboardSnapshotCache) getTop(ctx context.Context, dimension, window string) (*topWindowSnapshot, error) {
 	cache, key := c.topCache(dimension), dimension+":"+window
 
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		c.mu.Lock()
 
 		snapshot, ok := cache[window]
@@ -137,7 +140,11 @@ func (c *dashboardSnapshotCache) getTop(dimension, window string) (*topWindowSna
 				return snapshot, nil
 			}
 
-			<-wait
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-wait:
+			}
 
 			continue
 		}
@@ -148,23 +155,28 @@ func (c *dashboardSnapshotCache) getTop(dimension, window string) (*topWindowSna
 
 		c.mu.Unlock()
 
+		var built *topWindowSnapshot
+		var buildErr error
+		go func() {
+			defer c.finishBuild(key, done)
+			// A shared rebuild survives one request, with a deadline for storage work.
+			buildCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), snapshotTTL)
+			defer cancel()
+			built, buildErr = c.buildTop(buildCtx, dimension, window, cache, generation)
+		}()
 		if ok {
-			go func() {
-				defer c.finishBuild(key, done)
-				_, _ = c.buildTop(dimension, window, cache, generation)
-			}()
-
 			return snapshot, nil
 		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-done:
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 
-		snapshot, err := c.buildTop(dimension, window, cache, generation)
-		c.finishBuild(key, done)
-
-		if err != nil {
-			return nil, err
+			return built, buildErr
 		}
-
-		return snapshot, nil
 	}
 }
 
@@ -178,10 +190,11 @@ func (c *dashboardSnapshotCache) topCache(dimension string) map[string]*topWindo
 
 // buildTop rebuilds one snapshot and stores it in the cache.
 func (c *dashboardSnapshotCache) buildTop(
+	ctx context.Context,
 	dimension, window string, cache map[string]*topWindowSnapshot,
 	generation uint64,
 ) (*topWindowSnapshot, error) {
-	snapshot, err := buildTopSnapshot(dimension, window)
+	snapshot, err := buildTopSnapshot(ctx, dimension, window)
 	if err != nil {
 		return nil, err
 	}
@@ -208,20 +221,20 @@ func (c *dashboardSnapshotCache) finishBuild(key string, done chan struct{}) {
 	close(done)
 }
 
-func buildTopSnapshot(dimension, window string) (*topWindowSnapshot, error) {
-	return buildTopSnapshotAt(time.Now(), dimension, window)
+func buildTopSnapshot(ctx context.Context, dimension, window string) (*topWindowSnapshot, error) {
+	return buildTopSnapshotAt(ctx, time.Now(), dimension, window)
 }
 
 // buildTopSnapshotAt builds one snapshot from a single timestamp so the ranked
 // entities and the denominator always cover the same window.
-func buildTopSnapshotAt(now time.Time, dimension, window string) (*topWindowSnapshot, error) {
-	entityGranularity, entityStart, entityEnd := topEntityBounds(now, window)
+func buildTopSnapshotAt(ctx context.Context, now time.Time, dimension, window string) (*topWindowSnapshot, error) {
+	entityGranularity, entityStart, entityEnd := topEntityBounds(ctx, now, window)
 
 	// The percentages always use the complete window as the denominator, even
 	// when the entities themselves come from the trailing rollup.
 	totalGranularity, totalStart, totalEnd := topWindowBounds(now, window)
 
-	entities, global, err := storage.GetTopEntitiesWithTotals(context.Background(), dimension,
+	entities, global, err := storage.GetTopEntitiesWithTotals(ctx, dimension,
 		storage.MetricRange{Granularity: entityGranularity, Start: entityStart, End: entityEnd},
 		storage.MetricRange{Granularity: totalGranularity, Start: totalStart, End: totalEnd})
 	if err != nil {
@@ -341,7 +354,7 @@ func dailyWindowBounds(now time.Time, days int) (granularity string, start, end 
 // every day bucket. The rollups are only read while their watermarks still
 // cover the window ending at now; after midnight the day buckets stay
 // authoritative until maintenance catches up.
-func topEntityBounds(now time.Time, window string) (granularity string, start, end int64) {
+func topEntityBounds(ctx context.Context, now time.Time, window string) (granularity string, start, end int64) {
 	var rollupGranularity string
 
 	switch window {
@@ -353,7 +366,7 @@ func topEntityBounds(now time.Time, window string) (granularity string, start, e
 		return topWindowBounds(now, window)
 	}
 
-	if !storage.WindowRollupsReady() || !storage.WindowRollupsCurrent(now) {
+	if !storage.WindowRollupsReady() || !storage.WindowRollupsCurrentContext(ctx, now) {
 		return topWindowBounds(now, window)
 	}
 

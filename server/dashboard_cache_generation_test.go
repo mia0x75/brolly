@@ -55,18 +55,18 @@ func testDashboardTopInvalidation(t *testing.T, dimension string, warm bool) {
 	if warm {
 		stale := &topWindowSnapshot{Total: 1, Expires: time.Now().Add(-time.Second)}
 		dashboardCache.topCache(dimension)[windowOneHour] = stale
-		got, err := dashboardCache.getTop(dimension, windowOneHour)
+		got, err := dashboardCache.getTop(t.Context(), dimension, windowOneHour)
 		require.NoError(t, err)
 		require.Same(t, stale, got)
 	} else {
 		go func() {
 			defer close(oldFinished)
-			_, _ = dashboardCache.getTop(dimension, windowOneHour)
+			_, _ = dashboardCache.getTop(t.Context(), dimension, windowOneHour)
 		}()
 	}
 	waitDashboardBuild(t, started)
 	if warm {
-		snapshot, err := dashboardCache.getTop(dimension, windowOneHour)
+		snapshot, err := dashboardCache.getTop(t.Context(), dimension, windowOneHour)
 		require.NoError(t, err)
 		require.Equal(t, uint64(1), snapshot.Total)
 	}
@@ -83,7 +83,7 @@ func testDashboardTopInvalidation(t *testing.T, dimension string, warm bool) {
 	}
 	fresh := make(chan result, 1)
 	go func() {
-		snapshot, buildErr := dashboardCache.getTop(dimension, windowOneHour)
+		snapshot, buildErr := dashboardCache.getTop(t.Context(), dimension, windowOneHour)
 		fresh <- result{snapshot, buildErr}
 	}()
 	release()
@@ -100,7 +100,7 @@ func testDashboardTopInvalidation(t *testing.T, dimension string, warm bool) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("fresh top request did not finish")
 	}
-	snapshot, err := dashboardCache.getTop(dimension, windowOneHour)
+	snapshot, err := dashboardCache.getTop(t.Context(), dimension, windowOneHour)
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), snapshot.Total)
 }

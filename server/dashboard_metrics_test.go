@@ -138,7 +138,7 @@ WHEN NEW.dimension = 'meta' BEGIN SELECT RAISE(ABORT, 'maintenance failed'); END
 	seedDayDomain(t, storage.DayBucket(now), "maintenance-failure.test", 2)
 	for _, window := range []string{window7Days, window30Days} {
 		t.Run(window, func(t *testing.T) {
-			snapshot, err := buildTopSnapshotAt(now, storage.DimensionDomain, window)
+			snapshot, err := buildTopSnapshotAt(t.Context(), now, storage.DimensionDomain, window)
 			require.NoError(t, err)
 			var count uint64
 			for _, entity := range snapshot.All {
@@ -294,7 +294,7 @@ func testDashboardStaleWindowRollups(t *testing.T, _ dashboardFixture) {
 	seedDayDomain(t, storage.DayBucket(tomorrow), "day-only.test", 9)
 
 	for _, window := range []string{window7Days, window30Days} {
-		snapshot, err := buildTopSnapshotAt(tomorrow, storage.DimensionDomain, window)
+		snapshot, err := buildTopSnapshotAt(t.Context(), tomorrow, storage.DimensionDomain, window)
 		if err != nil {
 			t.Fatalf("buildTopSnapshotAt(%s): %v", window, err)
 		}
