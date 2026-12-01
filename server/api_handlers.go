@@ -2,6 +2,7 @@ package server
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -167,8 +168,8 @@ func queryString(r *http.Request, key string) string {
 
 // handleStatsSummary serves GET /api/stats/summary. Totals are all-time,
 // cumulative counters read from the global all_time metric bucket.
-func handleStatsSummary(w http.ResponseWriter, _ *http.Request, cacheEntryCount func() int) {
-	stats, err := dashboardCache.getSummary()
+func handleStatsSummary(w http.ResponseWriter, r *http.Request, cacheEntryCount func() int) {
+	stats, err := dashboardCache.getSummary(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, fmt.Sprintf("can't read metrics: %v", err))
 
@@ -280,7 +281,7 @@ func handleHourlyTrend(w http.ResponseWriter, r *http.Request) {
 		entity = client
 	}
 
-	entries, err := buildTrend(dimension, entity, trendSpecFor(window))
+	entries, err := buildTrend(r.Context(), dimension, entity, trendSpecFor(window))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, fmt.Sprintf("can't read trend metrics: %v", err))
 
@@ -290,7 +291,7 @@ func handleHourlyTrend(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, entries)
 }
 
-func buildTrend(dimension, entity string, spec trendSpec) ([]TrendEntry, error) {
+func buildTrend(ctx context.Context, dimension, entity string, spec trendSpec) ([]TrendEntry, error) {
 	now := time.Now()
 	axisStart := trendAxisStart(now, spec)
 
@@ -301,7 +302,8 @@ func buildTrend(dimension, entity string, spec trendSpec) ([]TrendEntry, error) 
 
 	sourceStart := axisStart.Truncate(sourceGranularity(spec.granularity))
 
-	rows, err := storage.GetMetricSeries(
+	rows, err := storage.GetMetricSeriesContext(
+		ctx,
 		dimension,
 		spec.granularity,
 		entity,
@@ -595,12 +597,12 @@ func handleQueryTypesBreakdown(w http.ResponseWriter, r *http.Request) {
 	)
 
 	if days <= 0 {
-		counts, err = storage.GetQueryTypeCounts(storage.GranularityAllTime, 0, 0)
+		counts, err = storage.GetQueryTypeCountsContext(r.Context(), storage.GranularityAllTime, 0, 0)
 	} else {
 		now := time.Now()
 		start := storage.DayBucket(now.AddDate(0, 0, -(days - 1)))
 		end := storage.DayBucket(now)
-		counts, err = storage.GetQueryTypeCounts(storage.GranularityDay, start, end)
+		counts, err = storage.GetQueryTypeCountsContext(r.Context(), storage.GranularityDay, start, end)
 	}
 
 	if err != nil {

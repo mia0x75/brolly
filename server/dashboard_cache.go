@@ -84,7 +84,7 @@ func invalidateDashboardCache() {
 	dashboardCache.summary = nil
 }
 
-func (c *dashboardSnapshotCache) getSummary() (storage.GlobalStats, error) {
+func (c *dashboardSnapshotCache) getSummary(ctx context.Context) (storage.GlobalStats, error) {
 	c.mu.Lock()
 	now := time.Now()
 	if c.summary != nil && now.Before(c.summary.Expires) {
@@ -96,7 +96,7 @@ func (c *dashboardSnapshotCache) getSummary() (storage.GlobalStats, error) {
 	generation := c.generation
 	c.mu.Unlock()
 
-	stats, err := storage.GetGlobalStats(storage.GranularityAllTime, 0)
+	stats, err := storage.GetGlobalStatsContext(ctx, storage.GranularityAllTime, 0)
 	if err != nil {
 		return storage.GlobalStats{}, err
 	}
