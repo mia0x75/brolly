@@ -433,6 +433,13 @@ func scanMetricRow(scanner metricScanner) (*MetricRow, error) {
 // inclusive bucket range [start, end], ordered by bucket and entity. When
 // entity is set only that entity is returned.
 func GetMetricSeries(dimension, granularity, entity string, start, end int64) ([]*MetricRow, error) {
+	return GetMetricSeriesContext(context.Background(), dimension, granularity, entity, start, end)
+}
+
+// GetMetricSeriesContext reads an inclusive series while observing cancellation.
+func GetMetricSeriesContext(
+	ctx context.Context, dimension, granularity, entity string, start, end int64,
+) ([]*MetricRow, error) {
 	if end < start {
 		return nil, nil
 	}
@@ -442,6 +449,21 @@ func GetMetricSeries(dimension, granularity, entity string, start, end int64) ([
 		return nil, err
 	}
 
+	query, args := metricSeriesQuery(dimension, granularity, entity, start, end)
+	rows, err := conn.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("can't scan %s metrics: %w", TableMetrics, err)
+	}
+
+	result, err := scanMetricRows(rows)
+	if err != nil {
+		return nil, fmt.Errorf("can't scan %s metrics: %w", TableMetrics, err)
+	}
+
+	return result, nil
+}
+
+func metricSeriesQuery(dimension, granularity, entity string, start, end int64) (string, []any) {
 	var (
 		builder strings.Builder
 		args    []any
@@ -459,23 +481,20 @@ WHERE granularity = ? AND dimension = ? AND bucket_start >= ? AND bucket_start <
 
 	builder.WriteString(" ORDER BY bucket_start, entity")
 
-	rows, err := conn.QueryContext(context.Background(), builder.String(), args...)
-	if err != nil {
-		return nil, fmt.Errorf("can't scan %s metrics: %w", TableMetrics, err)
-	}
-
-	result, err := scanMetricRows(rows)
-	if err != nil {
-		return nil, fmt.Errorf("can't scan %s metrics: %w", TableMetrics, err)
-	}
-
-	return result, nil
+	return builder.String(), args
 }
 
 // GetGlobalStats returns the global counters for one bucket. A missing bucket
 // returns zero values.
 func GetGlobalStats(granularity string, bucketStart int64) (GlobalStats, error) {
-	rows, err := GetMetricSeries(DimensionGlobal, granularity, "", bucketStart, bucketStart)
+	return GetGlobalStatsContext(context.Background(), granularity, bucketStart)
+}
+
+// GetGlobalStatsContext reads one global bucket while observing cancellation.
+func GetGlobalStatsContext(
+	ctx context.Context, granularity string, bucketStart int64,
+) (GlobalStats, error) {
+	rows, err := GetMetricSeriesContext(ctx, DimensionGlobal, granularity, "", bucketStart, bucketStart)
 	if err != nil {
 		return GlobalStats{}, err
 	}
@@ -504,12 +523,19 @@ func GetGlobalStats(granularity string, bucketStart int64) (GlobalStats, error) 
 // entity in the inclusive bucket range. It never prunes entities by rank: the
 // caller receives the complete source set and decides how to rank copies.
 func GetTopEntities(dimension, granularity string, start, end int64) ([]EntityMetric, error) {
+	return GetTopEntitiesContext(context.Background(), dimension, granularity, start, end)
+}
+
+// GetTopEntitiesContext aggregates entities while observing cancellation.
+func GetTopEntitiesContext(
+	ctx context.Context, dimension, granularity string, start, end int64,
+) ([]EntityMetric, error) {
 	conn, err := getDB()
 	if err != nil {
 		return nil, err
 	}
 
-	rows, err := conn.QueryContext(context.Background(), `
+	rows, err := conn.QueryContext(ctx, `
 SELECT entity, MAX(entity_label), SUM(total), SUM(blocked)
 FROM metrics
 WHERE granularity = ? AND dimension = ?
@@ -640,7 +666,12 @@ func scanEntityMetrics(rows *sql.Rows) ([]EntityMetric, error) {
 // GetQueryTypeCounts aggregates query_type counters for a granularity and
 // inclusive bucket range.
 func GetQueryTypeCounts(granularity string, start, end int64) (map[string]uint64, error) {
-	entities, err := GetTopEntities(DimensionQueryType, granularity, start, end)
+	return GetQueryTypeCountsContext(context.Background(), granularity, start, end)
+}
+
+// GetQueryTypeCountsContext reads query-type counters while observing cancellation.
+func GetQueryTypeCountsContext(ctx context.Context, granularity string, start, end int64) (map[string]uint64, error) {
+	entities, err := GetTopEntitiesContext(ctx, DimensionQueryType, granularity, start, end)
 	if err != nil {
 		return nil, err
 	}
