@@ -44,9 +44,9 @@ func (c *ConditionalUpstreamMapping) UnmarshalYAML(unmarshal func(any) error) er
 		var upstreams []Upstream
 
 		for part := range strings.SplitSeq(v, ",") {
-			upstream, err := ParseUpstream(strings.TrimSpace(part))
-			if err != nil {
-				return fmt.Errorf("can't convert upstream '%s': %w", strings.TrimSpace(part), err)
+			var upstream Upstream
+			if err := upstream.UnmarshalText([]byte(strings.TrimSpace(part))); err != nil {
+				return err
 			}
 
 			upstreams = append(upstreams, upstream)

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/jedisct1/go-dnsstamps"
+	"github.com/mia0x75/brolly/util"
 )
 
 var validDomain = regexp.MustCompile(
@@ -82,6 +83,10 @@ func (u *Upstream) UnmarshalText(data []byte) error {
 
 	upstream, err := ParseUpstream(s)
 	if err != nil {
+		if _, ok := errors.AsType[redactedUpstreamError](err); ok {
+			s = util.RedactURL(s)
+		}
+
 		return fmt.Errorf("can't convert upstream '%s': %w", s, err)
 	}
 
@@ -90,9 +95,30 @@ func (u *Upstream) UnmarshalText(data []byte) error {
 	return nil
 }
 
+type redactedUpstreamError struct {
+	err     error
+	address string
+}
+
+func (e redactedUpstreamError) Error() string {
+	return fmt.Sprintf("invalid HTTPS upstream %q", util.RedactURL(e.address))
+}
+
+func (e redactedUpstreamError) Unwrap() error { return e.err }
+
 // ParseUpstream creates new Upstream from passed string in format [net:]host[:port][/path][#commonname]
 // or DNS Stamp format: sdns://...
-func ParseUpstream(upstream string) (Upstream, error) {
+func ParseUpstream(upstream string) (_ Upstream, rerr error) {
+	protocol, _, _ := strings.Cut(strings.TrimSpace(upstream), ":")
+	if strings.EqualFold(protocol, NetProtocolHttps.String()) {
+		defer func(address string) {
+			if rerr != nil {
+				// Invalid authorities can carry queries inside host or port errors.
+				rerr = redactedUpstreamError{address: address, err: rerr}
+			}
+		}(upstream)
+	}
+
 	// Check if it's a DNS stamp
 	if isDNSStamp(upstream) {
 		return parseStamp(upstream)

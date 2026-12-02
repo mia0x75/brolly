@@ -3,7 +3,12 @@ package config
 import (
 	"encoding/base64"
 	"encoding/hex"
+	"fmt"
+	"log/slog"
 	"net"
+	"os"
+	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/jedisct1/go-dnsstamps"
@@ -12,6 +17,86 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/stretchr/testify/require"
 )
+
+func TestParseUpstreamErrorsRedactDoHCredentials(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		input     string
+		portError bool
+	}{
+		{name: "invalid host", input: "https://dns..example/dns-query?token=MOCK_TOKEN"},
+		{name: "missing path", input: "https://dns.example?token=MOCK_TOKEN"},
+		{name: "slash in query", input: "https://dns.example?token=MOCK_TOKEN/ignored"},
+		{name: "invalid port with path", input: "https://dns.example:bad/dns-query?token=MOCK_TOKEN", portError: true},
+		{name: "query in port", input: "https://dns.example:bad?token=MOCK_TOKEN", portError: true},
+		{name: "encoded query", input: "https://dns..example/dns-query?token=MOCK%5FTOKEN"},
+		{name: "legacy HTTPS prefix", input: "https:dns.example?token=MOCK_TOKEN"},
+		{name: "uppercase scheme", input: "HTTPS://dns..example/dns-query?token=MOCK_TOKEN"},
+		{name: "leading whitespace", input: " https://dns..example/dns-query?token=MOCK_TOKEN"},
+		{name: "userinfo", input: "https://MOCK_USER:MOCK_PASSWORD@dns.example/dns-query?token=MOCK_TOKEN"},
+		{name: "fragment", input: "https://dns..example/dns-query#MOCK_TOKEN"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			for _, parser := range []struct {
+				name string
+				run  func() error
+			}{
+				{name: "parse", run: func() error {
+					_, err := ParseUpstream(tc.input)
+
+					return err
+				}},
+				{name: "unmarshal", run: func() error { return new(Upstream).UnmarshalText([]byte(tc.input)) }},
+			} {
+				t.Run(parser.name, func(t *testing.T) {
+					err := parser.run()
+					require.Error(t, err)
+					for _, secret := range []string{"MOCK_TOKEN", "MOCK%5FTOKEN", "MOCK_USER", "MOCK_PASSWORD"} {
+						require.NotContains(t, err.Error(), secret)
+					}
+					if tc.portError {
+						var portError *strconv.NumError
+						require.ErrorAs(t, err, &portError)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestLoadConfigErrorsRedactDoHCredentials(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input string
+	}{
+		{name: "invalid host", input: "https://dns..example/dns-query?token=MOCK_TOKEN"},
+		{name: "missing path", input: "https://dns.example?token=MOCK_TOKEN"},
+		{name: "query in port", input: "https://dns.example:bad?token=MOCK_TOKEN"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, section := range []struct {
+				name   string
+				format string
+			}{
+				{name: "upstreams", format: "upstreams:\n  groups:\n    default:\n      - %s\n"},
+				{name: "conditional", format: "conditional:\n  mapping:\n    example: %s\n"},
+			} {
+				t.Run(section.name, func(t *testing.T) {
+					path := filepath.Join(t.TempDir(), "config.yaml")
+					require.NoError(t, os.WriteFile(path, []byte(fmt.Sprintf(section.format, tc.input)), 0o600))
+					cfg, err := LoadConfigWithLogger(slog.New(slog.DiscardHandler), path, true)
+					require.Error(t, err)
+					require.Nil(t, cfg)
+					require.NotContains(t, err.Error(), "MOCK_TOKEN")
+				})
+			}
+		})
+	}
+}
 
 func TestUpstreamStringRedactsQuery(t *testing.T) {
 	t.Parallel()
