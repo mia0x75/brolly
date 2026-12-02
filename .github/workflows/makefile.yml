@@ -5,6 +5,7 @@ on:
     paths:
       - .github/workflows/makefile.yml
       - .github/workflows/release.yml
+      - .github/workflows/development-docker.yml
       - Dockerfile
       - Makefile
       - "**.go"

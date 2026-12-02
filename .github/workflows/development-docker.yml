@@ -34,17 +34,17 @@ jobs:
           fi          
 
           if [[ "${ENABLED,,}" != "true" ]]; then
-            echo "enabled=0" >> $GITHUB_OUTPUT
+            echo "enabled=0" >> "$GITHUB_OUTPUT"
             echo "Workflow is disabled"
 
-            echo "### Workflow is disabled" >> $GITHUB_STEP_SUMMARY
-            echo "To enable this workflow by creating a secret 'DEVELOPMENT_DOCKER' with the value 'true'" >> $GITHUB_STEP_SUMMARY
+            echo "### Workflow is disabled" >> "$GITHUB_STEP_SUMMARY"
+            echo "To enable this workflow by creating a secret 'DEVELOPMENT_DOCKER' with the value 'true'" >> "$GITHUB_STEP_SUMMARY"
           else
             if [[ "${{ github.repository_owner }}" != "mia0x75" && "${GITHUB_REF#refs/heads/}" == "main" ]]; then
-              echo "enabled=0" >> $GITHUB_OUTPUT
+              echo "enabled=0" >> "$GITHUB_OUTPUT"
               echo "Workflow is disabled for main branch on forks"
             else 
-              echo "enabled=1" >> $GITHUB_OUTPUT
+              echo "enabled=1" >> "$GITHUB_OUTPUT"
               echo "Workflow is enabled"
             fi
           fi
@@ -86,26 +86,34 @@ jobs:
         shell: bash
         run: |
           REPOSITORY=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
-          echo "repository=${REPOSITORY}" >> $GITHUB_OUTPUT
+          echo "repository=${REPOSITORY}" >> "$GITHUB_OUTPUT"
           echo "REPOSITORY: ${REPOSITORY}"
 
           BRANCH=${GITHUB_REF#refs/heads/}
-          echo "branch=${BRANCH}" >> $GITHUB_OUTPUT
+          echo "branch=${BRANCH}" >> "$GITHUB_OUTPUT"
           echo "Branch: ${BRANCH}"
 
           VERSION=$(git describe --always --tags)
-          echo "version=${VERSION}" >> $GITHUB_OUTPUT
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "VERSION: ${VERSION}"
 
           BUILD_TIME=$(date --iso-8601=seconds)
-          echo "build_time=${BUILD_TIME}" >> $GITHUB_OUTPUT
+          echo "build_time=${BUILD_TIME}" >> "$GITHUB_OUTPUT"
           echo "BUILD_TIME: ${BUILD_TIME}"
 
-          TAGS="ghcr.io/${REPOSITORY}:${BRANCH}"
+          TAG="${BRANCH}"
+          if [[ "${BRANCH}" != "main" ]]; then
+            # Reserve 13 of Docker's 128 tag characters for a branch-specific hash.
+            BRANCH_HASH=$(printf '%s' "${BRANCH}" | sha256sum)
+            TAG=$(printf '%s' "${BRANCH}" | LC_ALL=C sed 's/[^a-zA-Z0-9_.-]/-/g')
+            TAG="${TAG:0:115}-${BRANCH_HASH:0:12}"
+          fi
+
+          TAGS="ghcr.io/${REPOSITORY}:${TAG}"
           if [[ "${BRANCH}" == "main" ]]; then
             TAGS="${TAGS} , ghcr.io/${REPOSITORY}:development"
           fi
-          echo "tags=${TAGS}" >> $GITHUB_OUTPUT
+          echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
           echo "TAGS: ${TAGS}"
 
       - name: Build and push

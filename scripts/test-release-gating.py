@@ -155,6 +155,70 @@ docker() { printf '%s\\n' "$*"; }
         )
 
 
+class DevelopmentDockerTagTest(unittest.TestCase):
+    def setUp(self):
+        self.workflow = yaml.load(
+            (ROOT / ".github/workflows/development-docker.yml").read_text(),
+            Loader=yaml.BaseLoader,
+        )
+        self.step = next(
+            step for step in self.workflow["jobs"]["docker"]["steps"]
+            if step.get("id") == "get_vars"
+        )
+
+    def run_vars(self, branch):
+        ref = subprocess.run(
+            ["git", "check-ref-format", "--branch", branch],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(ref.returncode, 0, ref.stderr)
+        self.assertNotIn("/", branch)
+        self.assertTrue(any(
+            fnmatchcase(branch, pattern)
+            for pattern in self.workflow["on"]["push"]["branches"]
+        ))
+        with tempfile.TemporaryDirectory() as workdir:
+            output = Path(workdir) / "outputs"
+            result = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", '''
+git() { printf '%s\\n' v0.0.0; }
+''' + self.step["run"].replace("${{ github.repository }}", "example/brolly")],
+                cwd=workdir,
+                env={**os.environ, "GITHUB_REF": "refs/heads/" + branch,
+                     "GITHUB_OUTPUT": str(output)},
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse((Path(workdir) / "injected").exists())
+            return dict(line.split("=", 1) for line in output.read_text().splitlines())
+
+    def test_feature_branches_produce_valid_distinct_bounded_tags(self):
+        branches = (
+            "fb-fix+cache", "fb-fix-cache",
+            "fb-" + "a" * 200 + "+cache",
+            "fb-" + "a" * 200 + "-cache",
+            "fb-$(touch${IFS}injected)",
+        )
+        tags = set()
+        for branch in branches:
+            with self.subTest(branch=branch):
+                values = self.run_vars(branch)
+                self.assertEqual(values["branch"], branch)
+                image = values["tags"]
+                self.assertTrue(image.startswith("ghcr.io/example/brolly:"))
+                tag = image.removeprefix("ghcr.io/example/brolly:")
+                self.assertRegex(tag, r"\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}\Z")
+                self.assertNotIn(tag, tags)
+                tags.add(tag)
+                self.assertEqual(self.run_vars(branch)["tags"], image)
+
+    def test_main_keeps_its_existing_channel_tags(self):
+        self.assertEqual(
+            self.run_vars("main")["tags"],
+            "ghcr.io/example/brolly:main , ghcr.io/example/brolly:development",
+        )
+
+
 class MakefileGatingTest(unittest.TestCase):
     def test_embedded_input_changes_trigger_push_checks(self):
         workflow = yaml.load(
@@ -164,6 +228,7 @@ class MakefileGatingTest(unittest.TestCase):
         events = workflow["on"]
         self.assertIn("pull_request", events)
         paths = events["push"]["paths"]
+        self.assertIn(".github/workflows/development-docker.yml", paths)
         for path in (
             "web/index.html",
             "web/robots.txt",
