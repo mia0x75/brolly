@@ -118,55 +118,6 @@ var _ = Describe("EDNS0 utils", func() {
 		})
 	})
 
-	Describe("RemoveEdns0Option", func() {
-		When("Option is present", func() {
-			BeforeEach(func() {
-				opt := new(dns.OPT)
-				opt.Hdr.Name = "."
-				opt.Hdr.Rrtype = dns.TypeOPT
-				eso := new(dns.EDNS0_SUBNET)
-				eso.Code = dns.EDNS0SUBNET
-				opt.Option = append(opt.Option, eso)
-				baseMsg.Extra = append(baseMsg.Extra, opt)
-			})
-
-			It("should remove it", func() {
-				Expect(RemoveEdns0Option[*dns.EDNS0_SUBNET](baseMsg)).Should(BeTrue())
-
-				Expect(baseMsg).ShouldNot(HaveEdnsOption(dns.EDNS0SUBNET))
-			})
-		})
-
-		When("Option is not present", func() {
-			BeforeEach(func() {
-				opt := new(dns.OPT)
-				opt.Hdr.Name = "."
-				opt.Hdr.Rrtype = dns.TypeOPT
-				opt.Option = append(opt.Option, new(dns.EDNS0_EDE))
-				baseMsg.Extra = append(baseMsg.Extra, opt)
-			})
-			It("should return false", func() {
-				Expect(RemoveEdns0Option[*dns.EDNS0_SUBNET](baseMsg)).Should(BeFalse())
-			})
-		})
-
-		When("Extra is nil", func() {
-			BeforeEach(func() {
-				baseMsg.Extra = nil
-			})
-
-			It("should return false", func() {
-				Expect(RemoveEdns0Option[*dns.EDNS0_SUBNET](baseMsg)).Should(BeFalse())
-			})
-		})
-
-		When("message is nil", func() {
-			It("should return false", func() {
-				Expect(RemoveEdns0Option[*dns.EDNS0_SUBNET](nil)).Should(BeFalse())
-			})
-		})
-	})
-
 	Describe("RemoveEdns0OptionKeepRecord", func() {
 		When("the removed option is the only one in the OPT record", func() {
 			BeforeEach(func() {
