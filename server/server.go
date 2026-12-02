@@ -1035,6 +1035,7 @@ type msgWriter interface {
 }
 
 func (s *Server) handleReq(ctx context.Context, request *model.Request, w msgWriter) error {
+	query := newClientQuery(request)
 	response, err := s.resolve(ctx, request)
 	switch {
 	case errors.Is(err, resolver.ErrRateLimited):
@@ -1043,6 +1044,7 @@ func (s *Server) handleReq(ctx context.Context, request *model.Request, w msgWri
 		log.FromCtx(ctx).ErrorContext(ctx, fmt.Sprint("error on processing request:", err))
 		m := new(dns.Msg)
 		m.SetRcode(request.Req, dns.RcodeServerFailure)
+		query.normalizeResponse(m)
 		err := w.WriteMsg(m)
 		util.LogOnError(ctx, "can't write message: ", err)
 	default:

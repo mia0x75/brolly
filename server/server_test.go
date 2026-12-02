@@ -2302,6 +2302,49 @@ var _ = Describe("Running DNS server", func() {
 		})
 	})
 
+	DescribeTable("normalizes error replies against the original client query",
+		func(edns, do, rd, panics bool) {
+			m := resolver.NewMockChainedResolver(GinkgoT())
+			m.EXPECT().Resolve(mock.Anything, mock.Anything).RunAndReturn(
+				func(_ context.Context, req *model.Request) (*model.Response, error) {
+					util.RemoveEdns0Record(req.Req)
+					req.Req.SetEdns0(4096, !do)
+					req.Req.RecursionDesired = !rd
+					if panics {
+						panic("synthetic resolver panic")
+					}
+
+					return nil, errors.New("synthetic resolver error")
+				}).Once()
+			s := &Server{queryResolver: m, cfg: &config.Config{Upstreams: config.Upstreams{
+				Timeout: config.Duration(time.Second),
+			}}}
+			msg := util.NewMsgWithQuestion("example.com.", A)
+			msg.RecursionDesired = rd
+			if edns {
+				msg.SetEdns0(1232, do)
+			}
+			request := &model.Request{Req: msg, Protocol: model.RequestProtocolUDP}
+			writer := httptest.NewRecorder()
+			Expect(s.handleReq(ctx, request, httpMsgWriter{writer})).Should(Succeed())
+			reply := new(dns.Msg)
+			Expect(reply.Unpack(writer.Body.Bytes())).Should(Succeed())
+			Expect(reply.Rcode).Should(Equal(dns.RcodeServerFailure))
+			Expect(reply.RecursionAvailable).Should(Equal(rd))
+			Expect(reply.AuthenticatedData).Should(BeFalse())
+			if edns {
+				Expect(reply.IsEdns0()).ShouldNot(BeNil())
+				Expect(reply.IsEdns0().Do()).Should(Equal(do))
+			} else {
+				Expect(reply.IsEdns0()).Should(BeNil())
+			}
+		},
+		Entry("EDNS with DO", true, true, true, false),
+		Entry("EDNS without DO", true, false, true, false),
+		Entry("without EDNS", false, false, true, false),
+		Entry("without recursion", false, false, false, false),
+		Entry("recovered panic", true, true, true, true))
+
 	Describe("Rate-limited request handling", func() {
 		It("writes no response when resolver returns ErrRateLimited", func() {
 			w := &countingMsgWriter{}
