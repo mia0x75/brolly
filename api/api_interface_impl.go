@@ -66,7 +66,7 @@ type StatsProvider interface {
 func RegisterOpenAPIEndpoints(router chi.Router, impl StrictServerInterface) {
 	middleware := []StrictMiddlewareFunc{ctxWithHTTPRequestMiddleware}
 
-	HandlerFromMuxWithBaseURL(NewStrictHandler(impl, middleware), router.With(validateRawQuery), "/api")
+	HandlerFromMuxWithBaseURL(NewStrictHandler(impl, middleware), router.With(validateRawQuery, limitQueryBody), "/api")
 }
 
 func validateRawQuery(next http.Handler) http.Handler {
@@ -178,6 +178,15 @@ func (i *OpenAPIInterfaceImpl) ListRefresh(ctx context.Context,
 }
 
 func (i *OpenAPIInterfaceImpl) Query(ctx context.Context, request QueryRequestObject) (QueryResponseObject, error) {
+	if request.Body == nil || request.Body.Query == "" {
+		return Query400TextResponse("query must not be empty"), nil
+	}
+	question := dns.Fqdn(request.Body.Query)
+	var wireName [maxDNSWireNameBytes]byte
+	if _, err := dns.PackDomainName(question, wireName[:], 0, nil, false); err != nil {
+		return Query400TextResponse(fmt.Sprintf("invalid DNS name: %v", err)), nil
+	}
+
 	qType := dns.Type(dns.StringToType[request.Body.Type])
 	if qType == dns.Type(dns.TypeNone) {
 		return Query400TextResponse(fmt.Sprintf("unknown query type '%s'", request.Body.Type)), nil
@@ -194,7 +203,7 @@ func (i *OpenAPIInterfaceImpl) Query(ctx context.Context, request QueryRequestOb
 		clientIP = util.HTTPClientIP(httpReq)
 	}
 
-	resp, err := i.querier.Query(ctx, serverHost, clientIP, dns.Fqdn(request.Body.Query), qType)
+	resp, err := i.querier.Query(ctx, serverHost, clientIP, question, qType)
 	if err != nil {
 		return nil, fmt.Errorf("query failed for '%s' (type %s): %w", request.Body.Query, request.Body.Type, err)
 	}

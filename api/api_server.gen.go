@@ -500,6 +500,17 @@ func (response Query400TextResponse) VisitQueryResponse(w http.ResponseWriter) e
 	return err
 }
 
+type Query413TextResponse string
+
+func (response Query413TextResponse) VisitQueryResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "text/plain")
+	w.WriteHeader(413)
+
+	_, err := w.Write([]byte(fmt.Sprint(response)))
+	return err
+}
+
 type GetStatsRequestObject struct {
 }
 

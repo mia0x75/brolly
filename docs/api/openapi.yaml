@@ -245,7 +245,7 @@ paths:
       summary: Performs DNS query
       description: Performs DNS query
       requestBody:
-        description: query data
+        description: Query data. The request body must be at most 4096 bytes, and the domain must encode as a valid DNS name.
         content:
           application/json:
             schema:
@@ -258,6 +258,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/api.QueryResult'
+        '413':
+          description: Query request body exceeds 4096 bytes
+          content:
+            text/plain:
+              schema:
+                type: string
         '400':
           description: Wrong request format
           content:
