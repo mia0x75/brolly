@@ -1,7 +1,6 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { subMonths } from "date-fns";
 import { Activity, Eraser, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import {
@@ -45,17 +44,8 @@ function formatCount(value: number): string {
   return value.toLocaleString();
 }
 
-// formatCutoff renders the cutoff date of a cleanup that keeps the given
-// number of months of history. It mirrors the server side cutoff, which is
-// calculated as "now minus the requested months".
-function formatCutoff(months: number): string {
-  const cutoff = subMonths(new Date(), months);
-
-  return cutoff.toLocaleDateString("en-US", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
+function formatRetention(months: number): string {
+  return `the last ${months} calendar ${months === 1 ? "month" : "months"} of history`;
 }
 
 function totalDeleted(result: CleanupResult): number {
@@ -158,8 +148,8 @@ export function Operations() {
         toast.success("Cleanup complete", {
           description: (
             <>
-              Deleted {formatCount(totalDeleted(result))} records older than{" "}
-              {formatCutoff(result.months)}.
+              Deleted {formatCount(totalDeleted(result))} records, keeping{" "}
+              {formatRetention(result.months)}.
               <br />
               {formatCount(result.queryLogsDeleted)} query logs and{" "}
               {formatCount(result.metricsDeleted)} metric rows removed.
@@ -196,7 +186,7 @@ export function Operations() {
 
     cleanupStartedAt.current = Date.now();
     cleanupToastId.current = toast.loading("Deleting query logs…", {
-      description: `Removing data older than ${formatCutoff(months)}.`,
+      description: `Keeping ${formatRetention(months)}.`,
       // The cleanup can take a while, so the toast must not auto-close.
       duration: Infinity,
     });

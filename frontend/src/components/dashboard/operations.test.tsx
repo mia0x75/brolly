@@ -203,12 +203,10 @@ test(
 
       const realDate = globalThis.Date;
       try {
-        for (const [now, expected] of [
-          [new realDate(2026, 2, 31, 12), "Feb 28, 2026"],
-          [new realDate(2024, 2, 31, 12), "Feb 29, 2024"],
-          [new realDate(2026, 0, 31, 12), "Dec 31, 2025"],
-          [new realDate(2026, 4, 31, 12), "Apr 30, 2026"],
-        ] as const) {
+        for (const now of [
+          new realDate("2026-03-01T00:30:00Z"),
+          new realDate("2024-03-31T12:00:00Z"),
+        ]) {
           globalThis.Date = new Proxy(realDate, {
             construct(target, args) {
               return Reflect.construct(
@@ -225,10 +223,29 @@ test(
           assert.ok(progress && "description" in progress);
           assert.equal(
             progress.description,
-            `Removing data older than ${expected}.`,
+            "Keeping the last 1 calendar month of history.",
           );
           await waitFor(() => !client.isMutating());
         }
+        await waitFor(() =>
+          toast
+            .getHistory()
+            .some(
+              (item) => "title" in item && item.title === "Cleanup complete",
+            ),
+        );
+        const result = toast
+          .getHistory()
+          .findLast(
+            (item) => "title" in item && item.title === "Cleanup complete",
+          );
+        assert.ok(result && "description" in result);
+        assert.notEqual(typeof result.description, "function");
+        const summary = renderToStaticMarkup(
+          <>{typeof result.description !== "function" && result.description}</>,
+        );
+        assert.match(summary, /keeping the last 1 calendar month of history\./);
+        assert.doesNotMatch(summary, /older than/);
       } finally {
         globalThis.Date = realDate;
       }
