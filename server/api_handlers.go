@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -15,14 +16,16 @@ import (
 )
 
 const (
-	defaultStatsDays  = 7
-	defaultTrendHours = 24
-	defaultTopLimit   = 10
-	maxQueryLogLimit  = 100
-	percentageScale   = 100
-	blockedFilterTrue = "true"
-	minHistoryMonths  = 1
-	maxHistoryMonths  = 12
+	defaultStatsDays    = 7
+	defaultTrendHours   = 24
+	defaultTopLimit     = 10
+	maxQueryLogLimit    = 100
+	percentageScale     = 100
+	blockedFilterTrue   = "true"
+	minHistoryMonths    = 1
+	maxHistoryMonths    = 12
+	cleanupWriteTimeout = 2 * time.Minute
+	cleanupWorkTimeout  = cleanupWriteTimeout - httpListenerTimeout
 )
 
 // --- JSON response types ---
@@ -671,7 +674,16 @@ func handleCleanupHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := storage.CleanUpContext(r.Context(), months)
+	// Cleanup may outlive ordinary requests; leave time to report committed batches after cancellation.
+	err = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(cleanupWriteTimeout))
+	if err != nil && !errors.Is(err, http.ErrNotSupported) {
+		writeErr(w, http.StatusInternalServerError, "can't set cleanup response deadline")
+
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), cleanupWorkTimeout)
+	defer cancel()
+	result, err := storage.CleanUpContext(ctx, months)
 	invalidateDashboardCache()
 	response := CleanupResponse{
 		Months:           months,

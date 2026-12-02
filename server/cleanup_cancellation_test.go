@@ -4,15 +4,82 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/mia0x75/brolly/config"
 	"github.com/mia0x75/brolly/storage"
 	"github.com/stretchr/testify/require"
 )
+
+func TestHistoryCleanupOutlivesOrdinaryWriteTimeout(t *testing.T) {
+	for _, http2 := range []bool{false, true} {
+		t.Run(map[bool]string{false: "HTTP1", true: "HTTP2"}[http2], func(t *testing.T) {
+			require.NoError(t, storage.CloseDB())
+			require.NoError(t, storage.InitDB(filepath.Join(t.TempDir(), "slow-cleanup.db")))
+			t.Cleanup(func() { require.NoError(t, storage.CloseDB()) })
+			locked, release, unlocked := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+			go func() {
+				unlocked <- storage.WithWindowRollupUpdateContext(t.Context(), func() error {
+					close(locked)
+					<-release
+
+					return nil
+				})
+			}()
+			<-locked
+			defer func() { require.NoError(t, <-unlocked) }()
+			started := make(chan struct{})
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				close(started)
+				handleCleanupHistory(w, r)
+			})
+			server := httptest.NewUnstartedServer(newHTTPServer("admin", handler, &config.Config{}).inner.Handler)
+			const ordinaryTimeout = 250 * time.Millisecond
+			server.Config.WriteTimeout = ordinaryTimeout
+			server.EnableHTTP2 = http2
+			server.StartTLS()
+			defer server.Close()
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			finished := make(chan error, 1)
+			go func() {
+				req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/api/stats/cleanup", nil)
+				if err != nil {
+					finished <- err
+
+					return
+				}
+				resp, err := server.Client().Do(req)
+				if err == nil {
+					defer resp.Body.Close()
+					_, err = io.ReadAll(resp.Body)
+					if resp.StatusCode != http.StatusOK {
+						err = fmt.Errorf("cleanup status: %d", resp.StatusCode)
+					}
+				}
+				finished <- err
+			}()
+			select {
+			case <-started:
+			case err := <-finished:
+				close(release)
+				t.Fatalf("cleanup request did not reach its handler: %v", err)
+			case <-ctx.Done():
+				close(release)
+				t.Fatal("cleanup request did not start before its deadline")
+			}
+			time.Sleep(2 * ordinaryTimeout)
+			close(release)
+			require.NoError(t, <-finished)
+		})
+	}
+}
 
 func TestHistoryCleanupHonorsRequestCancellation(t *testing.T) {
 	require.NoError(t, storage.CloseDB())

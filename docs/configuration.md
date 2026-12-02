@@ -2075,6 +2075,8 @@ These download settings apply to blocking lists and hosts files and do not affec
 HTTP/HTTPS admin and DoH listeners use independent, fixed 20-second read, header-read, and write deadlines;
 HTTP/3 DoH request bodies also have a 20-second read deadline.
 
+Log cleanup has separate timeouts: execution can take up to 100 seconds, and the response write timeout is 120 seconds. If execution times out, the response includes the number of rows deleted by committed batches.
+
 The body is downloaded completely to a temporary file before parsing or caching. Truncated bodies and body timeouts count toward `attempts`; failed attempts never publish partial rules.
 The temporary directory (default `/tmp`, configurable through `TMPDIR`) must be writable and have enough space for concurrent downloads. With a read-only container filesystem, mount a writable temporary volume at `/tmp`.
 
