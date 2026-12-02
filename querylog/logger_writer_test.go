@@ -1,15 +1,119 @@
 package querylog
 
 import (
+	"bytes"
+	"context"
 	"log/slog"
+	"sync"
+	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mia0x75/brolly/log"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	. "github.com/onsi/gomega"
 
 	. "github.com/onsi/ginkgo/v2"
 )
+
+type blockedConsoleOutput struct {
+	data    bytes.Buffer
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (s *blockedConsoleOutput) Write(p []byte) (int, error) {
+	s.once.Do(func() { close(s.entered) })
+	<-s.release
+
+	return s.data.Write(p)
+}
+
+func TestLoggerWriterDoesNotBlockOnOutput(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sink := &blockedConsoleOutput{entered: make(chan struct{}), release: make(chan struct{})}
+		writer := NewLoggerWriter()
+		writer.logger = slog.New(slog.NewTextHandler(sink, nil))
+		defer func() {
+			close(sink.release)
+			require.NoError(t, writer.Close())
+		}()
+		written := make(chan struct{})
+		go func() {
+			writer.Write(&LogEntry{QuestionName: "audit.example."})
+			close(written)
+		}()
+		<-sink.entered
+		synctest.Wait()
+		select {
+		case <-written:
+		default:
+			t.Fatal("console output blocked query logging admission")
+		}
+	})
+}
+
+func TestLoggerWriterBoundsAdmissionAndShutdown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sink := &blockedConsoleOutput{entered: make(chan struct{}), release: make(chan struct{})}
+		writer := NewLoggerWriter()
+		writer.logger = slog.New(slog.NewTextHandler(sink, nil))
+		defer func() {
+			close(sink.release)
+			require.NoError(t, writer.Close())
+		}()
+		entry := &LogEntry{QuestionName: "audit.example."}
+		writer.Write(entry)
+		<-sink.entered
+		for range defaultChanCap + 1 {
+			writer.Write(entry)
+		}
+		require.Len(t, writer.queue, defaultChanCap)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		require.ErrorIs(t, writer.CloseContext(ctx), context.DeadlineExceeded)
+		require.NotPanics(t, func() { writer.Write(entry) })
+	})
+}
+
+func TestLoggerWriterSnapshotsQueuedEntries(t *testing.T) {
+	sink := &blockedConsoleOutput{entered: make(chan struct{}), release: make(chan struct{})}
+	writer := NewLoggerWriter()
+	writer.logger = slog.New(slog.NewTextHandler(sink, nil))
+	writer.Write(&LogEntry{QuestionName: "first.example."})
+	<-sink.entered
+	entry := &LogEntry{QuestionName: "before.example.", ClientNames: []string{"before-client"}}
+	writer.Write(entry)
+	entry.QuestionName = "after.example."
+	entry.ClientNames[0] = "after-client"
+	close(sink.release)
+	require.NoError(t, writer.Close())
+	output := sink.data.String()
+	require.Contains(t, output, "before.example.")
+	require.Contains(t, output, "before-client")
+	require.NotContains(t, output, "after.example.")
+	require.NotContains(t, output, "after-client")
+}
+
+func TestLoggerWriterConcurrentClose(t *testing.T) {
+	writer := NewLoggerWriter()
+	logger, _ := log.NewMockLogger()
+	writer.logger = logger
+	var workers sync.WaitGroup
+	for range 4 {
+		workers.Go(func() {
+			for range 100 {
+				writer.Write(&LogEntry{QuestionName: "audit.example."})
+			}
+			assert.NoError(t, writer.Close())
+		})
+	}
+	workers.Wait()
+	require.NoError(t, NewLoggerWriter().Close())
+}
 
 var _ = Describe("LoggerWriter", func() {
 	Describe("logger query log", func() {
@@ -23,6 +127,7 @@ var _ = Describe("LoggerWriter", func() {
 					Start:      time.Now(),
 					DurationMs: 20,
 				})
+				Expect(writer.Close()).Should(Succeed())
 
 				Expect(hook.Records()).Should(HaveLen(1))
 				Expect(hook.LastRecord().Message).Should(Equal("query resolved"))

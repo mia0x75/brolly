@@ -109,6 +109,7 @@ var _ = Describe("QueryLoggingResolver", func() {
 
 		sut, err = NewQueryLoggingResolver(ctx, sutConfig)
 		Expect(err).Should(Succeed())
+		DeferCleanup(sut.Close)
 
 		m = &mockResolver{
 			ResolveFn: func(context.Context, *Request) (*Response, error) {
