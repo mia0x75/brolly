@@ -111,8 +111,11 @@ func (q clientQuery) normalizeResponse(res *dns.Msg) {
 	res.Compress = true
 }
 
-// For TCP returns 64k
-// For UDP returns EDNS UDP size or if not present, 512
+// IPv4 headers leave at most 65507 bytes for a UDP payload.
+const maxUDPResponseSize = 65507
+
+// For TCP returns 64k.
+// For UDP returns the smaller of the EDNS size and the transport limit, or 512 without EDNS.
 func getMaxResponseSize(req *model.Request) int {
 	if req.Protocol == model.RequestProtocolTCP {
 		return dns.MaxMsgSize
@@ -120,7 +123,7 @@ func getMaxResponseSize(req *model.Request) int {
 
 	edns := req.Req.IsEdns0()
 	if edns != nil && edns.UDPSize() > 0 {
-		return int(edns.UDPSize())
+		return min(int(edns.UDPSize()), maxUDPResponseSize)
 	}
 
 	return dns.MinMsgSize
