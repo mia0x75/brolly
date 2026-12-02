@@ -3,7 +3,6 @@ package util
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"strings"
 
@@ -178,22 +177,6 @@ var _ = Describe("Common function tests", func() {
 		})
 	})
 
-	Describe("Sorted iteration over map", func() {
-		When("Key-value map is provided", func() {
-			m := make(map[string]int)
-			m["x"] = 5
-			m["a"] = 1
-			m["m"] = 9
-			It("should iterate in sorted order", func() {
-				result := make([]string, 0)
-				IterateValueSorted(m, func(s string, i int) {
-					result = append(result, fmt.Sprintf("%s-%d", s, i))
-				})
-				Expect(strings.Join(result, ";")).Should(Equal("m-9;x-5;a-1"))
-			})
-		})
-	})
-
 	Describe("Logging functions", func() {
 		When("LogOnError is called with error", func() {
 			err := errors.New("test")
@@ -205,14 +188,6 @@ var _ = Describe("Common function tests", func() {
 			})
 		})
 
-		When("LogOnErrorWithLogger is called with error", func() {
-			err := errors.New("test")
-			It("should log", func() {
-				logger, hook := NewMockLogger()
-				LogOnErrorWithLogger(logger, "message ", err)
-				Expect(hook.LastRecord().Message).Should(Equal("message test"))
-			})
-		})
 	})
 
 	Describe("Domain cache key generate/extract", func() {

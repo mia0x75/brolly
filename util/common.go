@@ -4,12 +4,10 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
-	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"sync/atomic"
 
@@ -169,39 +167,10 @@ func NewMsgWithAnswer(domain string, ttl uint, dnsType dns.Type, address string)
 	return msg, nil
 }
 
-type kv struct {
-	key   string
-	value int
-}
-
-// IterateValueSorted iterates over maps value in a sorted order and applies the passed function
-func IterateValueSorted(in map[string]int, fn func(string, int)) {
-	ss := make([]kv, 0, len(in))
-
-	for k, v := range in {
-		ss = append(ss, kv{k, v})
-	}
-
-	sort.Slice(ss, func(i, j int) bool {
-		return ss[i].value > ss[j].value || (ss[i].value == ss[j].value && ss[i].key > ss[j].key)
-	})
-
-	for _, kv := range ss {
-		fn(kv.key, kv.value)
-	}
-}
-
 // LogOnError logs the message only if error is not nil
 func LogOnError(ctx context.Context, message string, err error) {
 	if err != nil {
 		log.FromCtx(ctx).ErrorContext(ctx, fmt.Sprint(message, err))
-	}
-}
-
-// LogOnErrorWithLogger logs the message only if error is not nil.
-func LogOnErrorWithLogger(logger *slog.Logger, message string, err error) {
-	if err != nil {
-		logger.Error(fmt.Sprint(message, err))
 	}
 }
 
