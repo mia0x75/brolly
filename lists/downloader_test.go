@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"sync/atomic"
+	"testing"
 	"time"
 
 	"github.com/mia0x75/brolly/config"
@@ -19,7 +20,93 @@ import (
 	"github.com/mia0x75/brolly/log"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/stretchr/testify/require"
 )
+
+func TestDownloadRejectsOversizedResponseWithoutRetry(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("TMPDIR", dir)
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Length", "67108865")
+		_, _ = io.WriteString(w, "partial.example\n")
+	}))
+	defer server.Close()
+	dl := newDownloader(config.Downloader{Attempts: 2}, nil)
+	reader, err := dl.DownloadFile(t.Context(), server.URL)
+	if reader != nil {
+		_ = reader.Close()
+	}
+	require.ErrorContains(t, err, "exceeds")
+	require.Nil(t, reader)
+	require.EqualValues(t, 1, requests.Load())
+	files, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Empty(t, files)
+}
+
+type countedDownloadBody struct {
+	remaining int64
+	read      int64
+	closed    bool
+}
+
+func (b *countedDownloadBody) Read(p []byte) (int, error) {
+	n := int(min(int64(len(p)), b.remaining))
+	if n == 0 {
+		return 0, io.EOF
+	}
+	clear(p[:n])
+	b.remaining -= int64(n)
+	b.read += int64(n)
+
+	return n, nil
+}
+
+func (b *countedDownloadBody) Close() error {
+	b.closed = true
+
+	return nil
+}
+
+func TestStageDownloadBoundsActualBodySize(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("TMPDIR", dir)
+	for _, tc := range []struct {
+		name string
+		size int64
+		fail bool
+	}{
+		{name: "empty"},
+		{name: "at limit", size: 64 << 20},
+		{name: "over limit", size: 64<<20 + 1, fail: true},
+		{name: "does not drain oversized source", size: 128 << 20, fail: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := &countedDownloadBody{remaining: tc.size}
+			reader, err := stageDownload(body)
+			if reader != nil {
+				defer reader.Close()
+			}
+			require.True(t, body.closed)
+			if tc.fail {
+				require.ErrorContains(t, err, "exceeds")
+				require.Nil(t, reader)
+				require.EqualValues(t, 64<<20+1, body.read)
+			} else {
+				require.NoError(t, err)
+				n, readErr := io.Copy(io.Discard, reader)
+				require.NoError(t, readErr)
+				require.Equal(t, tc.size, n)
+				require.NoError(t, reader.Close())
+			}
+			files, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			require.Empty(t, files)
+		})
+	}
+}
 
 var _ = Describe("Downloader", func() {
 	var (

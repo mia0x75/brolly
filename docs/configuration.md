@@ -2078,6 +2078,9 @@ HTTP/3 DoH request bodies also have a 20-second read deadline.
 Log cleanup has separate timeouts: execution can take up to 100 seconds, and the response write timeout is 120 seconds. If execution times out, the response includes the number of rows deleted by committed batches.
 
 The body is downloaded completely to a temporary file before parsing or caching. Truncated bodies and body timeouts count toward `attempts`; failed attempts never publish partial rules.
+Each HTTP(S) source is limited to 64 MiB of response data, measured as it is read, including automatic decompression.
+Responses over this limit are not retried, and the disk cache does not hide the error. Existing in-memory rules stay in use, and the failed temporary file is deleted immediately.
+If a valid source exceeds this limit, split it into smaller sources.
 The temporary directory (default `/tmp`, configurable through `TMPDIR`) must be writable and have enough space for concurrent downloads. With a read-only container filesystem, mount a writable temporary volume at `/tmp`.
 
 `cachePath` (default: empty): directory for an on-disk cache of downloaded sources. When set, brolly sends HTTP

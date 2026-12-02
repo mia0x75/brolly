@@ -2,6 +2,7 @@ package lists
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,6 +21,102 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+func TestDownloadSizeTakesPriorityOverGzipChecksumError(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		size     int64
+		attempts int32
+	}{
+		{name: "within limit still retries", size: 64 << 20, attempts: 2},
+		{name: "over limit does not retry or use stale cache", size: 64<<20 + 1, attempts: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			staging := t.TempDir()
+			t.Setenv("TMPDIR", staging)
+			var compressed bytes.Buffer
+			writer := gzip.NewWriter(&compressed)
+			_, err := io.Copy(writer, &countedDownloadBody{remaining: tc.size})
+			require.NoError(t, err)
+			require.NoError(t, writer.Close())
+			payload := compressed.Bytes()
+			const gzipTrailerBytes = 8
+			// The last decompression read must return data and a checksum error together.
+			payload[len(payload)-gzipTrailerBytes] ^= 1
+			var attempts atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				attempts.Add(1)
+				w.Header().Set("Content-Encoding", "gzip")
+				_, _ = w.Write(payload)
+			}))
+			defer server.Close()
+			cacheDir := t.TempDir()
+			path := cacheFilePath(cacheDir, server.URL)
+			require.NoError(t, os.WriteFile(path, []byte("accepted.example\n"), 0o600))
+			dl := NewDownloader(config.Downloader{Attempts: 2, CachePath: cacheDir}, nil)
+			body, err := dl.DownloadFile(t.Context(), server.URL)
+			if body != nil {
+				t.Cleanup(func() { require.NoError(t, body.Close()) })
+			}
+			if tc.attempts == 1 {
+				require.ErrorContains(t, err, "exceeds")
+				require.Nil(t, body)
+			} else {
+				require.NoError(t, err)
+				data, readErr := io.ReadAll(body)
+				require.NoError(t, readErr)
+				require.Equal(t, "accepted.example\n", string(data))
+			}
+			require.Equal(t, tc.attempts, attempts.Load())
+			cached, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.Equal(t, "accepted.example\n", string(cached))
+			files, err := os.ReadDir(staging)
+			require.NoError(t, err)
+			require.Empty(t, files)
+		})
+	}
+}
+
+func TestOversizedRefreshPreservesAcceptedRulesAndCache(t *testing.T) {
+	var refresh atomic.Bool
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if refresh.Load() {
+			attempts.Add(1)
+			w.Header().Set("Content-Length", "67108865")
+			w.Header().Set("ETag", "oversized")
+			_, _ = io.WriteString(w, "partial.example\n")
+
+			return
+		}
+		w.Header().Set("ETag", "accepted")
+		_, _ = io.WriteString(w, "accepted.example\n")
+	}))
+	defer server.Close()
+	cfg, err := config.WithDefaults[config.SourceLoading]()
+	require.NoError(t, err)
+	cfg.Strategy = config.InitStrategyFailOnError
+	cfg.RefreshPeriod = -1
+	cfg.Downloads.Attempts = 2
+	cfg.Downloads.CachePath = t.TempDir()
+	dl := newCachingDownloader(newDownloader(cfg.Downloads, nil), cfg.Downloads.CachePath)
+	cache, err := NewListCache(t.Context(), ListCacheTypeDenylist, cfg,
+		map[string][]config.BytesSource{"ads": config.NewBytesSources(server.URL)}, dl)
+	require.NoError(t, err)
+	refresh.Store(true)
+	require.ErrorContains(t, cache.Refresh(t.Context()), "exceeds")
+	require.EqualValues(t, 1, attempts.Load())
+	require.NotEmpty(t, cache.Match("accepted.example", []string{"ads"}))
+	require.Empty(t, cache.Match("partial.example", []string{"ads"}))
+	body, err := os.ReadFile(cacheFilePath(cfg.Downloads.CachePath, server.URL))
+	require.NoError(t, err)
+	require.Equal(t, "accepted.example\n", string(body))
+	require.Equal(t, "accepted", dl.conditionalHeader(server.URL).Get("If-None-Match"))
+	files, err := os.ReadDir(cfg.Downloads.CachePath)
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+}
 
 func TestDownloadCachePublishesBodyAndValidatorsTogether(t *testing.T) {
 	dir := t.TempDir()

@@ -20,6 +20,14 @@ import (
 // cacheDirPermission is used when creating the on-disk download cache directory.
 const cacheDirPermission os.FileMode = 0o750
 
+const maxDownloadBytes int64 = 64 << 20
+
+type downloadSizeError struct{}
+
+func (*downloadSizeError) Error() string {
+	return fmt.Sprintf("download body exceeds %d bytes", maxDownloadBytes)
+}
+
 // TransientError represents a temporary error like timeout, network errors...
 type TransientError struct {
 	inner error
@@ -141,22 +149,7 @@ func (d *httpDownloader) download(ctx context.Context, link string, reqHeader ht
 
 				return &httpStatusError{code: resp.StatusCode}
 			}
-			result = &downloadResponse{statusCode: resp.StatusCode, header: resp.Header}
-			if resp.StatusCode == http.StatusNotModified {
-				_ = resp.Body.Close()
-				cancel(nil)
-
-				return nil
-			}
-			body := &downloadBody{
-				ReadCloser: resp.Body,
-				cause:      func() error { return context.Cause(requestCtx) },
-				cancel:     cancel,
-			}
-			if d.cfg.ReadTimeout > 0 {
-				body.timer = time.AfterFunc(d.cfg.ReadTimeout.ToDuration(), func() { cancel(context.DeadlineExceeded) })
-			}
-			result.body, err = stageDownload(body)
+			result, err = d.stageResponse(requestCtx, resp, cancel)
 
 			return err
 		},
@@ -173,6 +166,39 @@ func (d *httpDownloader) download(ctx context.Context, link string, reqHeader ht
 	return result, nil
 }
 
+func (d *httpDownloader) stageResponse(ctx context.Context, resp *http.Response,
+	cancel context.CancelCauseFunc,
+) (*downloadResponse, error) {
+	result := &downloadResponse{statusCode: resp.StatusCode, header: resp.Header}
+	if resp.StatusCode == http.StatusNotModified {
+		_ = resp.Body.Close()
+		cancel(nil)
+
+		return result, nil
+	}
+	if resp.ContentLength > maxDownloadBytes {
+		_ = resp.Body.Close()
+		cancel(nil)
+
+		return nil, retry.Unrecoverable(&downloadSizeError{})
+	}
+	body := &downloadBody{
+		ReadCloser: resp.Body,
+		cause:      func() error { return context.Cause(ctx) },
+		cancel:     cancel,
+	}
+	if d.cfg.ReadTimeout > 0 {
+		body.timer = time.AfterFunc(d.cfg.ReadTimeout.ToDuration(), func() { cancel(context.DeadlineExceeded) })
+	}
+	var err error
+	result.body, err = stageDownload(body)
+	if _, oversized := errors.AsType[*downloadSizeError](err); oversized {
+		return nil, retry.Unrecoverable(err)
+	}
+
+	return result, err
+}
+
 // stageDownload bounds memory use while keeping failed attempts out of parsers and caches.
 func stageDownload(body io.ReadCloser) (io.ReadCloser, error) {
 	defer body.Close()
@@ -182,7 +208,13 @@ func stageDownload(body io.ReadCloser) (io.ReadCloser, error) {
 		return nil, fmt.Errorf("create download staging file: %w", err)
 	}
 	staged := &stagedDownload{File: file}
-	if _, err := io.Copy(file, body); err != nil {
+	size, err := io.Copy(file, io.LimitReader(body, maxDownloadBytes+1))
+	if size > maxDownloadBytes {
+		_ = staged.Close()
+
+		return nil, &downloadSizeError{}
+	}
+	if err != nil {
 		_ = staged.Close()
 		err = util.RedactURLError(err)
 		var netErr net.Error

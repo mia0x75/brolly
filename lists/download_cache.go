@@ -85,7 +85,9 @@ func (c *cachingDownloader) DownloadFile(ctx context.Context, link string) (io.R
 		// (connection/timeout/DNS error). If the host answered with an HTTP error
 		// status (4xx/5xx) it is reachable, so we surface the error and let the
 		// existing in-memory cache stand rather than masking a removed/changed source.
-		if _, ok := errors.AsType[*httpStatusError](err); !ok {
+		_, httpFailure := errors.AsType[*httpStatusError](err)
+		_, oversized := errors.AsType[*downloadSizeError](err)
+		if !httpFailure && !oversized {
 			if cached, openErr := openCached(c.dir, link); openErr == nil {
 				logger().LogAttrs(
 					ctx,
