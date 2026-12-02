@@ -310,6 +310,11 @@ func (r *CachingResolver) setTTLInCachedResponse(resp *dns.Msg, ttl time.Duratio
 
 // isRequestCacheable returns true if the request should be cached
 func (r *CachingResolver) isRequestCacheable(request *model.Request) bool {
+	// Non-recursive replies may be referrals, not complete recursive answers.
+	if !request.Req.RecursionDesired {
+		return false
+	}
+
 	// The shared key represents IN answers; unsigned cache fills cannot serve DNSSEC records.
 	for _, question := range request.Req.Question {
 		if question.Qclass != dns.ClassINET {
