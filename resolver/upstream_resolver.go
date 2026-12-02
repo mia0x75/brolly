@@ -496,7 +496,13 @@ func (r *dnsUpstreamClient) exchange(
 	})
 	defer stop()
 
-	resp, rtt, err := client.ExchangeWithConnContext(ctx, msg, conn)
+	// Keep the wire ID private even when the downstream client chooses its ID.
+	query := msg.Copy()
+	query.Id = dns.Id()
+	resp, rtt, err := client.ExchangeWithConnContext(ctx, query, conn)
+	if resp != nil {
+		resp.Id = msg.Id
+	}
 	if ctx.Err() == context.Canceled {
 		return resp, rtt, context.Canceled
 	}
