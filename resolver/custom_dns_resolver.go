@@ -258,7 +258,7 @@ func (r *CustomDNSResolver) Resolve(ctx context.Context, request *model.Request)
 		request.Req = rewritten
 	}
 
-	handled, response, err := r.processRequest(ctx, logger, request, make([]string, 0, len(r.cfg.Mapping)))
+	handled, response, err := r.processRequest(ctx, logger, request, nil)
 
 	// Revert the request before it leaves this resolver: the rewritten name is
 	// meant for the mapping, not for the rest of the chain.
