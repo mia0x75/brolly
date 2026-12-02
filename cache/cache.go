@@ -40,7 +40,7 @@ type ReloadEntryFn[T any] func(ctx context.Context, key string) (*T, time.Durati
 type PrefetchingOptions[T any] struct {
 	// ReloadFn reloads a missing-but-hot entry from upstream.
 	ReloadFn ReloadEntryFn[T]
-	// PrefetchExpires is the sliding window during which queries are counted.
+	// PrefetchExpires bounds each query-count window, starting at its first lookup.
 	PrefetchExpires time.Duration
 	// PrefetchThreshold is the minimum query count within PrefetchExpires for an
 	// entry to be eligible for prefetching. 0 prefetches every known entry.
@@ -447,28 +447,21 @@ func (c *prefetchingCache[T]) Put(key string, val *T, expiration time.Duration) 
 	}
 }
 
-// trackQuery increments the sliding-window query counter for a key and returns
+// trackQuery increments the fixed-window query counter for a key and returns
 // the count observed before this lookup (0 for the first ever query).
 func (c *prefetchingCache[T]) trackQuery(key string) uint32 {
+	c.entryMu.Lock()
+	defer c.entryMu.Unlock()
 	item := c.counts.Get(key)
-
-	var (
-		counter   *atomic.Uint32
-		previous  uint32
-		hadBefore = item != nil
-	)
-
-	if hadBefore {
-		counter = item.Value()
-		previous = counter.Load()
-	} else {
-		counter = new(atomic.Uint32)
+	if item != nil {
+		return item.Value().Add(1) - 1
 	}
 
-	counter.Add(1)
+	counter := new(atomic.Uint32)
+	counter.Store(1)
 	c.counts.Set(key, counter, c.prefetchExpires)
 
-	return previous
+	return 0
 }
 
 // shouldPrefetch reports whether a key was queried often enough to be reloaded.
