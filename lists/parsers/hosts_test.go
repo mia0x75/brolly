@@ -6,10 +6,48 @@ import (
 	"io"
 	"net"
 	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+func TestHostsRegexHashComments(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		line string
+		want string
+	}{
+		{name: "hash in character class", line: `/^ads[^#]*\.example$/`, want: `/^ads[^#]*\.example$/`},
+		{name: "trailing comment", line: `/^ads[^#]*\.example$/ # comment / ignored`, want: `/^ads[^#]*\.example$/`},
+		{name: "adjacent comment", line: `/^ads[^#]*\.example$/# comment`, want: `/^ads[^#]*\.example$/`},
+		{name: "adjacent path comment", line: `/^ads[^#]*\.example$/#comment/path`, want: `/^ads[^#]*\.example$/`},
+		{name: "adjacent URL comment", line: `/^ads[^#]*\.example$/#https://docs.example`, want: `/^ads[^#]*\.example$/`},
+		{name: "slash and hash in regex", line: `/^ads/path#fragment$/ # comment`, want: `/^ads/path#fragment$/`},
+		{name: "slash and hash before adjacent comment", line: `/^ads/path#fragment$/#comment/path`, want: `/^ads/path#fragment$/`},
+		{name: "character class slash before comment", line: `/^ads[a/#]*\.example$/#comment/path`, want: `/^ads[a/#]*\.example$/`},
+		{name: "escaped slash", line: `/^ads\/[^#]*$/ # comment`, want: `/^ads\/[^#]*$/`},
+		{name: "adblock markers", line: `||/^ads[^#]*$/^ # comment`, want: `/^ads[^#]*$/`},
+		{name: "ordinary host comment", line: `ads.example# comment`, want: `ads.example`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			entry, err := Hosts(strings.NewReader(tc.line)).Next(t.Context())
+			require.NoError(t, err)
+			var hosts []string
+			err = entry.ForEach(func(host string) error {
+				hosts = append(hosts, host)
+
+				return nil
+			})
+			require.NoError(t, err)
+			require.Equal(t, []string{tc.want}, hosts)
+		})
+	}
+}
 
 var _ = Describe("Hosts", func() {
 	var (

@@ -82,14 +82,9 @@ func (l *lines) Next(ctx context.Context) (string, error) {
 			continue // Adblock comment or identifier header
 		}
 
-		if idx := strings.IndexRune(text, '#'); idx != -1 {
-			if idx == 0 {
-				continue // commented line
-			}
-
-			// end of line comment
-			text = text[:idx]
-			text = strings.TrimRightFunc(text, unicode.IsSpace)
+		text = stripLineComment(text)
+		if text == "" {
+			continue
 		}
 
 		return text, nil
@@ -102,4 +97,31 @@ func (l *lines) Next(ctx context.Context) (string, error) {
 	}
 
 	return "", NewNonResumableError(io.EOF)
+}
+
+func stripLineComment(text string) string {
+	start := 0
+	entryEnd := strings.IndexFunc(text, unicode.IsSpace)
+	if entryEnd < 0 {
+		entryEnd = len(text)
+	}
+	entry := text[:entryEnd]
+	if strings.HasPrefix(strings.TrimPrefix(entry, "||"), "/") {
+		// Preserve a complete regex token, or the complete regex before an adjacent comment.
+		for end := entryEnd; end > 0; end-- {
+			if end != entryEnd && text[end] != '#' {
+				continue
+			}
+			if isRegex(strings.TrimSuffix(strings.TrimPrefix(text[:end], "||"), "^")) {
+				start = end
+
+				break
+			}
+		}
+	}
+	if idx := strings.IndexByte(text[start:], '#'); idx >= 0 {
+		return strings.TrimRightFunc(text[:start+idx], unicode.IsSpace)
+	}
+
+	return text
 }
