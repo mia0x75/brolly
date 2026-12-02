@@ -118,24 +118,18 @@ export function Operations() {
     },
   });
 
-  // Dismiss only the progress toast. Calling toast.dismiss without an id
-  // would dismiss every toast on the page.
-  const dismissCleanupToast = () => {
-    if (cleanupToastId.current === undefined) return;
-
-    toast.dismiss(cleanupToastId.current);
-    cleanupToastId.current = undefined;
-  };
-
   // Replace the progress toast with the result toast. The progress toast
   // stays visible for at least MIN_PROGRESS_TOAST_MS, so a fast cleanup does
   // not flash it away before the user can read it.
   const showCleanupResult = (showResult: () => void) => {
+    // Capture this cleanup's toast before another cleanup replaces the ref.
+    const toastId = cleanupToastId.current;
+    cleanupToastId.current = undefined;
     const elapsed = Date.now() - cleanupStartedAt.current;
     const delay = Math.max(0, MIN_PROGRESS_TOAST_MS - elapsed);
 
     window.setTimeout(() => {
-      dismissCleanupToast();
+      if (toastId !== undefined) toast.dismiss(toastId);
       showResult();
     }, delay);
   };

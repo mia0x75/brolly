@@ -15,7 +15,7 @@ import { type LogEntry } from "~/lib/api-types";
 
 test(
   "purging refreshes logs after success or partial failure and never queues an offline confirmation",
-  { timeout: 15_000 },
+  { timeout: 25_000 },
   async () => {
     const window = new Window({ url: "https://localhost/" });
     const globals = {
@@ -248,6 +248,94 @@ test(
         assert.doesNotMatch(summary, /older than/);
       } finally {
         globalThis.Date = realDate;
+      }
+
+      for (const status of [200, 500]) {
+        const secondCleanup = Promise.withResolvers<Response>();
+        let cleanupRequests = 0;
+        globalThis.fetch = async (input, options) => {
+          if (String(input).startsWith("/api/logs/query?")) {
+            return successfulFetch(input, options);
+          }
+          assert.equal(String(input), "/api/stats/cleanup?months=1");
+          assert.equal(options?.method, "POST");
+          cleanupRequests++;
+          return cleanupRequests === 1
+            ? Response.json({
+                months: 1,
+                queryLogsDeleted: 1,
+                metricsDeleted: 0,
+              })
+            : secondCleanup.promise;
+        };
+        const historyStart = toast.getHistory().length;
+        const unrelated = toast.success("Other maintenance complete");
+        try {
+          await clickButton("Purge Logs");
+          await clickButton("Confirm");
+          await waitFor(() => !client.isMutating());
+          await clickButton("Purge Logs");
+          await clickButton("Confirm");
+          await waitFor(
+            () => cleanupRequests === 2 && client.isMutating() === 1,
+          );
+          const progressIds = toast
+            .getHistory()
+            .slice(historyStart)
+            .filter((item) => "type" in item && item.type === "loading")
+            .map((item) => item.id);
+          assert.equal(progressIds.length, 2);
+          const [first, second] = progressIds;
+          assert.ok(first !== undefined && second !== undefined);
+          await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 1600));
+          });
+          assert.equal(
+            toast.getToasts().some((item) => item.id === first),
+            false,
+            "A finished cleanup must dismiss its own progress toast",
+          );
+          assert.ok(
+            toast.getToasts().some((item) => item.id === second),
+            "The next cleanup must keep its progress toast while pending",
+          );
+          assert.ok(toast.getToasts().some((item) => item.id === unrelated));
+          await act(async () => {
+            secondCleanup.resolve(
+              Response.json(
+                { months: 1, queryLogsDeleted: 1, metricsDeleted: 0 },
+                { status },
+              ),
+            );
+          });
+          await waitFor(() => !client.isMutating());
+          await waitFor(() =>
+            toast.getToasts().every((item) => !progressIds.includes(item.id)),
+          );
+          assert.ok(
+            toast
+              .getHistory()
+              .slice(historyStart)
+              .some(
+                (item) =>
+                  "title" in item &&
+                  item.title ===
+                    (status === 200
+                      ? "Cleanup complete"
+                      : "Failed to clean up history"),
+              ),
+          );
+        } finally {
+          await act(async () => {
+            secondCleanup.resolve(
+              Response.json({
+                months: 1,
+                queryLogsDeleted: 1,
+                metricsDeleted: 0,
+              }),
+            );
+          });
+        }
       }
 
       const attemptedOnline: boolean[] = [];
