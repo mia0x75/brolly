@@ -23,7 +23,8 @@ const (
 	rateLimitBucketCap = 16384
 
 	// rateLimitJanitorInterval is how often idle buckets are reclaimed.
-	rateLimitJanitorInterval = time.Minute
+	rateLimitJanitorInterval  = time.Minute
+	rateLimitDiagnosticBuffer = 1
 )
 
 type RateLimitingResolver struct {
@@ -31,9 +32,10 @@ type RateLimitingResolver struct {
 	NextResolver
 	typed
 
-	store  *bucketStore
-	clock  func() time.Time
-	logger *slog.Logger
+	store       *bucketStore
+	clock       func() time.Time
+	logger      *slog.Logger
+	diagnostics chan func()
 }
 
 func NewRateLimitingResolver(ctx context.Context, cfg config.RateLimit) *RateLimitingResolver {
@@ -48,6 +50,8 @@ func NewRateLimitingResolver(ctx context.Context, cfg config.RateLimit) *RateLim
 	}
 	r.store = newBucketStore(rate.Limit(cfg.Rate), int(cfg.Burst), rateLimitBucketCap)
 	r.store.startJanitor(ctx, rateLimitJanitorInterval)
+	r.diagnostics = make(chan func(), rateLimitDiagnosticBuffer)
+	go r.logDiagnostics(ctx)
 
 	return r
 }
@@ -94,7 +98,7 @@ func (r *RateLimitingResolver) recordDrop(ctx context.Context, req *model.Reques
 		return
 	}
 	fields := []slog.Attr{
-		slog.Any("client_ip", req.ClientIP),
+		slog.String("client_ip", req.ClientIP.String()),
 		slog.Any(logFieldProtocol, req.Protocol),
 		slog.Any("qname", util.LogQuestions(req.Req.Question)),
 		slog.Float64("bucket_tokens", e.limiter.Tokens()),
@@ -102,5 +106,26 @@ func (r *RateLimitingResolver) recordDrop(ctx context.Context, req *model.Reques
 	if len(req.Req.Question) > 0 {
 		fields = append(fields, slog.Any("qtype", req.Req.Question[0].Qtype))
 	}
-	r.logger.LogAttrs(ctx, slog.LevelWarn, "dropped query", fields...)
+	record := slog.NewRecord(time.Now(), slog.LevelWarn, "dropped query", 0)
+	record.AddAttrs(fields...)
+	handler := r.logger.Handler()
+	select {
+	case r.diagnostics <- func() { _ = handler.Handle(ctx, record) }:
+	default:
+	}
+}
+
+func (r *RateLimitingResolver) logDiagnostics(ctx context.Context) {
+	// shortcut: a blocked sink retains one worker; use a cancellable sink if it must exit at shutdown.
+	for {
+		select {
+		case diagnostic := <-r.diagnostics:
+			if ctx.Err() != nil {
+				return
+			}
+			diagnostic()
+		case <-ctx.Done():
+			return
+		}
+	}
 }

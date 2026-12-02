@@ -3,8 +3,12 @@ package resolver
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
+	"sync"
+	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mia0x75/brolly/config"
@@ -17,6 +21,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 )
 
 var _ = Describe("RateLimitingResolver", func() {
@@ -171,12 +176,12 @@ var _ = Describe("RateLimitingResolver", func() {
 			_, _ = sut.Resolve(ctx, req) // allowed
 			_, _ = sut.Resolve(ctx, req) // drop, log #1
 			_, _ = sut.Resolve(ctx, req) // drop in same second, no log
-			Expect(hook.Records()).Should(HaveLen(1))
+			Eventually(hook.Records).Should(HaveLen(1))
 
 			fakeNow = fakeNow.Add(2 * time.Second)
 			_, _ = sut.Resolve(ctx, req) // allowed (token refilled after 2 s)
 			_, _ = sut.Resolve(ctx, req) // drop, log #2 (window expired)
-			Expect(hook.Records()).Should(HaveLen(2))
+			Eventually(hook.Records).Should(HaveLen(2))
 		})
 
 		It("tracks one bucket per client prefix", func() {
@@ -224,3 +229,113 @@ var _ = Describe("RateLimitingResolver", func() {
 		})
 	})
 })
+
+type rateLimitStalledOutput struct {
+	started chan struct{}
+	release <-chan struct{}
+	records chan string
+	once    sync.Once
+}
+
+func (w *rateLimitStalledOutput) Write(p []byte) (int, error) {
+	w.once.Do(func() { close(w.started) })
+	<-w.release
+	w.records <- string(p)
+
+	return len(p), nil
+}
+
+func TestRateLimitingResolverDropsWithBlockedDiagnostics(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		release := make(chan struct{})
+		var releaseOnce sync.Once
+		unblock := func() { releaseOnce.Do(func() { close(release) }) }
+		defer unblock()
+		out := &rateLimitStalledOutput{
+			started: make(chan struct{}), release: release, records: make(chan string, 32),
+		}
+		r := NewRateLimitingResolver(ctx, config.RateLimit{
+			Enable: true, Rate: 1, Burst: 1, IPv4Prefix: 32, IPv6Prefix: 64,
+		})
+		r.logger = slog.New(slog.NewTextHandler(out, nil))
+		next := &mockResolver{}
+		next.On("Resolve", mock.Anything).Return(&Response{Res: new(dns.Msg)}, nil)
+		r.Next(next)
+		drop := func(req *Request) {
+			t.Helper()
+			_, err := r.Resolve(ctx, req)
+			require.NoError(t, err)
+			result := make(chan error, 1)
+			go func() { _, err := r.Resolve(ctx, req); result <- err }()
+			synctest.Wait()
+			select {
+			case err := <-result:
+				require.ErrorIs(t, err, ErrRateLimited)
+			default:
+				t.Fatal("rate-limited request waited for diagnostic output")
+			}
+		}
+		drop(newRequestWithClient("first.example.", A, "192.0.2.1"))
+		select {
+		case <-out.started:
+		default:
+			t.Fatal("drop diagnostic did not reach the output")
+		}
+
+		req := newRequestWithClient("before.example.", A, "192.0.2.2")
+		drop(req)
+		req.ClientIP[len(req.ClientIP)-1] = 99
+		req.Req.Question[0].Name = "after.example."
+		for i := range 16 {
+			req := newRequestWithClient("overflow.example.", A, "192.0.2.3")
+			req.ClientIP = net.IPv4(192, 0, 2, byte(i+3))
+			drop(req)
+		}
+		unblock()
+		synctest.Wait()
+		require.Len(t, out.records, 2, "only the active diagnostic and one queued diagnostic may be retained")
+		<-out.records
+		select {
+		case record := <-out.records:
+			require.Contains(t, record, "192.0.2.2")
+			require.NotContains(t, record, "192.0.2.99")
+			require.Contains(t, record, "before.example.")
+			require.NotContains(t, record, "after.example.")
+		default:
+			t.Fatal("queued diagnostic was not emitted")
+		}
+	})
+}
+
+func TestRateLimitingResolverDiagnosticsRetainRequestFields(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		r := NewRateLimitingResolver(ctx, config.RateLimit{
+			Enable: true, Rate: 1, Burst: 1, IPv4Prefix: 32, IPv6Prefix: 64,
+		})
+		logger, hook := log.NewMockLogger()
+		r.logger = logger
+		next := &mockResolver{}
+		next.On("Resolve", mock.Anything).Return(&Response{Res: new(dns.Msg)}, nil)
+		r.Next(next)
+		ctx = log.CtxWithAttrs(ctx, slog.String("request_id", "MOCK_REQUEST_ID"))
+		req := newRequestWithClient("example.com.", A, "192.0.2.1")
+		_, err := r.Resolve(ctx, req)
+		require.NoError(t, err)
+		_, err = r.Resolve(ctx, req)
+		require.ErrorIs(t, err, ErrRateLimited)
+		synctest.Wait()
+		records := hook.Records()
+		require.Len(t, records, 1)
+		fields := make(map[string]string)
+		records[0].Attrs(func(attr slog.Attr) bool {
+			fields[attr.Key] = attr.Value.String()
+
+			return true
+		})
+		require.Equal(t, "MOCK_REQUEST_ID", fields["request_id"])
+	})
+}
