@@ -37,7 +37,7 @@ func (u *Upstream) IsDefault() bool {
 		u.CommonName == "" && len(u.CertificateFingerprints) == 0 && len(u.IPs) == 0
 }
 
-// String returns the string representation of u
+// String returns a diagnostic representation, omitting HTTPS queries and fragments.
 func (u Upstream) String() string {
 	if u.IsDefault() {
 		return "no upstream"
@@ -66,9 +66,12 @@ func (u Upstream) String() string {
 		sb.WriteString(strconv.FormatUint(uint64(u.Port), 10))
 	}
 
-	if u.Path != "" {
-		sb.WriteString(u.Path)
+	path := u.Path
+	if u.Net == NetProtocolHttps {
+		path, _, _ = strings.Cut(path, "?")
+		path, _, _ = strings.Cut(path, "#")
 	}
+	sb.WriteString(path)
 
 	return sb.String()
 }

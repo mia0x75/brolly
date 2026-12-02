@@ -4,12 +4,38 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"net"
+	"testing"
 
 	"github.com/jedisct1/go-dnsstamps"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/stretchr/testify/require"
 )
+
+func TestUpstreamStringRedactsQuery(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		path string
+		want string
+	}{
+		{name: "query", path: "/dns-query?token=MOCK_TOKEN&key=MOCK_KEY", want: "/dns-query"},
+		{name: "encoded query", path: "/dns-query?token=MOCK%5FTOKEN", want: "/dns-query"},
+		{name: "malformed query", path: "/dns-query?token=MOCK_TOKEN%zz", want: "/dns-query"},
+		{name: "fragment", path: "/dns-query#MOCK_TOKEN", want: "/dns-query"},
+		{name: "escaped path", path: "/dns%3Fquery?token=MOCK_TOKEN", want: "/dns%3Fquery"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			upstream := Upstream{Net: NetProtocolHttps, Host: "dns.example", Port: 443, Path: tc.path}
+			require.Equal(t, "https://dns.example"+tc.want, upstream.String())
+			require.Equal(t, tc.path, upstream.Path)
+		})
+	}
+}
 
 var _ = Describe("ParseUpstream", func() {
 	suiteBeforeEach()

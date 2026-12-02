@@ -1,6 +1,7 @@
 package resolver
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -8,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -32,6 +35,135 @@ import (
 // dohTestURL is the upstream URL for DoH specs that answer at the transport
 // layer, where nothing ever dials it.
 const dohTestURL = "https://example.com/dns-query"
+
+func TestDoHCredentialSuccessDiagnostics(t *testing.T) {
+	const query = "token=MOCK_TOKEN&key=MOCK_KEY"
+	upstream, err := config.ParseUpstream("https://dns.example/dns-query?" + query)
+	require.NoError(t, err)
+	upstream.IPs = []net.IP{net.ParseIP("192.0.2.1")}
+	cfg := newUpstreamConfig(upstream, config.Upstreams{Timeout: config.Duration(time.Second)})
+	sut := newUpstreamResolverUnchecked(cfg, &Bootstrap{})
+	t.Cleanup(func() { require.NoError(t, sut.Close()) })
+	request := newRequest("host.example.", dns.Type(dns.TypeA))
+	packed, err := new(dns.Msg).SetReply(request.Req).Pack()
+	require.NoError(t, err)
+	sut.upstreamClient.(*httpUpstreamClient).client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		require.Equal(t, query, req.URL.RawQuery)
+		require.Equal(t, "/dns-query", req.URL.Path)
+		require.Equal(t, "dns.example", req.Host)
+
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{dnsContentType}},
+			Body:       io.NopCloser(bytes.NewReader(packed)),
+		}, nil
+	})
+	var output bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&output, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	ctx, _ := log.NewCtx(t.Context(), logger)
+	cfg.LogConfig(logger)
+	group := config.NewUpstreamGroup("default", cfg.Upstreams, []config.Upstream{upstream})
+	group.LogConfig(logger)
+	lookup := config.ClientLookup{Upstream: upstream}
+	lookup.LogConfig(logger)
+	conditional := config.ConditionalUpstream{Mapping: config.ConditionalUpstreamMapping{
+		Upstreams: map[string][]config.Upstream{"example": {upstream}},
+	}}
+	conditional.LogConfig(logger)
+	response, err := sut.Resolve(ctx, request)
+	require.NoError(t, err)
+	require.Contains(t, response.Reason, "dns.example/dns-query")
+	require.Contains(t, output.String(), "received response from upstream")
+	queryLogger := QueryLoggingResolver{configurable: withConfig(&config.QueryLog{
+		Fields: []config.QueryLogField{config.QueryLogFieldResponseReason},
+	})}
+	entry := queryLogger.createLogEntry(request, response, time.Now(), 0)
+	for _, tc := range []struct{ name, value string }{
+		{name: "response reason", value: response.Reason},
+		{name: "logs", value: output.String()},
+		{name: "resolver description", value: sut.String()},
+		{name: "query log entry", value: entry.ResponseReason},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NotContains(t, tc.value, "MOCK_TOKEN")
+			require.NotContains(t, tc.value, "MOCK_KEY")
+		})
+	}
+	require.Equal(t, "/dns-query?"+query, sut.Upstream().Path)
+}
+
+func TestDoHCredentialClientErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		endpoint string
+		location string
+	}{
+		{name: "network", endpoint: "https://192.0.2.1/dns-query?token=MOCK_TOKEN"},
+		{name: "invalid request", endpoint: "https://192.0.2.1/%zz?token=MOCK_TOKEN"},
+		{name: "redirect", endpoint: "https://192.0.2.1/dns-query?token=MOCK_TOKEN", location: "http://dns.example/dns-query?token=MOCK_REDIRECT_TOKEN"},
+		{name: "invalid redirect", endpoint: "https://192.0.2.1/dns-query?token=MOCK_TOKEN", location: "https://dns.example/%zz?token=MOCK_REDIRECT_TOKEN"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := createUpstreamClient(upstreamConfig{Net: config.NetProtocolHttps}).(*httpUpstreamClient)
+			t.Cleanup(func() { require.NoError(t, client.Close()) })
+			client.client.Transport = roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+				if tc.location != "" {
+					return &http.Response{
+						StatusCode: http.StatusFound,
+						Header:     http.Header{"Location": []string{tc.location}},
+						Body:       http.NoBody,
+					}, nil
+				}
+
+				return nil, context.DeadlineExceeded
+			})
+			_, _, err := client.callExternal(t.Context(), new(dns.Msg).SetQuestion("host.example.", dns.TypeA), tc.endpoint)
+			require.Error(t, err)
+			require.NotContains(t, err.Error(), "MOCK_TOKEN")
+			require.NotContains(t, err.Error(), "MOCK_REDIRECT_TOKEN")
+			var urlErr *url.Error
+			require.ErrorAs(t, err, &urlErr)
+			if tc.name == "network" {
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				require.True(t, isTimeout(err))
+			}
+		})
+	}
+}
+
+func TestDoHCredentialRetryDiagnostics(t *testing.T) {
+	upstream, err := config.ParseUpstream("https://dns.example/dns-query?token=MOCK_TOKEN")
+	require.NoError(t, err)
+	upstream.IPs = []net.IP{net.ParseIP("192.0.2.1")}
+	cfg := newUpstreamConfig(upstream, config.Upstreams{Timeout: config.Duration(time.Second)})
+	sut := newUpstreamResolverUnchecked(cfg, &Bootstrap{})
+	t.Cleanup(func() { require.NoError(t, sut.Close()) })
+	calls := 0
+	sut.upstreamClient.(*httpUpstreamClient).client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		require.Equal(t, "token=MOCK_TOKEN", req.URL.RawQuery)
+
+		return nil, &net.OpError{Op: "read", Net: "tcp", Err: context.DeadlineExceeded}
+	})
+	var output bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&output, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	ctx, _ := log.NewCtx(t.Context(), logger)
+	_, err = sut.Resolve(ctx, newRequest("host.example.", dns.Type(dns.TypeA)))
+	require.Error(t, err)
+	require.Equal(t, retryAttempts, calls)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	var networkErr *net.OpError
+	require.ErrorAs(t, err, &networkErr)
+	require.Contains(t, output.String(), "retrying...")
+	for _, tc := range []struct{ name, value string }{
+		{name: "error", value: err.Error()},
+		{name: "retry logs", value: output.String()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NotContains(t, tc.value, "MOCK_TOKEN")
+		})
+	}
+}
 
 func TestDoHServfailFallsBack(t *testing.T) {
 	query := new(dns.Msg).SetQuestion("host.example.", dns.TypeA)

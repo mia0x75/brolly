@@ -356,7 +356,7 @@ func (r *httpUpstreamClient) attempt(
 	// attempt already consumed.
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, upstreamURL, bytes.NewReader(rawDNSMessage))
 	if err != nil {
-		return nil, false, fmt.Errorf("can't create the new request %w", err)
+		return nil, false, fmt.Errorf("can't create the new request %w", util.RedactURLError(err))
 	}
 
 	req.Header.Set("User-Agent", r.userAgent)
@@ -365,7 +365,7 @@ func (r *httpUpstreamClient) attempt(
 
 	resp, err := r.client.Do(req)
 
-	return resp, reused.Load(), err
+	return resp, reused.Load(), util.RedactURLError(err)
 }
 
 func (r *httpUpstreamClient) callExternal(
@@ -716,7 +716,7 @@ func (r *UpstreamResolver) Resolve(ctx context.Context, request *model.Request) 
 				return fmt.Errorf("upstream %s returned a response that does not match the request", r.cfg)
 			}
 			if err != nil {
-				return fmt.Errorf("can't resolve request via upstream server %s (%s): %w", r.cfg, upstreamURL, err)
+				return fmt.Errorf("can't resolve request via upstream server %s (%s): %w", r.cfg, ip, err)
 			}
 
 			resp = response
