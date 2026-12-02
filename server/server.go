@@ -35,6 +35,7 @@ import (
 
 const (
 	maxUDPBufferSize = 65535
+	dnsWriteTimeout  = 2 * time.Second
 	caExpiryYears    = 10
 	certExpiryYears  = 5
 
@@ -361,9 +362,10 @@ type listenerOptions struct {
 func createDNSServer(ctx context.Context, network, address string, tlsCfg *tls.Config, opts listenerOptions,
 ) (*dns.Server, error) {
 	srv := &dns.Server{
-		Addr:    address,
-		Net:     network,
-		Handler: dns.NewServeMux(),
+		Addr:         address,
+		Net:          network,
+		Handler:      dns.NewServeMux(),
+		WriteTimeout: dnsWriteTimeout,
 	}
 	srv.NotifyStartedFunc = func() {
 		var boundAddress net.Addr
@@ -436,7 +438,7 @@ func attachListener(ctx context.Context, srv *dns.Server, network, address strin
 		}
 
 		l = newProxyProtocolListener(l, opts.proxyProtocol)
-		srv.Listener = l
+		srv.Listener = newDNSStreamListener(l, srv.WriteTimeout)
 	case networkTCPTLS:
 		var l net.Listener
 		err := retry.Do(func() error {
@@ -450,7 +452,7 @@ func attachListener(ctx context.Context, srv *dns.Server, network, address strin
 		}
 
 		l = newProxyProtocolListener(l, opts.proxyProtocol)
-		srv.Listener = tls.NewListener(l, tlsCfg)
+		srv.Listener = newDNSStreamListener(tls.NewListener(l, tlsCfg), srv.WriteTimeout)
 	default:
 		return fmt.Errorf("unsupported DNS listener network %q", network)
 	}

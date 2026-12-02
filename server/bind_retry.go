@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net"
+	"sync"
 	"time"
 
 	"github.com/avast/retry-go/v4"
@@ -101,14 +102,14 @@ func bindDNSServer(ctx context.Context, srv *dns.Server) error {
 			return err
 		}
 
-		srv.Listener = l
+		srv.Listener = newDNSStreamListener(l, srv.WriteTimeout)
 	case networkTCPTLS:
 		l, err := listenTCPRetry(ctx, srv.Addr)
 		if err != nil {
 			return err
 		}
 
-		srv.Listener = tls.NewListener(l, srv.TLSConfig)
+		srv.Listener = newDNSStreamListener(tls.NewListener(l, srv.TLSConfig), srv.WriteTimeout)
 	default:
 		return fmt.Errorf("unsupported DNS listener network %q", srv.Net)
 	}
@@ -168,16 +169,120 @@ func serveDNSServer(ctx context.Context, srv *dns.Server) error {
 	return err
 }
 
-// closeServerSocket closes a bound server socket directly. During cancellation
-// it is a fallback when the server has not reached a serving state, so there
-// are no in-flight connections to drain. It also releases sockets after serving
-// finishes or when Stop is called before Start.
+// closeServerSocket also releases accepted streams when graceful shutdown times out.
 func closeServerSocket(srv *dns.Server) {
 	if srv.Listener != nil {
 		_ = srv.Listener.Close()
+		if listener, ok := srv.Listener.(*dnsStreamListener); ok {
+			listener.closeConnections()
+		}
 	}
 
 	if srv.PacketConn != nil {
 		_ = srv.PacketConn.Close()
 	}
+}
+
+type dnsStreamListener struct {
+	net.Listener
+
+	writeTimeout time.Duration
+	mu           sync.Mutex
+	conns        map[*dnsStreamConn]struct{}
+	forceClosed  bool
+}
+
+func newDNSStreamListener(listener net.Listener, timeout time.Duration) *dnsStreamListener {
+	if timeout <= 0 {
+		timeout = dnsWriteTimeout
+	}
+
+	return &dnsStreamListener{
+		Listener: listener, writeTimeout: timeout,
+		conns: make(map[*dnsStreamConn]struct{}),
+	}
+}
+
+func (l *dnsStreamListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	// A TLS handshake can write while miekg/dns is still reading the first query.
+	if err := conn.SetWriteDeadline(time.Now().Add(l.writeTimeout)); err != nil {
+		_ = conn.Close()
+
+		return nil, err
+	}
+	stream := &dnsStreamConn{Conn: conn, listener: l}
+	l.mu.Lock()
+	if l.forceClosed {
+		l.mu.Unlock()
+		_ = conn.Close()
+
+		return nil, net.ErrClosed
+	}
+	l.conns[stream] = struct{}{}
+	l.mu.Unlock()
+
+	return stream, nil
+}
+
+func (l *dnsStreamListener) closeConnections() {
+	l.mu.Lock()
+	l.forceClosed = true
+	conns := make([]*dnsStreamConn, 0, len(l.conns))
+	for conn := range l.conns {
+		conns = append(conns, conn)
+	}
+	l.mu.Unlock()
+	for _, conn := range conns {
+		conn.closeNow()
+	}
+}
+
+type dnsStreamConn struct {
+	net.Conn
+
+	listener *dnsStreamListener
+}
+
+func (c *dnsStreamConn) Write(data []byte) (int, error) {
+	// miekg/dns does not apply Server.WriteTimeout to accepted connections.
+	if err := c.SetWriteDeadline(time.Now().Add(c.listener.writeTimeout)); err != nil {
+		c.closeNow()
+
+		return 0, err
+	}
+	n, err := c.Conn.Write(data)
+	if err != nil {
+		c.closeNow()
+	}
+
+	return n, err
+}
+
+func (c *dnsStreamConn) closeNow() {
+	// TLS Close may block for another five seconds while sending close_notify.
+	if conn, ok := c.Conn.(*tls.Conn); ok {
+		_ = conn.NetConn().Close()
+	}
+	_ = c.Close()
+}
+
+func (c *dnsStreamConn) Close() error {
+	err := c.Conn.Close()
+	c.listener.mu.Lock()
+	delete(c.listener.conns, c)
+	c.listener.mu.Unlock()
+
+	return err
+}
+
+func (c *dnsStreamConn) ConnectionState() tls.ConnectionState {
+	if conn, ok := c.Conn.(interface{ ConnectionState() tls.ConnectionState }); ok {
+		return conn.ConnectionState()
+	}
+
+	return tls.ConnectionState{}
 }
