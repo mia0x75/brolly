@@ -240,7 +240,9 @@ var _ = Describe("DNSSECResolver", func() {
 
 			DescribeTable("tells the client why validation failed with an extended DNS error",
 				func(keys *dns.Msg, code uint16, text string) {
-					mockUpstream.On("Resolve", mock.Anything).Return(&model.Response{Res: response}, nil).Once()
+					mockUpstream.On("Resolve", mock.MatchedBy(func(req *model.Request) bool {
+						return req.Req.Question[0].Qtype == dns.TypeA
+					})).Return(&model.Response{Res: response}, nil)
 					if keys == nil {
 						mockUpstream.On("Resolve", mock.Anything).Return(nil, errors.New("i/o timeout"))
 					} else {
@@ -675,6 +677,38 @@ var _ = Describe("DNSSECResolver", func() {
 					return &model.Response{Res: reply.Copy(), RType: model.ResponseTypeRESOLVED}, nil
 				}
 			})
+
+			DescribeTable("returns truncated main replies without authenticating or caching a validation failure",
+				func(partial, retry bool) {
+					cache := withCache(config.Caching{})
+					truncated := &dns.Msg{Truncated: true, AuthenticatedData: true}
+					if partial {
+						truncated.Answer = signed(a)
+					}
+					replies = []*dns.Msg{truncated}
+					wantQueries := 1
+					if retry {
+						replies = append([]*dns.Msg{{Answer: []dns.RR{a}}}, replies...)
+						wantQueries++
+					}
+					resp := resolve()
+					Expect(resp.RType).Should(Equal(model.ResponseTypeRESOLVED))
+					Expect(resp.Res.Rcode).Should(Equal(dns.RcodeSuccess))
+					Expect(resp.Res.Truncated).Should(BeTrue())
+					Expect(resp.Res.AuthenticatedData).Should(BeFalse())
+					Expect(resp.Res.Answer).Should(ConsistOf(truncated.Answer))
+					Expect(truncated.AuthenticatedData).Should(BeTrue())
+					Expect(asked[dns.TypeA]).Should(Equal(wantQueries))
+					Expect(sut.failureCache.TotalCount()).Should(BeZero())
+					if !retry {
+						Expect(cache.EntryCount()).Should(BeZero())
+						Expect(asked[dns.TypeDNSKEY]).Should(BeZero())
+					}
+					replies = []*dns.Msg{{Answer: signed(a)}}
+					Expect(resolve().Res.AuthenticatedData).Should(BeTrue())
+					Expect(asked[dns.TypeA]).Should(Equal(wantQueries + 1))
+				}, Entry("empty answer", false, false), Entry("signed partial answer", true, false),
+				Entry("truncated retry after a bogus answer", false, true))
 
 			It("removes orphan signatures, unsigned authority NS and additional data only with AD", func() {
 				replies[0].Answer = append(replies[0].Answer, signed(newRR("example.com. 300 IN AAAA 2001:db8::1"))[1])
