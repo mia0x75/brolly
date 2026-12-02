@@ -2,6 +2,7 @@ package resolver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -55,6 +56,18 @@ func NewConditionalUpstreamResolver(
 	}
 
 	return &r, nil
+}
+
+// Close releases conditional upstreams; the main chain closes the next resolver.
+func (r *ConditionalUpstreamResolver) Close() error {
+	var errs []error
+	for _, upstream := range r.mapping {
+		if err := closeResolver(upstream); err != nil {
+			errs = append(errs, err)
+		}
+	}
+
+	return errors.Join(errs...)
 }
 
 func (r *ConditionalUpstreamResolver) processRequest(

@@ -751,6 +751,15 @@ func (r *UpstreamResolver) Resolve(ctx context.Context, request *model.Request) 
 	return &model.Response{Res: resp, Reason: fmt.Sprintf("RESOLVED (%s)", r.cfg)}, nil
 }
 
+// Close releases this upstream's clients; bootstrap is shared and closed by its owner.
+func (r *UpstreamResolver) Close() error {
+	if r.upstreamClient == nil {
+		return nil
+	}
+
+	return r.upstreamClient.Close()
+}
+
 func (r *UpstreamResolver) logResponse(
 	ctx context.Context, logger *slog.Logger, request *model.Request, resp *dns.Msg, ip net.IP, rtt time.Duration,
 ) {

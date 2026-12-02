@@ -54,6 +54,11 @@ func (r *StrictResolver) setResolvers(resolvers []*upstreamResolverStatus) {
 	r.resolvers.Store(&resolvers)
 }
 
+// Close releases the upstreams owned by this group.
+func (r *StrictResolver) Close() error {
+	return closeUpstreamResolvers(*r.resolvers.Load())
+}
+
 func (r *StrictResolver) Name() string {
 	return r.String()
 }

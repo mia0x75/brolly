@@ -49,6 +49,7 @@ const (
 type Server struct {
 	dnsServers    []*dns.Server
 	queryResolver resolver.ChainedResolver
+	bootstrap     io.Closer
 	cfg           *config.Config
 
 	servers          map[net.Listener]*httpServer
@@ -182,6 +183,7 @@ func NewServer(ctx context.Context, cfg *config.Config) (server *Server, err err
 	server = &Server{
 		dnsServers:       dnsServers,
 		queryResolver:    queryResolver,
+		bootstrap:        bootstrap,
 		cfg:              cfg,
 		servers:          make(map[net.Listener]*httpServer),
 		serverConfigs:    make(map[string]*httpServer),
@@ -925,6 +927,12 @@ func (s *Server) Stop(ctx context.Context) error {
 			}
 		}
 	})
+	if s.bootstrap == nil {
+		return errors.Join(errs...)
+	}
+	if err := s.bootstrap.Close(); err != nil {
+		errs = append(errs, fmt.Errorf("close bootstrap: %w", err))
+	}
 
 	return errors.Join(errs...)
 }

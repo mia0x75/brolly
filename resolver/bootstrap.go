@@ -124,6 +124,11 @@ func NewBootstrap(ctx context.Context, cfg *config.Config) (b *Bootstrap, err er
 	return b, nil
 }
 
+// Close releases the bootstrap lookup chain's upstream clients.
+func (b *Bootstrap) Close() error {
+	return closeResolver(b.resolver)
+}
+
 func (b *Bootstrap) Resolve(ctx context.Context, request *model.Request) (*model.Response, error) {
 	if b.resolver == nil {
 		// We could implement most queries using the `b.systemResolver.Lookup*` functions,

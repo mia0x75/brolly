@@ -140,6 +140,11 @@ func (r *ParallelBestResolver) setResolvers(resolvers []*upstreamResolverStatus)
 	r.resolvers.Store(&resolvers)
 }
 
+// Close releases the upstreams owned by this group.
+func (r *ParallelBestResolver) Close() error {
+	return closeUpstreamResolvers(*r.resolvers.Load())
+}
+
 func (r *ParallelBestResolver) Name() string {
 	return r.String()
 }

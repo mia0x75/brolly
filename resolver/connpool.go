@@ -170,33 +170,34 @@ func (p *connPool) get(ctx context.Context, addr string) (*muxConn, error) {
 	}
 }
 
-// pick reserves a slot on the oldest of addr's connections with one free, and
-// drops those that closed or sat idle past idleTTL. The caller holds p.mu.
+// pick reserves a slot on the oldest of addr's connections with one free.
+// Sweep all addresses so retired entries do not accumulate. The caller holds p.mu.
 func (p *connPool) pick(addr string) (conn *muxConn, stale []*muxConn) {
 	now := p.now()
-	all := p.conns[addr]
-	kept := all[:0]
+	for address, all := range p.conns {
+		kept := all[:0]
 
-	for _, c := range all {
-		if !c.usable(now, p.idleTTL) {
-			stale = append(stale, c)
+		for _, c := range all {
+			if !c.usable(now, p.idleTTL) {
+				stale = append(stale, c)
 
-			continue
+				continue
+			}
+
+			kept = append(kept, c)
+
+			if address == addr && conn == nil && c.reserve(now) {
+				conn = c
+			}
 		}
 
-		kept = append(kept, c)
+		clear(all[len(kept):])
 
-		if conn == nil && c.reserve(now) {
-			conn = c
+		if len(kept) == 0 {
+			delete(p.conns, address)
+		} else {
+			p.conns[address] = kept
 		}
-	}
-
-	clear(all[len(kept):])
-
-	if len(kept) == 0 {
-		delete(p.conns, addr)
-	} else {
-		p.conns[addr] = kept
 	}
 
 	return conn, stale
@@ -206,13 +207,23 @@ func (p *connPool) dial(ctx context.Context, addr string, call *dialCall) {
 	defer call.cancel()
 
 	conn, err := p.client.DialContext(ctx, addr)
+	var pooled *muxConn
+	if err == nil {
+		pooled = newMuxConn(conn, p.maxInFlight, p.timeout, p.now)
+		pooled.mu.Lock()
+		pooled.idleTTL = p.idleTTL
+		err = conn.SetReadDeadline(time.Now().Add(p.idleTTL))
+		pooled.mu.Unlock()
+	}
 
 	p.mu.Lock()
 	if p.dials[addr] != call {
 		p.mu.Unlock()
 
 		// Close detached this dial; never install it or remove a newer one.
-		if conn != nil {
+		if pooled != nil {
+			_ = pooled.close(net.ErrClosed)
+		} else if conn != nil {
 			_ = conn.Close()
 		}
 		call.err = net.ErrClosed
@@ -225,9 +236,12 @@ func (p *connPool) dial(ctx context.Context, addr string, call *dialCall) {
 
 	if err == nil {
 		p.dialed.Add(1)
-		p.conns[addr] = append(p.conns[addr], newMuxConn(conn, p.maxInFlight, p.timeout, p.now))
+		p.conns[addr] = append(p.conns[addr], pooled)
 	}
 	p.mu.Unlock()
+	if err != nil && pooled != nil {
+		_ = pooled.close(err)
+	}
 
 	call.err = err
 	close(call.done)
@@ -280,6 +294,7 @@ type muxConn struct {
 	conn    *dns.Conn
 	slots   chan struct{}
 	timeout time.Duration
+	idleTTL time.Duration
 	done    chan struct{}
 
 	// maxAbandoned is connPoolMaxAbandoned, overridable in tests.
@@ -562,6 +577,9 @@ func (c *muxConn) deliver(resp *dns.Msg, r reply, now time.Time) error {
 	}
 
 	var deadline time.Time
+	if c.idleTTL > 0 {
+		deadline = time.Now().Add(c.idleTTL)
+	}
 	if c.unanswered > 0 {
 		deadline = time.Now().Add(c.timeout)
 	}

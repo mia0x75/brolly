@@ -132,6 +132,18 @@ func (r *UpstreamTreeResolver) Name() string {
 	return r.String()
 }
 
+// Close releases every group's upstream connections.
+func (r *UpstreamTreeResolver) Close() error {
+	var errs []error
+	for _, branch := range r.branches {
+		if err := closeResolver(branch); err != nil {
+			errs = append(errs, err)
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
 func (r *UpstreamTreeResolver) String() string {
 	result := make([]string, 0, len(r.branches))
 

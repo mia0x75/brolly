@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"slices"
@@ -166,6 +167,35 @@ func ForEach(resolver Resolver, callback func(Resolver)) {
 			break
 		}
 	}
+}
+
+func closeResolver(resolver Resolver) error {
+	var errs []error
+	ForEach(resolver, func(resolver Resolver) {
+		if closer, ok := resolver.(io.Closer); ok {
+			if err := closer.Close(); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	})
+
+	return errors.Join(errs...)
+}
+
+func closeUpstreamResolvers(resolvers []*upstreamResolverStatus) error {
+	var errs []error
+	for _, status := range resolvers {
+		// Fast initialization borrows the server's shared bootstrap as a fallback.
+		if _, borrowed := status.resolver.(*Bootstrap); borrowed {
+			continue
+		}
+
+		if err := closeResolver(status.resolver); err != nil {
+			errs = append(errs, err)
+		}
+	}
+
+	return errors.Join(errs...)
 }
 
 // LogResolverConfig logs the resolver's type and config.

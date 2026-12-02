@@ -66,6 +66,11 @@ func NewClientNamesResolver(ctx context.Context,
 	return cr, err
 }
 
+// Close releases the separately owned reverse-lookup upstream.
+func (r *ClientNamesResolver) Close() error {
+	return closeResolver(r.externalResolver)
+}
+
 // LogConfig implements `config.Configurable`.
 func (r *ClientNamesResolver) LogConfig(logger *slog.Logger) {
 	r.cfg.LogConfig(logger)
