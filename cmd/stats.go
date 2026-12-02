@@ -11,7 +11,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/jedib0t/go-pretty/v6/table"
 	"github.com/jedib0t/go-pretty/v6/text"
@@ -19,12 +18,12 @@ import (
 )
 
 const (
-	statsTimeFormat    = "2006-01-02 15:04"
 	statsTypeColLabel  = "Type"
 	statsCountColLabel = "Count"
 	emptyNote          = "(none)"
 	percentMultiplier  = 100
 	statsDefaultDays   = 7
+	statsMonthDays     = 30
 	statsDefaultLimit  = 10
 
 	// statsColSecond/statsColThird are 1-based table column indexes used for
@@ -44,7 +43,7 @@ func newStatsCommand() *cobra.Command {
 		PersistentPreRunE: initConfigPreRun,
 	}
 
-	c.Flags().IntP("days", "d", statsDefaultDays, "time window in days for top lists and query types")
+	c.Flags().IntP("days", "d", statsDefaultDays, "time window in days for top lists and query types (7 or 30)")
 	c.Flags().IntP("limit", "l", statsDefaultLimit, "number of entries shown in the top lists")
 
 	return c
@@ -104,6 +103,9 @@ func stats(cmd *cobra.Command, _ []string) error {
 	days, err := cmd.Flags().GetInt("days")
 	if err != nil {
 		return err
+	}
+	if days != statsDefaultDays && days != statsMonthDays {
+		return fmt.Errorf("--days must be %d or %d", statsDefaultDays, statsMonthDays)
 	}
 
 	limit, err := cmd.Flags().GetInt("limit")
@@ -228,11 +230,8 @@ func getJSON(ctx context.Context, path string, query url.Values, out any) error 
 
 // renderStats writes a human-readable dashboard of the stats snapshot to w.
 func renderStats(w io.Writer, s *statsSnapshot) {
-	end := time.Now().UTC()
-	start := end.AddDate(0, 0, -s.days)
-
-	fmt.Fprintf(w, "Window: %s .. %s (UTC) - top lists cover the last %d day(s)\n\n",
-		start.Format(statsTimeFormat), end.Format(statsTimeFormat), s.days)
+	fmt.Fprintf(w, "Window: last %d calendar day(s), including today (server time) - "+
+		"top lists and query types\n\n", s.days)
 
 	renderSummary(w, s.summary)
 	renderTopTable(w, "Top Domains", s.topDomain)

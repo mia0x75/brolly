@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -36,6 +37,24 @@ func sampleStats() *statsSnapshot {
 }
 
 var _ = Describe("renderStats", func() {
+	DescribeTable("shows server calendar windows without guessing dates", func(days int, want string) {
+		snapshot := sampleStats()
+		snapshot.days = days
+		var buf bytes.Buffer
+		renderStats(&buf, snapshot)
+		out := buf.String()
+		header, _, _ := strings.Cut(out, "\n")
+
+		Expect(out).Should(HavePrefix(want + "\n\n"))
+		Expect(header).ShouldNot(ContainSubstring("UTC"))
+		Expect(header).ShouldNot(MatchRegexp(`\d{4}-\d{2}-\d{2}`))
+	},
+		Entry("seven days", 7,
+			"Window: last 7 calendar day(s), including today (server time) - top lists and query types"),
+		Entry("thirty days", 30,
+			"Window: last 30 calendar day(s), including today (server time) - top lists and query types"),
+	)
+
 	It("renders a populated snapshot with formatted numbers and all sections", func() {
 		var buf bytes.Buffer
 
@@ -43,8 +62,8 @@ var _ = Describe("renderStats", func() {
 		out := buf.String()
 
 		Expect(out).Should(ContainSubstring("Window:"))
-		Expect(out).Should(ContainSubstring("(UTC)"))
-		Expect(out).Should(ContainSubstring("last 7 day(s)"))
+		Expect(out).Should(ContainSubstring("(server time)"))
+		Expect(out).Should(ContainSubstring("last 7 calendar day(s), including today"))
 		Expect(out).Should(ContainSubstring("Summary (all time)"))
 		Expect(out).Should(ContainSubstring("Queries"))
 		Expect(out).Should(ContainSubstring("12,431")) // thousands separator
@@ -122,6 +141,43 @@ var _ = Describe("stats command", func() {
 		ts.Close()
 	})
 
+	It("documents the supported day windows", func() {
+		Expect(newStatsCommand().Flags().Lookup("days").Usage).Should(ContainSubstring("7 or 30"))
+	})
+
+	When("the days flag is unsupported", func() {
+		var requests atomic.Int32
+
+		BeforeEach(func() {
+			requests.Store(0)
+			handler = func(w http.ResponseWriter, _ *http.Request) {
+				requests.Add(1)
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}
+		})
+
+		DescribeTable("rejects the window before making API requests", func(days string) {
+			cmd := withContext(newStatsCommand())
+			var buf bytes.Buffer
+			cmd.SetOut(&buf)
+			Expect(cmd.Flags().Set("days", days)).Should(Succeed())
+
+			Expect(stats(cmd, []string{})).Should(MatchError("--days must be 7 or 30"))
+			Expect(requests.Load()).Should(BeZero())
+			Expect(buf.String()).Should(BeEmpty())
+		},
+			Entry("negative", "-1"),
+			Entry("all time", "0"),
+			Entry("one day", "1"),
+			Entry("two days", "2"),
+			Entry("six days", "6"),
+			Entry("fourteen days", "14"),
+			Entry("twenty-nine days", "29"),
+			Entry("thirty-one days", "31"),
+			Entry("ninety days", "90"),
+		)
+	})
+
 	When("stats are available", func() {
 		BeforeEach(func() {
 			handler = func(w http.ResponseWriter, r *http.Request) {
@@ -185,19 +241,22 @@ var _ = Describe("stats command", func() {
 			}
 		})
 
-		It("passes them to the API and tolerates disabled lists", func() {
+		DescribeTable("passes them to the API and tolerates disabled lists", func(days string) {
 			cmd := withContext(newStatsCommand())
 			var buf bytes.Buffer
 			cmd.SetOut(&buf)
-			Expect(cmd.Flags().Set("days", "30")).Should(Succeed())
+			Expect(cmd.Flags().Set("days", days)).Should(Succeed())
 			Expect(cmd.Flags().Set("limit", "5")).Should(Succeed())
 
 			Expect(stats(cmd, []string{})).Should(Succeed())
-			Expect(seen).Should(ContainSubstring("days=30"))
+			Expect(seen).Should(ContainSubstring("days=" + days))
 			Expect(seen).Should(ContainSubstring("limit=5"))
 			// a disabled lists endpoint must not fail the command
 			Expect(buf.String()).Should(ContainSubstring("Lists: (none)"))
-		})
+		},
+			Entry("seven days", "7"),
+			Entry("thirty days", "30"),
+		)
 	})
 
 	When("statistics are disabled (503)", func() {
