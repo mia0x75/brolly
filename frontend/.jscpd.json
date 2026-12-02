@@ -1,6 +1,6 @@
 {
   "pattern": "src/**",
-  "format": ["javascript", "typescript"],
+  "format": ["javascript", "typescript", "jsx", "tsx"],
   "minLines": 5,
   "minTokens": 70,
   "threshold": 0,
