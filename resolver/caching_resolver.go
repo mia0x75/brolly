@@ -294,9 +294,11 @@ func (r *CachingResolver) setTTLInCachedResponse(resp *dns.Msg, ttl time.Duratio
 
 	// A rounded TTL of zero can still be used before expiry, but expired data cannot.
 	elapsedTime := max(lifetime-ttl, 0)
-	resp.Extra = slices.DeleteFunc(resp.Extra, func(rr dns.RR) bool {
+	expired := func(rr dns.RR) bool {
 		return rr.Header().Rrtype != dns.TypeOPT && time.Duration(rr.Header().Ttl)*time.Second <= elapsedTime
-	})
+	}
+	resp.Ns = slices.DeleteFunc(resp.Ns, expired)
+	resp.Extra = slices.DeleteFunc(resp.Extra, expired)
 
 	var elapsed uint32
 	if remaining := boundedTTL(int64(ttl / time.Second)); baseTTL > remaining {
