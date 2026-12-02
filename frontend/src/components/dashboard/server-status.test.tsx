@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Window } from "happy-dom";
 import { act } from "react";
 
-test("auto-enable polling accepts renewed deadlines and preserves near-zero transitions", async () => {
+test("blocking status preserves countdown transitions and shows the disabled group scope", async () => {
   const window = new Window({ url: "https://localhost/" });
   const globals = {
     window,
@@ -160,6 +160,69 @@ test("auto-enable polling accepts renewed deadlines and preserves near-zero tran
       container.textContent ?? "",
       /disabled until manually enabled/,
     );
+
+    let enabled = false;
+    let enableRequests = 0;
+    let autoEnableInSec = 0;
+    globalThis.fetch = async (input, init) => {
+      if (String(input) === "/api/blocking/enable") {
+        assert.equal(init?.method, "POST");
+        enabled = true;
+        enableRequests++;
+        return new Response(null, { status: 204 });
+      }
+      assert.equal(String(input), "/api/blocking/status");
+      return Response.json({
+        enabled,
+        autoEnableInSec,
+        disabledGroups: enabled ? [] : ["ads", "tracking"],
+      });
+    };
+    const refresh = async () => {
+      await act(async () => {
+        await client.invalidateQueries({ queryKey: ["blocking-status"] });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    };
+    await refresh();
+    assert.match(container.textContent ?? "", /Groups disabled/);
+    assert.match(
+      container.textContent ?? "",
+      /Blocking for groups ads, tracking/,
+    );
+    assert.doesNotMatch(container.textContent ?? "", /Blocking is disabled/);
+    assert.match(
+      container.textContent ?? "",
+      /disabled until manually enabled/,
+    );
+
+    autoEnableInSec = 300;
+    await refresh();
+    assert.match(
+      container.textContent ?? "",
+      /Blocking for groups ads, tracking/,
+    );
+    assert.match(container.textContent ?? "", /Auto-enables in 5m 00s/);
+    autoEnableInSec = 1;
+    now += 300_000;
+    await tick();
+    assert.match(
+      container.textContent ?? "",
+      /Blocking for groups ads, tracking/,
+    );
+    assert.match(container.textContent ?? "", /Re-enabling/);
+
+    const enableButton = container.querySelector("button");
+    assert.ok(enableButton);
+    assert.equal(enableButton.textContent?.trim(), "Enable all groups");
+    await act(async () => {
+      enableButton.click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    assert.equal(enableRequests, 1);
+    assert.match(container.textContent ?? "", /Blocking is currently enabled/);
+    assert.doesNotMatch(container.textContent ?? "", /Blocking for groups/);
+    assert.doesNotMatch(container.textContent ?? "", /Enable all groups/);
   } finally {
     await act(async () => root.unmount());
     client.clear();

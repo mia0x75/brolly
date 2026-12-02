@@ -163,6 +163,11 @@ export function ServerStatus() {
     return `${minutes}m ${remainingSeconds.toString().padStart(2, "0")}s`;
   };
 
+  const disabledGroups = status?.disabledGroups ?? [];
+  const blockingScope =
+    disabledGroups.length > 0
+      ? `Blocking for groups ${disabledGroups.join(", ")}`
+      : "Blocking";
   let description = "";
 
   if (error) {
@@ -170,11 +175,11 @@ export function ServerStatus() {
   } else if (status?.enabled) {
     description = "Blocking is currently enabled.";
   } else if (countdown !== null && countdown > 0) {
-    description = `Blocking is temporarily disabled. Auto-enables in ${formatTime(countdown)}.`;
+    description = `${blockingScope} is temporarily disabled. Auto-enables in ${formatTime(countdown)}.`;
   } else if (awaitingAutoEnable) {
-    description = "Blocking is temporarily disabled. Re-enabling…";
+    description = `${blockingScope} is temporarily disabled. Re-enabling…`;
   } else if (!isLoading) {
-    description = "Blocking is disabled until manually enabled.";
+    description = `${blockingScope} is disabled until manually enabled.`;
   }
 
   let content = null;
@@ -220,7 +225,7 @@ export function ServerStatus() {
         disabled={enableMutation.isPending}
       >
         <Power className="h-4 w-4" />
-        Enable
+        {disabledGroups.length > 0 ? "Enable all groups" : "Enable"}
       </Button>
     );
   } else {
@@ -248,7 +253,11 @@ export function ServerStatus() {
                 : "border-red-400 bg-red-400/10 text-red-400",
             )}
           >
-            {status?.enabled ? "Enabled" : "Disabled"}
+            {status?.enabled
+              ? "Enabled"
+              : disabledGroups.length > 0
+                ? "Groups disabled"
+                : "Disabled"}
           </Badge>
         </CardTitle>
         <CardDescription>{description}</CardDescription>
