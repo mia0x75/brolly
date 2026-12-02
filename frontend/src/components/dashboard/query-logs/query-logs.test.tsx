@@ -4,7 +4,7 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-test("Next waits for a pending page before advancing its cursor", async () => {
+test("DNS log filtering and paging", { timeout: 15_000 }, async () => {
   const browser = new Window({ url: "https://localhost/" });
   const values = {
     window: browser,
@@ -41,11 +41,16 @@ test("Next waits for a pending page before advancing its cursor", async () => {
   const originalFetch = globalThis.fetch;
   const { createRoot } = await import("react-dom/client");
   const { QueryLogs } = await import("./query-logs");
+  const { QueryTool } = await import("~/components/dashboard/query-tool");
   const { toast } = await import("sonner");
   const cursors: Array<string | null> = [];
   const filters: URLSearchParams[] = [];
   const pending = Promise.withResolvers<Response>();
-  const items = ["", null, "known-client"].map((clientName, index) => ({
+  const items = [
+    ["", "A"],
+    [null, "HTTPS"],
+    ["known-client", "PTR"],
+  ].map(([clientName, questionType], index) => ({
     id: String(index + 1),
     requestTs: "2026-11-29T12:00:00Z",
     clientIp: `192.0.2.${index + 1}`,
@@ -54,7 +59,7 @@ test("Next waits for a pending page before advancing its cursor", async () => {
     reason: "test upstream",
     questionName: "client-fallback.test",
     responseType: "RESOLVED",
-    questionType: "A",
+    questionType,
   }));
   globalThis.fetch = async (input) => {
     const url = new URL(String(input), "https://localhost/");
@@ -79,14 +84,17 @@ test("Next waits for a pending page before advancing its cursor", async () => {
     assert.ok(button instanceof browser.HTMLButtonElement);
     return button;
   };
-  const waitFor = async (check: () => boolean) => {
+  const waitFor = async (
+    check: () => boolean,
+    message = "Timed out waiting for pagination",
+  ) => {
     for (let i = 0; i < 100; i++) {
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 10));
       });
       if (check()) return;
     }
-    assert.fail("Timed out waiting for pagination");
+    assert.fail(message);
   };
   try {
     await act(async () => {
@@ -100,6 +108,8 @@ test("Next waits for a pending page before advancing its cursor", async () => {
     assert.match(container.textContent ?? "", /192\.0\.2\.1/);
     assert.match(container.textContent ?? "", /192\.0\.2\.2/);
     assert.match(container.textContent ?? "", /known-client/);
+    assert.match(container.textContent ?? "", /HTTPS/);
+    assert.match(container.textContent ?? "", /PTR/);
     await act(async () => {
       next().click();
     });
@@ -176,6 +186,72 @@ test("Next waits for a pending page before advancing its cursor", async () => {
         filters.some((params) => params.get("responseType") === type),
       );
     }
+    const recordType = container.querySelector(
+      '[aria-label="DNS record type"]',
+    );
+    assert.ok(
+      recordType instanceof browser.HTMLInputElement,
+      "The log filter must accept DNS types outside the query tool presets",
+    );
+    const setter = Object.getOwnPropertyDescriptor(
+      browser.HTMLInputElement.prototype,
+      "value",
+    )?.set;
+    assert.ok(setter);
+    for (const [entered, expected] of [
+      [" https ", "HTTPS"],
+      ["PTR", "PTR"],
+      ["TYPE65280", "TYPE65280"],
+      ["", null],
+    ] as const) {
+      await waitFor(() => !next().disabled);
+      await act(async () => {
+        await client.invalidateQueries({
+          queryKey: ["query-logs"],
+          refetchType: "none",
+        });
+      });
+      const previousRequests = filters.length;
+      await act(async () => {
+        setter.call(recordType, entered);
+        recordType.dispatchEvent(new browser.Event("input", { bubbles: true }));
+      });
+      await act(async () => next().click());
+      await waitFor(
+        () =>
+          filters.length > previousRequests &&
+          filters.at(-1)?.get("questionType") === expected,
+        `Timed out waiting for DNS record type ${JSON.stringify(entered)}`,
+      );
+      assert.equal(
+        filters
+          .slice(previousRequests)
+          .find((params) => params.get("questionType") === expected)
+          ?.get("cursor"),
+        null,
+        "A new DNS type must start at the first page even when Next is clicked before debounce",
+      );
+      assert.ok(container.textContent?.includes("Page 1"));
+    }
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <QueryTool />
+        </QueryClientProvider>,
+      );
+    });
+    const queryType = container.querySelector(
+      'button[aria-label="DNS record type"]',
+    );
+    assert.ok(queryType instanceof browser.HTMLButtonElement);
+    await act(async () => queryType.click());
+    assert.deepEqual(
+      Array.from(browser.document.querySelectorAll('[role="option"]')).map(
+        (option) => option.textContent,
+      ),
+      ["A", "AAAA", "CNAME", "MX", "TXT"],
+    );
   } finally {
     pending.resolve(Response.json({ items: [], hasMore: false }));
     await act(async () => {

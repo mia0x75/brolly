@@ -7,9 +7,15 @@ export const BROLLY_DNS_RECORD_TYPES = [
 ] as const;
 export type DnsRecordType = (typeof BROLLY_DNS_RECORD_TYPES)[number];
 
-export function isDnsRecordType(value: string): value is DnsRecordType {
-  return BROLLY_DNS_RECORD_TYPES.includes(value as DnsRecordType);
-}
+export const QUERY_LOG_DNS_RECORD_TYPES = [
+  ...BROLLY_DNS_RECORD_TYPES,
+  "HTTPS",
+  "PTR",
+  "NS",
+  "SOA",
+  "SRV",
+  "SVCB",
+] as const;
 
 /**
  * Brolly DNS response types indicating how a query was handled.

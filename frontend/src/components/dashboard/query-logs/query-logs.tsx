@@ -11,6 +11,8 @@ import {
   CardTitle,
 } from "~/components/ui/card";
 import { Button } from "~/components/ui/button";
+import { Input } from "~/components/ui/input";
+import { useDebounce } from "~/hooks/use-debounce";
 import {
   Tooltip,
   TooltipTrigger,
@@ -18,7 +20,7 @@ import {
 } from "~/components/ui/tooltip";
 import { Switch } from "~/components/ui/switch";
 import { Label } from "~/components/ui/label";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { DataTable } from "./data-table";
 import { columns } from "./columns";
 import {
@@ -30,8 +32,7 @@ import {
 } from "~/components/ui/select";
 import {
   BROLLY_RESPONSE_TYPES,
-  BROLLY_DNS_RECORD_TYPES,
-  isDnsRecordType,
+  QUERY_LOG_DNS_RECORD_TYPES,
   isResponseType,
 } from "~/lib/constants";
 import {
@@ -40,13 +41,16 @@ import {
 } from "./query-log-filter-combobox";
 import { toast } from "sonner";
 
+const RECORD_TYPE_DEBOUNCE_MS = 300;
+
 export function QueryLogs() {
+  const recordTypesId = useId();
   const [filter, setFilter] = useState<QueryLogFilter>(null);
   const [pageIndex, setPageIndex] = useState(0);
   // cursors[i] is the cursor used to fetch page i (page 0 starts at "").
   const [cursors, setCursors] = useState<string[]>([""]);
   const [responseTypeFilter, setResponseTypeFilter] = useState("ALL");
-  const [questionTypeFilter, setQuestionTypeFilter] = useState("ALL");
+  const [questionTypeFilter, setQuestionTypeFilter] = useState("");
   const [pageSize, setPageSize] = useState(10);
   const [autoRefresh, setAutoRefresh] = useState(true);
 
@@ -80,9 +84,10 @@ export function QueryLogs() {
   const responseType = isResponseType(responseTypeFilter)
     ? responseTypeFilter
     : undefined;
-  const questionType = isDnsRecordType(questionTypeFilter)
-    ? questionTypeFilter
-    : undefined;
+  const normalizedQuestionType = questionTypeFilter.trim().toUpperCase();
+  const questionType =
+    useDebounce(normalizedQuestionType, RECORD_TYPE_DEBOUNCE_MS) || undefined;
+  const isQuestionTypePending = normalizedQuestionType !== (questionType ?? "");
   const cursor = cursors[pageIndex] ?? "";
   const searchParams = {
     search,
@@ -140,7 +145,7 @@ export function QueryLogs() {
 
   const goNext = () => {
     const next = queryLogsData?.nextCursor;
-    if (isFetchingLogs || isPlaceholderLogs || !next) {
+    if (isQuestionTypePending || isFetchingLogs || isPlaceholderLogs || !next) {
       return;
     }
 
@@ -162,7 +167,10 @@ export function QueryLogs() {
   };
 
   const haveNext =
-    !isFetchingLogs && !isPlaceholderLogs && (queryLogsData?.hasMore ?? false);
+    !isQuestionTypePending &&
+    !isFetchingLogs &&
+    !isPlaceholderLogs &&
+    (queryLogsData?.hasMore ?? false);
 
   return (
     <Card>
@@ -242,26 +250,25 @@ export function QueryLogs() {
                 ))}
               </SelectContent>
             </Select>
-            <Select
+            <Input
               name="query-log-question-type"
+              aria-label="DNS record type"
+              placeholder="All Types"
+              title="DNS record type (e.g. HTTPS or PTR)"
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              list={recordTypesId}
               value={questionTypeFilter}
-              onValueChange={handleQuestionTypeChange}
-            >
-              <SelectTrigger
-                aria-label="DNS record type"
-                className="w-full sm:w-28"
-              >
-                <SelectValue placeholder="Type" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="ALL">All Types</SelectItem>
-                {BROLLY_DNS_RECORD_TYPES.map((type) => (
-                  <SelectItem key={type} value={type}>
-                    {type}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              onChange={(event) => handleQuestionTypeChange(event.target.value)}
+              className="w-full sm:w-28"
+            />
+            <datalist id={recordTypesId}>
+              {QUERY_LOG_DNS_RECORD_TYPES.map((type) => (
+                <option key={type} value={type} />
+              ))}
+            </datalist>
           </div>
         </div>
       </CardHeader>
