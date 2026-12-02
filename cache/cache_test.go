@@ -468,6 +468,140 @@ func TestPrefetchingCache_ClearForgetsEntriesAndCounters(t *testing.T) {
 	assert.Zero(t, reloads.Load(), "a cleared query counter must not trigger a reload")
 }
 
+func TestPrefetchingCache_ClearDiscardsInFlightReload(t *testing.T) {
+	for _, replacement := range []string{"", "new answer"} {
+		name := "empty cache"
+		if replacement != "" {
+			name = "new answer after clear"
+		}
+		t.Run(name, func(t *testing.T) {
+			started := make(chan struct{})
+			release := make(chan struct{})
+			var releaseOnce sync.Once
+			unblock := func() { releaseOnce.Do(func() { close(release) }) }
+			var reloaded atomic.Int32
+			c := NewPrefetchingCache[string](t.Context(), Options{CleanupInterval: time.Hour}, PrefetchingOptions[string]{
+				PrefetchExpires: time.Minute,
+				ReloadFn: func(_ context.Context, _ string) (*string, time.Duration) {
+					close(started)
+					<-release
+					old := "old answer"
+
+					return &old, time.Minute
+				},
+				OnPrefetchEntryReloaded: func(string) { reloaded.Add(1) },
+			})
+			defer c.Stop()
+			defer unblock()
+			_, _ = c.Get("k")
+			result := make(chan *string, 1)
+			go func() {
+				got, _ := c.Get("k")
+				result <- got
+			}()
+			select {
+			case <-started:
+			case <-time.After(time.Second):
+				t.Fatal("reload did not start")
+			}
+
+			c.Clear()
+			if replacement != "" {
+				c.Put("k", &replacement, time.Minute)
+			}
+			unblock()
+			select {
+			case got := <-result:
+				assert.Nil(t, got, "an invalidated reload must not return its old answer")
+			case <-time.After(time.Second):
+				t.Fatal("invalidated reload did not return")
+			}
+			assert.Zero(t, reloaded.Load(), "discarded reloads must not report a successful refresh")
+			got, _ := c.Get("k")
+			if replacement == "" {
+				assert.Nil(t, got)
+				assert.Zero(t, c.TotalCount())
+			} else {
+				require.NotNil(t, got)
+				assert.Equal(t, replacement, *got)
+			}
+		})
+	}
+}
+
+func TestPrefetchingCache_ClearIsolatesReloadGenerations(t *testing.T) {
+	tests := []struct {
+		name       string
+		threshold  int
+		afterWrite bool
+	}{
+		{name: "zero threshold/upstream", threshold: 0},
+		{name: "zero threshold/callback", threshold: 0, afterWrite: true},
+		{name: "default threshold/upstream", threshold: 5},
+		{name: "default threshold/callback", threshold: 5, afterWrite: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				started, release := make(chan struct{}), make(chan struct{})
+				var once sync.Once
+				unblock := func() { once.Do(func() { close(release) }) }
+				block := func() { close(started); <-release }
+				var reloads, callbacks atomic.Int32
+				c := NewPrefetchingCache[string](t.Context(), Options{CleanupInterval: time.Hour}, PrefetchingOptions[string]{
+					PrefetchExpires: time.Minute, PrefetchThreshold: tt.threshold,
+					ReloadFn: func(context.Context, string) (*string, time.Duration) {
+						value := "new answer"
+						if reloads.Add(1) == 1 {
+							value = "old answer"
+							if !tt.afterWrite {
+								block()
+							}
+						}
+
+						return &value, time.Minute
+					},
+					OnPrefetchEntryReloaded: func(string) {
+						if tt.afterWrite && callbacks.Add(1) == 1 {
+							block()
+						}
+					},
+				})
+				defer c.Stop()
+				defer unblock()
+				for range max(tt.threshold, 1) {
+					_, _ = c.Get("hot")
+				}
+				oldDone := make(chan *string, 1)
+				go func() { got, _ := c.Get("hot"); oldDone <- got }()
+				<-started
+				c.Clear()
+				for range max(tt.threshold, 1) {
+					got, _ := c.Get("hot")
+					require.Nil(t, got)
+				}
+				newDone := make(chan *string, 1)
+				go func() { got, _ := c.Get("hot"); newDone <- got }()
+				synctest.Wait()
+				select {
+				case got := <-newDone:
+					require.NotNil(t, got)
+					assert.Equal(t, "new answer", *got)
+				default:
+					t.Error("a new generation waited for the invalidated reload")
+				}
+				unblock()
+				synctest.Wait()
+				assert.Nil(t, <-oldDone, "a completed reload invalidated before delivery must be discarded")
+				assert.EqualValues(t, 2, reloads.Load())
+				got, _ := c.Get("hot")
+				require.NotNil(t, got)
+				assert.Equal(t, "new answer", *got)
+			})
+		})
+	}
+}
+
 func TestPrefetchingCache_PutGuards(t *testing.T) {
 	c := NewPrefetchingCache[string](t.Context(), Options{CleanupInterval: time.Hour}, PrefetchingOptions[string]{})
 	defer c.Stop()

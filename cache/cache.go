@@ -2,6 +2,7 @@ package cache
 
 import (
 	"context"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -218,6 +219,7 @@ type prefetchingCache[T any] struct {
 
 	counts                  *ttlcache.Cache[string, *atomic.Uint32]
 	entryMu                 sync.RWMutex
+	generation              uint64
 	countsCleanupCancel     context.CancelFunc
 	countsCleanupDone       chan struct{}
 	reloadFn                ReloadEntryFn[T]
@@ -326,14 +328,23 @@ func (c *prefetchingCache[T]) GetContext(ctx context.Context, key string) (*T, t
 			return nil, 0
 		}
 
-		return copyPrefetchResult[T](reloaded.Val, reloaded.Err)
+		c.entryMu.RLock()
+		defer c.entryMu.RUnlock()
+
+		return copyPrefetchResult[T](reloaded.Val, reloaded.Err, c.generation)
 	}
 }
 
 func (c *prefetchingCache[T]) reload(ctx context.Context, key string) <-chan singleflight.Result {
-	return c.reloadGroup.DoChan(key, func() (any, error) {
+	c.entryMu.RLock()
+	generation := c.generation
+	c.entryMu.RUnlock()
+
+	flightKey := strconv.FormatUint(generation, 10) + ":" + key
+
+	return c.reloadGroup.DoChan(flightKey, func() (any, error) {
 		if val, expiresAt := c.getEntry(key); val != nil {
-			return prefetchResult[T]{value: val, expiresAt: expiresAt}, nil
+			return prefetchResult[T]{value: val, expiresAt: expiresAt, generation: generation}, nil
 		}
 
 		// Shared work outlives a single waiter, but never the cache lifetime or this deadline.
@@ -352,6 +363,11 @@ func (c *prefetchingCache[T]) reload(ctx context.Context, key string) <-chan sin
 		}
 
 		c.entryMu.Lock()
+		if generation != c.generation {
+			c.entryMu.Unlock()
+
+			return prefetchResult[T]{}, nil
+		}
 		expiresAt := time.Now().Add(ttl)
 		c.cache.Set(key, cacheEntry[T]{value: *val, expiresAt: expiresAt}, ttl)
 		c.entryMu.Unlock()
@@ -364,7 +380,7 @@ func (c *prefetchingCache[T]) reload(ctx context.Context, key string) <-chan sin
 			c.onPut(c.TotalCount())
 		}
 
-		return prefetchResult[T]{value: val, expiresAt: expiresAt}, nil
+		return prefetchResult[T]{value: val, expiresAt: expiresAt, generation: generation}, nil
 	})
 }
 
@@ -385,13 +401,13 @@ func (c *prefetchingCache[T]) getEntry(key string) (*T, time.Time) {
 	return &entry.value, entry.expiresAt
 }
 
-func copyPrefetchResult[T any](result any, err error) (*T, time.Duration) {
+func copyPrefetchResult[T any](result any, err error, generation uint64) (*T, time.Duration) {
 	if err != nil {
 		return nil, 0
 	}
 
 	reloaded, ok := result.(prefetchResult[T])
-	if !ok || reloaded.value == nil {
+	if !ok || reloaded.value == nil || reloaded.generation != generation {
 		return nil, 0
 	}
 
@@ -405,8 +421,9 @@ func copyPrefetchResult[T any](result any, err error) (*T, time.Duration) {
 }
 
 type prefetchResult[T any] struct {
-	value     *T
-	expiresAt time.Time
+	value      *T
+	expiresAt  time.Time
+	generation uint64
 }
 
 func (c *prefetchingCache[T]) Stop() {
@@ -470,6 +487,9 @@ func (c *prefetchingCache[T]) shouldPrefetch(key string) bool {
 
 // Clear removes cached answers and the query counters.
 func (c *prefetchingCache[T]) Clear() {
+	c.entryMu.Lock()
+	defer c.entryMu.Unlock()
+	c.generation++
 	c.ttlCache.Clear()
 	c.counts.DeleteAll()
 }
