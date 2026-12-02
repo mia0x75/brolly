@@ -289,7 +289,14 @@ func (r *CachingResolver) getFromCache(
 // already spent in the cache, so that every section counts down instead of repeating the
 // TTLs the upstream sent. `ttl` is the entry's remaining lifetime.
 func (r *CachingResolver) setTTLInCachedResponse(resp *dns.Msg, ttl time.Duration) {
-	baseTTL := boundedTTL(int64(r.cacheLifetime(resp, hasCacheSignatures(resp)) / time.Second))
+	lifetime := r.cacheLifetime(resp, hasCacheSignatures(resp))
+	baseTTL := boundedTTL(int64(lifetime / time.Second))
+
+	// A rounded TTL of zero can still be used before expiry, but expired data cannot.
+	elapsedTime := max(lifetime-ttl, 0)
+	resp.Extra = slices.DeleteFunc(resp.Extra, func(rr dns.RR) bool {
+		return rr.Header().Rrtype != dns.TypeOPT && time.Duration(rr.Header().Ttl)*time.Second <= elapsedTime
+	})
 
 	var elapsed uint32
 	if remaining := boundedTTL(int64(ttl / time.Second)); baseTTL > remaining {
