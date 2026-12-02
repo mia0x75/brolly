@@ -2,6 +2,7 @@ package resolver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -391,6 +392,10 @@ func (r *BlockingResolver) EnableBlocking(_ context.Context) {
 func (r *BlockingResolver) DisableBlocking(ctx context.Context, duration time.Duration,
 	disableGroups []string,
 ) error {
+	if duration < 0 {
+		return errors.New("blocking duration must not be negative")
+	}
+
 	s := r.status
 	s.lock.Lock()
 	defer s.lock.Unlock()

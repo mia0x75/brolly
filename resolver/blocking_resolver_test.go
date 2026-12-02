@@ -76,6 +76,23 @@ func TestBlockingResponseAddressHints(t *testing.T) {
 	}
 }
 
+func TestDisableBlockingRejectsNegativeDuration(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := config.Blocking{}
+		r := &BlockingResolver{configurable: withConfig(&cfg), status: &status{enabled: true, enableTimer: time.NewTimer(time.Hour)}}
+		defer r.EnableBlocking(t.Context())
+		require.ErrorContains(t, r.DisableBlocking(t.Context(), -time.Minute, nil), "negative")
+		require.True(t, r.BlockingStatus().Enabled)
+		require.NoError(t, r.DisableBlocking(t.Context(), time.Minute, nil))
+		before := r.BlockingStatus()
+		require.ErrorContains(t, r.DisableBlocking(t.Context(), -time.Second, nil), "negative")
+		require.Equal(t, before, r.BlockingStatus())
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		require.True(t, r.BlockingStatus().Enabled)
+	})
+}
+
 func TestDisableBlockingRejectedGroupPreservesRecovery(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := config.Blocking{}
