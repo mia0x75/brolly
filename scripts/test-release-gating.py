@@ -5,6 +5,7 @@ Install dependencies with: python3 -m pip install -r scripts/requirements-test.t
 Run from the repository root with: make test-release-gating
 """
 
+from fnmatch import fnmatchcase
 import json
 import os
 from pathlib import Path
@@ -151,6 +152,31 @@ docker() { printf '%s\\n' "$*"; }
             text=True,
             capture_output=True,
             check=False,
+        )
+
+
+class MakefileGatingTest(unittest.TestCase):
+    def test_embedded_input_changes_trigger_push_checks(self):
+        workflow = yaml.load(
+            (ROOT / ".github/workflows/makefile.yml").read_text(),
+            Loader=yaml.BaseLoader,
+        )
+        events = workflow["on"]
+        self.assertIn("pull_request", events)
+        paths = events["push"]["paths"]
+        for path in (
+            "web/index.html",
+            "web/robots.txt",
+            "web/static/rapidoc.html",
+            "web/static/assets/example.js",
+            "web/dashboard/assets/example.js",
+            "docs/api/openapi.yaml",
+            "docs/config.schema.json",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(any(fnmatchcase(path, pattern) for pattern in paths))
+        self.assertFalse(
+            any(fnmatchcase("docs/configuration.md", pattern) for pattern in paths)
         )
 
 

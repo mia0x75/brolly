@@ -11,6 +11,9 @@ on:
       - "go.*"
       - "frontend/**"
       - "helpertest/data/**"
+      - "web/**"
+      - docs/api/openapi.yaml
+      - docs/config.schema.json
       - scripts/test-release-gating.py
       - scripts/requirements-test.txt
   pull_request:
