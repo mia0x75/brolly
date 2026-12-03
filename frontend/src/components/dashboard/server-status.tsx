@@ -37,6 +37,7 @@ export function ServerStatus() {
   } = useQuery({
     queryKey: ["blocking-status"],
     queryFn: fetchBlockingStatus,
+    refetchInterval: 30_000,
   });
   const [countdown, setCountdown] = useState<number | null>(null);
   // Client-side timestamp the countdown ends at. The server owns the timer,

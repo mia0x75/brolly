@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  environmentManager,
+  focusManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { Window } from "happy-dom";
 import { act } from "react";
 
-test("blocking status preserves countdown transitions and shows the disabled group scope", async () => {
+test("blocking status follows external changes and preserves countdown and group scope", async () => {
   const window = new Window({ url: "https://localhost/" });
   const globals = {
     window,
@@ -22,19 +27,24 @@ test("blocking status preserves countdown transitions and shows the disabled gro
   for (const [key, value] of Object.entries(globals)) {
     Object.defineProperty(globalThis, key, { configurable: true, value });
   }
+  const originalIsServer = environmentManager.isServer();
+  environmentManager.setIsServer(() => false);
   const originalFetch = globalThis.fetch;
   const originalNow = Date.now;
   const originalInterval = globalThis.setInterval;
   const originalClearInterval = globalThis.clearInterval;
-  const ticks = new Map<number, () => void>();
+  const ticks = new Map<
+    number,
+    { callback: () => void; delay: number; nextAt: number }
+  >();
   let nextTimer = 0;
   let now = originalNow();
   Date.now = () => now;
   Object.defineProperty(globalThis, "setInterval", {
     configurable: true,
-    value: (callback: () => void) => {
+    value: (callback: () => void, delay: number) => {
       const timer = ++nextTimer;
-      ticks.set(timer, callback);
+      ticks.set(timer, { callback, delay, nextAt: now + delay });
       return timer;
     },
   });
@@ -64,7 +74,11 @@ test("blocking status preserves countdown transitions and shows the disabled gro
   const tick = async () => {
     now += 1000;
     await act(async () => {
-      for (const callback of [...ticks.values()]) callback();
+      for (const timer of [...ticks.values()]) {
+        if (now < timer.nextAt) continue;
+        timer.nextAt = now + timer.delay;
+        timer.callback();
+      }
     });
   };
   try {
@@ -163,7 +177,9 @@ test("blocking status preserves countdown transitions and shows the disabled gro
 
     let enabled = false;
     let enableRequests = 0;
+    let statusRequests = 0;
     let autoEnableInSec = 0;
+    let disabledGroups = ["ads", "tracking"];
     globalThis.fetch = async (input, init) => {
       if (String(input) === "/api/blocking/enable") {
         assert.equal(init?.method, "POST");
@@ -172,10 +188,11 @@ test("blocking status preserves countdown transitions and shows the disabled gro
         return new Response(null, { status: 204 });
       }
       assert.equal(String(input), "/api/blocking/status");
+      statusRequests++;
       return Response.json({
         enabled,
         autoEnableInSec,
-        disabledGroups: enabled ? [] : ["ads", "tracking"],
+        disabledGroups: enabled ? [] : disabledGroups,
       });
     };
     const refresh = async () => {
@@ -223,9 +240,44 @@ test("blocking status preserves countdown transitions and shows the disabled gro
     assert.match(container.textContent ?? "", /Blocking is currently enabled/);
     assert.doesNotMatch(container.textContent ?? "", /Blocking for groups/);
     assert.doesNotMatch(container.textContent ?? "", /Enable all groups/);
+
+    const beforePause = statusRequests;
+    focusManager.setFocused(false);
+    enabled = false;
+    autoEnableInSec = 0;
+    disabledGroups = [];
+    for (let i = 0; i < 5; i++) await tick();
+    focusManager.setFocused(true);
+    for (let i = 0; i < 24; i++) await tick();
+    assert.equal(statusRequests, beforePause);
+    await tick();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    assert.equal(statusRequests, beforePause + 1);
+    assert.match(container.textContent ?? "", /Disabled/);
+    assert.match(
+      container.textContent ?? "",
+      /disabled until manually enabled/,
+    );
+    assert.equal(
+      container.querySelector("button")?.textContent?.trim(),
+      "Enable",
+    );
+
+    enabled = true;
+    for (let i = 0; i < 30; i++) await tick();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    assert.equal(statusRequests, beforePause + 2);
+    assert.match(container.textContent ?? "", /Blocking is currently enabled/);
+    assert.equal(enableRequests, 1);
   } finally {
     await act(async () => root.unmount());
     client.clear();
+    focusManager.setFocused(undefined);
+    environmentManager.setIsServer(() => originalIsServer);
     globalThis.fetch = originalFetch;
     Date.now = originalNow;
     globalThis.setInterval = originalInterval;
@@ -235,5 +287,6 @@ test("blocking status preserves countdown transitions and shows the disabled gro
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
       else Reflect.deleteProperty(globalThis, key);
     }
+    assert.equal(ticks.size, 0);
   }
 });
