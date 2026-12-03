@@ -255,6 +255,10 @@ func (e *WildcardEntry) UnmarshalText(data []byte) error {
 		return err
 	}
 
+	if len(fields) > 1 {
+		return fmt.Errorf("unexpected second column: %s", fields[1])
+	}
+
 	*e = WildcardEntry(trimRootDot(entry))
 
 	return nil

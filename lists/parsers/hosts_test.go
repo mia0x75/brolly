@@ -32,6 +32,8 @@ func TestHostsRegexHashComments(t *testing.T) {
 		{name: "escaped slash", line: `/^ads\/[^#]*$/ # comment`, want: `/^ads\/[^#]*$/`},
 		{name: "adblock markers", line: `||/^ads[^#]*$/^ # comment`, want: `/^ads[^#]*$/`},
 		{name: "ordinary host comment", line: `ads.example# comment`, want: `ads.example`},
+		{name: "wildcard trailing comment", line: `*.ads.example # comment *.tracker.example`, want: `*.ads.example`},
+		{name: "wildcard adjacent comment", line: `*.ads.example# comment *.tracker.example`, want: `*.ads.example`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -45,6 +47,29 @@ func TestHostsRegexHashComments(t *testing.T) {
 			})
 			require.NoError(t, err)
 			require.Equal(t, []string{tc.want}, hosts)
+		})
+	}
+}
+
+func TestHostsRejectsWildcardColumns(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		line string
+	}{
+		{name: "two wildcards", line: "*.ads.example *.tracker.example"},
+		{name: "plain second column", line: "*.ads.example tracker.example"},
+		{name: "tab separator", line: "*.ads.example\t*.tracker.example"},
+		{name: "unicode separator", line: "*.ads.example\u00a0*.tracker.example"},
+		{name: "column before comment", line: "*.ads.example *.tracker.example # comment"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			parser := Hosts(strings.NewReader(tc.line))
+			_, err := parser.Next(t.Context())
+			require.ErrorContains(t, err, "unexpected second column")
+			require.False(t, IsNonResumableErr(err))
+			require.Equal(t, "line 1", parser.Position())
 		})
 	}
 }

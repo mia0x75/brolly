@@ -104,6 +104,13 @@ func TestListRefreshRejectsSourcesWithoutValidEntries(t *testing.T) {
 		{name: "one malformed line", body: "invalid host entry\n", wantErr: true},
 		{name: "error budget not exceeded", body: strings.Repeat("invalid host entry\n", 5), wantErr: true},
 		{name: "valid sibling cannot hide malformed source", body: "invalid host entry\n", sibling: true, wantErr: true},
+		{name: "multiple wildcard columns", body: "*.ads.example *.tracker.example\n", wantErr: true},
+		{name: "valid sibling cannot hide wildcard columns", body: "*.ads.example *.tracker.example\n", sibling: true, wantErr: true},
+		{
+			name:    "wildcard columns exceed error budget",
+			body:    "new.example\n" + strings.Repeat("*.ads.example *.tracker.example\n", 6),
+			wantErr: true,
+		},
 		{name: "clean empty source", body: "# intentionally empty\n\n"},
 		{name: "valid entries within error budget", body: "invalid host entry\nnew.example\n"},
 	} {
