@@ -50,6 +50,47 @@ var _ = Describe("Conditional fallback caching", Label("conditionalCache"), func
 		Chain(caching, conditional, public)
 	})
 
+	It("preserves short conditional answer TTLs despite a higher cache minimum", func() {
+		ttlCaching, err := NewCachingResolver(ctx, config.Caching{MinCachingTime: config.Duration(5 * time.Minute)}, config.DNSSEC{})
+		Expect(err).To(Succeed())
+		ttlCaching.Next(conditional)
+		conditional.cfg.Rewrite = nil
+		conditional.cfg.FallbackUpstream = false
+		internal.ResponseFn = func(req *dns.Msg) *dns.Msg {
+			msg, answerErr := util.NewMsgWithAnswer(req.Question[0].Name, 1, A, "192.0.2.2")
+			Expect(answerErr).To(Succeed())
+
+			return msg
+		}
+		for range 2 {
+			request := newRequest("host.internal.test.", A)
+			Expect(ttlCaching.isRequestCacheable(request)).To(BeTrue())
+			Expect(ttlCaching.Resolve(ctx, request)).To(SatisfyAll(
+				HaveResponseType(ResponseTypeCONDITIONAL), HaveTTL(Equal(uint32(1)))))
+		}
+		Expect(ttlCaching.EntryCount()).To(BeZero())
+		Expect(internal.Calls).To(HaveLen(2))
+		Expect(public.Calls).To(BeEmpty())
+	})
+
+	DescribeTable("preserves TTLs of incomplete public responses",
+		func(truncated, checkingDisabled bool) {
+			caching.cfg.MinCachingTime = config.Duration(5 * time.Minute)
+			public.ResponseFn = func(req *dns.Msg) *dns.Msg {
+				msg, err := util.NewMsgWithAnswer(req.Question[0].Name, 1, A, "192.0.2.1")
+				Expect(err).To(Succeed())
+				msg.Truncated, msg.CheckingDisabled = truncated, checkingDisabled
+
+				return msg
+			}
+			public.ResolveFn = nil
+			Expect(caching.Resolve(ctx, newRequest("host.other.test.", A))).To(HaveTTL(Equal(uint32(1))))
+			Expect(caching.EntryCount()).To(BeZero())
+		},
+		Entry("truncated response", true, false),
+		Entry("checking disabled response", false, true),
+	)
+
 	It("retries a recovered conditional upstream with only a default upstream branch", func() {
 		upstream := NewMockUDPUpstreamServer().WithAnswerFn(func(req *dns.Msg) *dns.Msg {
 			msg, err := util.NewMsgWithAnswer(req.Question[0].Name, 300, A, "192.0.2.1")

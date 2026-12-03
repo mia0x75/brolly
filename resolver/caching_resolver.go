@@ -253,7 +253,7 @@ func (r *CachingResolver) resolveCacheMiss(
 	owned := *response
 	owned.Res = response.Res.Copy()
 	response = &owned
-	r.putInCache(ctx, logger, cacheKey, response, r.prepareCacheTTLs(response.Res))
+	r.putInCache(ctx, logger, cacheKey, response)
 
 	return response, nil
 }
@@ -413,9 +413,13 @@ func (r *CachingResolver) putInCache(
 	logger *slog.Logger,
 	cacheKey string,
 	response *model.Response,
-	ttl time.Duration,
 ) {
-	if !isCacheableResponseType(response.RType) || !isResponseCacheable(response.Res) || ttl <= 0 {
+	if !isCacheableResponseType(response.RType) || !isResponseCacheable(response.Res) {
+		return
+	}
+
+	ttl := r.prepareCacheTTLs(response.Res)
+	if ttl <= 0 {
 		return
 	}
 
