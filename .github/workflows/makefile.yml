@@ -16,6 +16,7 @@ on:
       - docs/api/openapi.yaml
       - docs/config.schema.json
       - scripts/test-release-gating.py
+      - scripts/test-make-clean.py
       - scripts/requirements-test.txt
   pull_request:
 
@@ -36,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        make: [build, test, test-release-gating, race, docker-build, e2e-test, goreleaser, lint, generate-check, frontend-verify]
+        make: [build, test, test-clean, test-release-gating, race, docker-build, e2e-test, goreleaser, lint, generate-check, frontend-verify]
 
     steps:
       - name: Check out code into the Go module directory

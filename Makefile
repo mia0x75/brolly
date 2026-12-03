@@ -1,4 +1,4 @@
-.PHONY: all clean serve_docs generate generate-check dashboard build test test-release-gating race fuzz e2e-test e2e-test-coverage lint run fmt docker-build help check-tools check-go check-docker check-bun codeql check-codeql
+.PHONY: all clean serve_docs generate generate-check dashboard build test test-clean test-release-gating race fuzz e2e-test e2e-test-coverage lint run fmt docker-build help check-tools check-go check-docker check-bun codeql check-codeql
 .DEFAULT_GOAL:=help
 
 VERSION?=$(shell git describe --always --tags)
@@ -86,8 +86,19 @@ check-docker:
 
 all: build test lint ## Build binary (with tests)
 
+clean: export BIN_OUT_DIR := $(BIN_OUT_DIR)
 clean: ## cleans output directory
-	rm -rf $(BIN_OUT_DIR)/*
+	@output_dir="$$BIN_OUT_DIR"; \
+	if [ -z "$$output_dir" ]; then \
+		printf '%s\n' 'BIN_OUT_DIR must not be empty' >&2; exit 1; \
+	fi; \
+	if [ ! -d "$$output_dir" ]; then exit 0; fi; \
+	CDPATH= cd -- "$$output_dir" || exit 1; \
+	output_dir=$$(pwd -P) || exit 1; \
+	case "$$output_dir" in /|//) \
+		printf '%s\n' 'Refusing to clean the filesystem root' >&2; exit 1;; \
+	esac; \
+	rm -rf -- ./*
 
 serve_docs: check-docker ## serves online docs using Docker
 	docker run --rm -p 8000:8000 -v $(PWD):/docs squidfunk/mkdocs-material:latest
@@ -166,6 +177,9 @@ endif
 test: check-go ## run tests
 	go tool ginkgo --label-filter="!e2e" --coverprofile=coverage.txt --covermode=atomic --cover -r ${GINKGO_PROCS} --timeout 5m --flake-attempts=1
 	go tool cover -html coverage.txt -o coverage.html
+
+test-clean: ## Verify clean path guards without deleting files
+	python3 scripts/test-make-clean.py
 
 test-release-gating: ## Verify release workflow promotion gates
 	python3 scripts/test-release-gating.py
