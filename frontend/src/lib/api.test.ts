@@ -102,6 +102,71 @@ test("query answers keep MX and TXT record boundaries", async () => {
   }
 });
 
+for (const sample of [
+  {
+    name: "domain",
+    reason: "BLOCKED (ads: ads.example.test)",
+    responseType: "BLOCKED",
+    detail: "ads",
+  },
+  {
+    name: "CNAME",
+    reason: "BLOCKED CNAME (ads: tracker.example.test)",
+    responseType: "BLOCKED",
+    detail: "ads",
+  },
+  {
+    name: "IPv4",
+    reason: "BLOCKED IP (ads: 192.0.2.1)",
+    responseType: "BLOCKED",
+    detail: "ads",
+  },
+  {
+    name: "IPv6",
+    reason: "BLOCKED IP (ads: 2001:db8::1)",
+    responseType: "BLOCKED",
+    detail: "ads",
+  },
+  {
+    name: "empty reason",
+    reason: "",
+    responseType: "BLOCKED",
+    detail: null,
+  },
+  {
+    name: "no group",
+    reason: "BLOCKED (ALLOWLIST ONLY)",
+    responseType: "BLOCKED",
+    detail: null,
+  },
+  {
+    name: "resolved",
+    reason: "RESOLVED",
+    responseType: "RESOLVED",
+    detail: null,
+  },
+]) {
+  test(`query tool preserves blocking group detail for ${sample.name}`, async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () =>
+      Response.json({
+        reason: sample.reason,
+        response: "",
+        responseType: sample.responseType,
+        returnCode: "NOERROR",
+        answers: [],
+      });
+    try {
+      const result = await executeQuery("example.test", "A");
+      assert.equal(result.detail, sample.detail);
+      assert.equal(result.responseType, sample.responseType);
+      assert.deepEqual(result.answers, []);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+}
+
 test("summary cards do not depend on top-list endpoints", async () => {
   const originalFetch = globalThis.fetch;
   const requests: string[] = [];

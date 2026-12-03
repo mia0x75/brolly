@@ -173,7 +173,7 @@ export async function executeQuery(
 
   let detail: string | null = null;
   if (raw.responseType === "BLOCKED" && raw.reason) {
-    const match = raw.reason.match(/BLOCKED\s*\(([^:]+):/);
+    const match = raw.reason.match(/BLOCKED(?: CNAME| IP)?\s*\(([^:]+):/);
     if (match) detail = match[1] ?? null;
   }
 
