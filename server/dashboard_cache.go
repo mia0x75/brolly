@@ -103,7 +103,12 @@ func (c *dashboardSnapshotCache) getSummary(ctx context.Context) (storage.Global
 
 	c.mu.Lock()
 	if c.generation == generation {
-		c.summary = &summarySnapshot{Stats: stats, Expires: now.Add(snapshotTTL)}
+		// All-time totals grow within a generation, so a smaller total is an older read.
+		if c.summary != nil && c.summary.Stats.Total > stats.Total {
+			stats = c.summary.Stats
+		} else {
+			c.summary = &summarySnapshot{Stats: stats, Expires: now.Add(snapshotTTL)}
+		}
 	}
 	c.mu.Unlock()
 

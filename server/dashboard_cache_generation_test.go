@@ -13,6 +13,36 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestDashboardSummaryConcurrentReadsDoNotRegress(t *testing.T) {
+	db, started, release := blockingDashboardMetrics(t)
+	type result struct {
+		stats storage.GlobalStats
+		err   error
+	}
+	old := make(chan result, 1)
+	go func() {
+		stats, err := dashboardCache.getSummary(t.Context())
+		old <- result{stats, err}
+	}()
+	waitDashboardBuild(t, started)
+	_, err := db.ExecContext(t.Context(), "UPDATE metrics_source SET total = ?, blocked = ? WHERE total = ?", 2, 1, 1)
+	require.NoError(t, err)
+	fresh, err := dashboardCache.getSummary(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, uint64(2), fresh.Total)
+	release()
+	select {
+	case got := <-old:
+		require.NoError(t, got.err)
+		require.Equal(t, fresh, got.stats, "an older caller must use the newer snapshot already published")
+	case <-time.After(5 * time.Second):
+		t.Fatal("older summary read did not finish")
+	}
+	cached, err := dashboardCache.getSummary(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, fresh, cached, "an older cold read must not replace the already published counters")
+}
+
 func TestDashboardSummaryInvalidationDuringBuild(t *testing.T) {
 	db, started, release := blockingDashboardMetrics(t)
 	finished := make(chan struct{})
