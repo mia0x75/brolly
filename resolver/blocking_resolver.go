@@ -647,30 +647,32 @@ func (r *BlockingResolver) Resolve(ctx context.Context, request *model.Request) 
 		return respFromNext, err
 	}
 
-	for _, rr := range respFromNext.Res.Answer {
-		entries, tName := extractEntriesToCheckFromResponse(rr)
-		for _, entryToCheck := range entries {
-			if entryToCheck == "" {
-				continue
-			}
-
-			if matches := r.matches(groupsToCheck, r.allowlistMatcher, entryToCheck); len(matches) > 0 {
-				if logger.Enabled(ctx, slog.LevelDebug) {
-					logger.LogAttrs(
-						ctx,
-						slog.LevelDebug,
-						tName+" is allowlisted",
-						slog.Any("response_entry", util.Obfuscated(entryToCheck)),
-						slog.Any("matches", obfuscateMatches(matches)),
-					)
+	for _, section := range [][]dns.RR{respFromNext.Res.Answer, respFromNext.Res.Ns, respFromNext.Res.Extra} {
+		for _, rr := range section {
+			entries, tName := extractEntriesToCheckFromResponse(rr)
+			for _, entryToCheck := range entries {
+				if entryToCheck == "" {
+					continue
 				}
 
-				continue
-			}
-			if matches := r.matches(groupsToCheck, r.denylistMatcher, entryToCheck); len(matches) > 0 {
-				return r.handleBlocked(ctx, logger, request, request.Req.Question[0],
-					formatBlockReason(matches, tName), formatBlockReasonLabel(matches, tName),
-					slog.Any("response_entry", util.Obfuscated(entryToCheck)))
+				if matches := r.matches(groupsToCheck, r.allowlistMatcher, entryToCheck); len(matches) > 0 {
+					if logger.Enabled(ctx, slog.LevelDebug) {
+						logger.LogAttrs(
+							ctx,
+							slog.LevelDebug,
+							tName+" is allowlisted",
+							slog.Any("response_entry", util.Obfuscated(entryToCheck)),
+							slog.Any("matches", obfuscateMatches(matches)),
+						)
+					}
+
+					continue
+				}
+				if matches := r.matches(groupsToCheck, r.denylistMatcher, entryToCheck); len(matches) > 0 {
+					return r.handleBlocked(ctx, logger, request, request.Req.Question[0],
+						formatBlockReason(matches, tName), formatBlockReasonLabel(matches, tName),
+						slog.Any("response_entry", util.Obfuscated(entryToCheck)))
+				}
 			}
 		}
 	}
