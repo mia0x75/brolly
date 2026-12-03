@@ -312,11 +312,10 @@ func sortTopEntities(items []topEntitySnapshot) {
 // truncateTopEntities keeps the Top 50 of a ranking. The source buckets are
 // never pruned by rank, the truncation only limits the returned list.
 func truncateTopEntities(items []topEntitySnapshot) []topEntitySnapshot {
-	if len(items) > topSnapshotCap {
-		return slices.Clone(items[:topSnapshotCap])
-	}
+	result := make([]topEntitySnapshot, min(len(items), topSnapshotCap))
+	copy(result, items)
 
-	return items
+	return result
 }
 
 // applyTopPercentages sets the percentage of every entry relative to the
