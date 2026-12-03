@@ -19,7 +19,7 @@ type Caching struct {
 	// Responses without an SOA retain the configured limit, subject to any answer or DNSSEC proof TTLs.
 	CacheTimeNegative Duration `default:"30m" yaml:"cacheTimeNegative"`
 	// Maximum number of cache entries (soft limit). 0 means unlimited.
-	MaxItemsCount int `yaml:"maxItemsCount"`
+	MaxItemsCount int `default:"4096" yaml:"maxItemsCount"`
 	// If true, brolly preloads DNS results for frequently queried names before they expire.
 	Prefetching bool `yaml:"prefetching"`
 	// Time window used to track query frequency for prefetch eligibility.

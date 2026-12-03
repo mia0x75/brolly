@@ -208,9 +208,8 @@ caching:
   # If > 0, use this value, if TTL is greater
   # Default: 0
   maxTime: 30m
-  # Max number of cache entries (responses) to be kept in cache (soft limit). Useful on systems with limited amount of RAM.
-  # Default (0): unlimited
-  maxItemsCount: 0
+  # Soft limit on cached responses. Defaults to 4096; set to 0 for no limit.
+  maxItemsCount: 4096
   # if true, will preload DNS results for often used queries (default: names queried more than 5 times in a 2-hour time window)
   # this improves the response time for often used queries, but significantly increases external traffic
   # default: false
