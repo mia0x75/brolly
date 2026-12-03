@@ -1,12 +1,14 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"time"
 
@@ -18,6 +20,104 @@ import (
 	"github.com/quic-go/quic-go/http3"
 	"github.com/stretchr/testify/require"
 )
+
+type http3WriteDeadlineRecorder struct {
+	*httptest.ResponseRecorder
+
+	deadline time.Time
+	err      error
+}
+
+func (w *http3WriteDeadlineRecorder) SetWriteDeadline(deadline time.Time) error {
+	w.deadline = deadline
+
+	return w.err
+}
+
+func TestHTTP3WriteDeadlineCoversFinalFlush(t *testing.T) {
+	t.Parallel()
+	called := false
+	h3 := newHTTP3Server(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusNoContent)
+	}), &tls.Config{MinVersion: tls.VersionTLS13})
+	defer h3.Close()
+	w := &http3WriteDeadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	before := time.Now()
+	h3.inner.Handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/dns-query", nil))
+	require.True(t, called)
+	require.Equal(t, http.StatusNoContent, w.Code)
+	require.False(t, w.deadline.Before(before.Add(httpListenerTimeout)))
+	require.False(t, w.deadline.After(time.Now().Add(httpListenerTimeout)))
+}
+
+func TestHTTP3WriteDeadlineFailureStopsHandler(t *testing.T) {
+	t.Parallel()
+	called := false
+	h3 := newHTTP3Server(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		called = true
+	}), &tls.Config{MinVersion: tls.VersionTLS13})
+	defer h3.Close()
+	w := &http3WriteDeadlineRecorder{ResponseRecorder: httptest.NewRecorder(), err: http.ErrNotSupported}
+	h3.inner.Handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/dns-query", nil))
+	require.False(t, called)
+	require.Equal(t, http.StatusInternalServerError, w.Code)
+}
+
+func TestHTTP3UnreadResponseExpires(t *testing.T) {
+	t.Parallel()
+	certificate := httptest.NewTLSServer(http.NotFoundHandler())
+	defer certificate.Close()
+	pc, err := (&net.ListenConfig{}).ListenPacket(t.Context(), "udp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer pc.Close()
+	payload := bytes.Repeat([]byte{'x'}, 65535)
+	writes := make(chan error, 2)
+	h3 := newHTTP3Server(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, writeErr := w.Write(payload)
+		writes <- writeErr
+	}), newH3TLSConfig(certificate.TLS))
+	defer h3.Close()
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- h3.inner.Serve(pc) }()
+	defer func() {
+		_ = h3.Close()
+		require.ErrorIs(t, <-serveDone, http.ErrServerClosed)
+	}()
+	transport := &http3.Transport{
+		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true},
+		QUICConfig: &quic.Config{
+			InitialStreamReceiveWindow: 1024,
+			MaxStreamReceiveWindow:     1024,
+			KeepAlivePeriod:            100 * time.Millisecond,
+		},
+	}
+	defer transport.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), httpListenerTimeout+5*time.Second)
+	defer cancel()
+	for _, readBody := range []bool{true, false} {
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+pc.LocalAddr().String()+"/dns-query", nil)
+		require.NoError(t, reqErr)
+		resp, requestErr := transport.RoundTrip(req)
+		require.NoError(t, requestErr)
+		if readBody {
+			body, readErr := io.ReadAll(resp.Body)
+			require.NoError(t, resp.Body.Close())
+			require.NoError(t, readErr)
+			require.Equal(t, payload, body)
+			require.NoError(t, <-writes)
+
+			continue
+		}
+		defer resp.Body.Close()
+		select {
+		case writeErr := <-writes:
+			require.True(t, os.IsTimeout(writeErr), "unread response must end at its write deadline: %v", writeErr)
+		case <-ctx.Done():
+			t.Fatal("HTTP/3 response write outlived its deadline")
+		}
+	}
+}
 
 func TestHTTP3HeaderTimeoutMatchesHTTPListener(t *testing.T) {
 	t.Parallel()

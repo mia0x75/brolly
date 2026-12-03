@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"time"
 
 	"github.com/mia0x75/brolly/config"
 	"github.com/quic-go/quic-go/http3"
@@ -38,10 +39,21 @@ type http3Server struct {
 }
 
 func newHTTP3Server(handler http.Handler, tlsCfg *tls.Config) *http3Server {
+	bounded := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(httpListenerTimeout)); err != nil {
+			http.Error(w, "cannot set response write deadline", http.StatusInternalServerError)
+
+			return
+		}
+
+		// Keep the deadline active for quic-go's final flush after the handler returns.
+		handler.ServeHTTP(w, r)
+	})
+
 	return &http3Server{
 		inner: &http3.Server{
 			TLSConfig:         tlsCfg,
-			Handler:           withCommonMiddleware(handler),
+			Handler:           withCommonMiddleware(bounded),
 			ReadHeaderTimeout: httpListenerTimeout,
 		},
 	}
