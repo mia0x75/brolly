@@ -47,9 +47,10 @@ func WindowSpecs() []WindowSpec {
 // WindowStart returns the first day bucket of the trailing window ending at
 // now. A window of n days includes today and the n-1 days before it.
 func WindowStart(now time.Time, days int) int64 {
-	y, m, d := now.AddDate(0, 0, -(days - 1)).Date()
+	// Keep a skipped local clock time from changing the selected calendar date.
+	y, m, d := now.Date()
 
-	return time.Date(y, m, d, 0, 0, 0, 0, now.Location()).Unix()
+	return time.Date(y, m, d-(days-1), 0, 0, 0, 0, now.Location()).Unix()
 }
 
 // InWindow reports whether ts falls into the trailing window ending at now.

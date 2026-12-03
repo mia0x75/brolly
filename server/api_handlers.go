@@ -598,7 +598,7 @@ func handleQueryTypesBreakdown(w http.ResponseWriter, r *http.Request) {
 		counts, err = storage.GetQueryTypeCountsContext(r.Context(), storage.GranularityAllTime, 0, 0)
 	} else {
 		now := time.Now()
-		start := storage.DayBucket(now.AddDate(0, 0, -(days - 1)))
+		start := storage.WindowStart(now, days)
 		end := storage.DayBucket(now)
 		counts, err = storage.GetQueryTypeCountsContext(r.Context(), storage.GranularityDay, start, end)
 	}

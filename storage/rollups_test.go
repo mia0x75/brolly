@@ -12,6 +12,34 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestWindowStartCalendarDates(t *testing.T) {
+	for _, tc := range []struct {
+		name, zone, now, want string
+		days                  int
+	}{
+		{"midnight_gap_7d", "America/Santiago", "2026-09-12 00:30:00", "2026-09-06T03:00:00Z", 7},
+		{"after_midnight_gap_7d", "America/Santiago", "2026-09-12 01:30:00", "2026-09-06T03:00:00Z", 7},
+		{"midnight_gap_30d", "America/Santiago", "2026-10-05 00:30:00", "2026-09-06T03:00:00Z", 30},
+		{"after_midnight_gap_30d", "America/Santiago", "2026-10-05 01:30:00", "2026-09-06T03:00:00Z", 30},
+		{"spring_gap_7d", "America/New_York", "2026-03-14 02:30:00", "2026-03-08T05:00:00Z", 7},
+		{"spring_gap_30d", "America/New_York", "2026-04-06 02:30:00", "2026-03-08T05:00:00Z", 30},
+		{"autumn_repeat_7d", "America/New_York", "2026-11-07 01:30:00", "2026-11-01T04:00:00Z", 7},
+		{"autumn_repeat_30d", "America/New_York", "2026-11-30 01:30:00", "2026-11-01T04:00:00Z", 30},
+		{"utc_7d", "UTC", "2026-09-12 00:30:00", "2026-09-06T00:00:00Z", 7},
+		{"year_boundary_30d", "UTC", "2027-01-05 00:30:00", "2026-12-07T00:00:00Z", 30},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			zone, err := time.LoadLocation(tc.zone)
+			require.NoError(t, err)
+			now, err := time.ParseInLocation(time.DateTime, tc.now, zone)
+			require.NoError(t, err)
+			want, err := time.Parse(time.RFC3339, tc.want)
+			require.NoError(t, err)
+			require.Equal(t, want.Unix(), WindowStart(now, tc.days))
+		})
+	}
+}
+
 func TestWindowRollupsAcrossMidnightDST(t *testing.T) {
 	const childFlag = "BROLLY_TEST_MIDNIGHT_DST"
 	if os.Getenv(childFlag) != "1" {
