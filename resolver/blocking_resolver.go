@@ -980,6 +980,9 @@ func (r *BlockingResolver) fqdnClientIPs(ctx context.Context, identifier string)
 		lookupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultBlockingCleanUpInterval)
 		defer cancel()
 		ips, ttl := r.queryForFQIdentifierIPs(lookupCtx, identifier)
+		if ttl <= 0 {
+			return ips, nil
+		}
 		r.fqdnIPCache.Put(identifier, ips, ttl)
 
 		return struct{}{}, nil
@@ -987,7 +990,11 @@ func (r *BlockingResolver) fqdnClientIPs(ctx context.Context, identifier string)
 	select {
 	case <-ctx.Done():
 		return nil
-	case <-refreshed:
+	case result := <-refreshed:
+		if ips, ok := result.Val.(*[]net.IP); ok {
+			return ips
+		}
+		// Positive-TTL results may expire before a waiter resumes.
 		ips, _ := r.fqdnIPCache.Get(identifier)
 
 		return ips
@@ -1000,42 +1007,42 @@ func (r *BlockingResolver) queryForFQIdentifierIPs(ctx context.Context, identifi
 	})
 
 	var result []net.IP
+	qTypes := [...]uint16{dns.TypeA, dns.TypeAAAA}
+	var answers [len(qTypes)]fqdnClientAnswer
 
 	expiresAt := time.Now().Add(time.Duration(math.MaxInt64))
 
-	for _, qType := range []uint16{dns.TypeA, dns.TypeAAAA} {
+	for i, qType := range qTypes {
 		resp, err := r.next.Resolve(ctx, &model.Request{
 			Req: util.NewMsgWithQuestion(identifier, dns.Type(qType)),
 		})
-
-		if err == nil && resp != nil && resp.Res != nil && resp.Res.Rcode == dns.RcodeSuccess {
-			for _, rr := range resp.Res.Answer {
-				switch v := rr.(type) {
-				case *dns.A:
-					result = append(result, v.A)
-				case *dns.AAAA:
-					result = append(result, v.AAAA)
-				case *dns.CNAME:
-				default:
-					continue
-				}
-				expiry := time.Now().Add(time.Duration(atomic.LoadUint32(&rr.Header().Ttl)) * time.Second)
-				if expiry.Before(expiresAt) {
-					expiresAt = expiry
-				}
-			}
-		} else {
+		if err != nil || resp == nil || resp.Res == nil || resp.Res.Rcode != dns.RcodeSuccess {
 			expiry := time.Now().Add(defaultBlockingCleanUpInterval)
 			if expiry.Before(expiresAt) {
 				expiresAt = expiry
 			}
+
+			continue
 		}
+		answers[i] = parseFQDNClientAnswer(resp.Res)
 	}
 
-	ttl := time.Until(expiresAt)
-	if ttl <= 0 {
-		// An uncacheable address or alias must not extend a client's policy membership.
-		result = nil
+	now := time.Now()
+	uncacheable := false
+	for _, answer := range answers {
+		if len(answer.ips) == 0 || !answer.expiresAt.After(now) {
+			continue
+		}
+		result = append(result, answer.ips...)
+		uncacheable = uncacheable || answer.uncacheable
+		if answer.expiresAt.Before(expiresAt) {
+			expiresAt = answer.expiresAt
+		}
+	}
+	ttl := expiresAt.Sub(now)
+	if uncacheable {
+		// Zero-TTL data belongs to this refresh only, including its shared waiters.
+		ttl = 0
 	}
 
 	if len(result) != 0 {
@@ -1054,6 +1061,40 @@ func (r *BlockingResolver) queryForFQIdentifierIPs(ctx context.Context, identifi
 	}
 
 	return &result, ttl
+}
+
+type fqdnClientAnswer struct {
+	ips         []net.IP
+	expiresAt   time.Time
+	uncacheable bool
+}
+
+func parseFQDNClientAnswer(msg *dns.Msg) fqdnClientAnswer {
+	receivedAt := time.Now()
+	answer := fqdnClientAnswer{expiresAt: receivedAt.Add(time.Duration(math.MaxInt64))}
+	for _, rr := range msg.Answer {
+		switch v := rr.(type) {
+		case *dns.A:
+			answer.ips = append(answer.ips, v.A)
+		case *dns.AAAA:
+			answer.ips = append(answer.ips, v.AAAA)
+		case *dns.CNAME:
+		default:
+			continue
+		}
+		ttl := atomic.LoadUint32(&rr.Header().Ttl)
+		if ttl == 0 {
+			answer.uncacheable = true
+
+			continue
+		}
+		expiry := receivedAt.Add(time.Duration(ttl) * time.Second)
+		if expiry.Before(answer.expiresAt) {
+			answer.expiresAt = expiry
+		}
+	}
+
+	return answer
 }
 
 func (r *BlockingResolver) initFQDNIPCache(ctx context.Context) {

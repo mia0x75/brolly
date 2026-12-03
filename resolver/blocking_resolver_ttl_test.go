@@ -88,7 +88,52 @@ func TestFQDNClientShortTTLPolicyContinuity(t *testing.T) {
 	}
 }
 
+func TestFQDNClientZeroTTLPolicyUsesFreshAddresses(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		addressTTL, aliasTTL uint32
+	}{
+		{name: "zero address", addressTTL: 0, aliasTTL: 60},
+		{name: "zero alias", addressTTL: 60, aliasTTL: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ip := net.ParseIP("192.0.2.10")
+				r := newShortTTLPolicyResolver(t, func(_ context.Context, req *model.Request) (*model.Response, error) {
+					msg := new(dns.Msg).SetReply(req.Req)
+					if req.Req.Question[0].Qtype == dns.TypeA {
+						msg.Answer = []dns.RR{
+							&dns.CNAME{Hdr: dns.RR_Header{Name: "device.example.", Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: tc.aliasTTL}, Target: "target.example."},
+							&dns.A{Hdr: dns.RR_Header{Name: "target.example.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: tc.addressTTL}, A: ip},
+						}
+					}
+
+					return &model.Response{Res: msg}, nil
+				})
+				for _, client := range []string{"192.0.2.10", "192.0.2.20"} {
+					ip = net.ParseIP(client)
+					reply, err := r.Resolve(t.Context(), newRequestWithClient("blocked.example.", A, client))
+					require.NoError(t, err)
+					require.Equal(t, model.ResponseTypeBLOCKED, reply.RType, "a fresh zero-TTL lookup must apply to this request without reusing the previous address")
+				}
+				reply, err := r.Resolve(t.Context(), newRequestWithClient("blocked.example.", A, "192.0.2.10"))
+				require.NoError(t, err)
+				require.Equal(t, model.ResponseTypeRESOLVED, reply.RType, "the previous zero-TTL address must not survive in the client cache")
+			})
+		})
+	}
+}
+
 func TestFQDNClientRefreshSharedAndCancelable(t *testing.T) {
+	for _, ttl := range []uint32{0, 1} {
+		t.Run((time.Duration(ttl) * time.Second).String(), func(t *testing.T) {
+			testFQDNClientRefreshSharedAndCancelable(t, ttl)
+		})
+	}
+}
+
+func testFQDNClientRefreshSharedAndCancelable(t *testing.T, ttl uint32) {
+	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		var calls atomic.Int32
 		release := make(chan struct{})
@@ -101,7 +146,7 @@ func TestFQDNClientRefreshSharedAndCancelable(t *testing.T) {
 				}
 			}
 
-			return clientAddressResponse(req, net.IPv4(192, 0, 2, 10), 1), nil
+			return clientAddressResponse(req, net.IPv4(192, 0, 2, 10), ttl), nil
 		})
 		time.Sleep(time.Second)
 		ctx, cancel := context.WithCancel(t.Context())
@@ -326,14 +371,19 @@ func TestFQDNClientAddressLifetime(t *testing.T) {
 		name                    string
 		aTTL, aaaaTTL, aliasTTL uint32
 		failAAAA                bool
+		aaaaDelay               time.Duration
 		wantTTL                 time.Duration
 		wantIPs                 int
 	}{
 		{name: "short IPv4", aTTL: 1, aaaaTTL: 3600, aliasTTL: 3600, wantTTL: time.Second, wantIPs: 2},
 		{name: "short IPv6", aTTL: 3600, aaaaTTL: 1, aliasTTL: 3600, wantTTL: time.Second, wantIPs: 2},
 		{name: "short alias", aTTL: 3600, aaaaTTL: 3600, aliasTTL: 2, wantTTL: 2 * time.Second, wantIPs: 2},
-		{name: "zero address", aTTL: 0, aaaaTTL: 3600, aliasTTL: 3600, wantTTL: defaultBlockingCleanUpInterval},
-		{name: "zero alias", aTTL: 3600, aaaaTTL: 3600, aliasTTL: 0, wantTTL: defaultBlockingCleanUpInterval},
+		{name: "zero address", aTTL: 0, aaaaTTL: 3600, aliasTTL: 3600, wantIPs: 2},
+		{name: "zero IPv6", aTTL: 3600, aaaaTTL: 0, aliasTTL: 3600, wantIPs: 2},
+		{name: "zero alias", aTTL: 3600, aaaaTTL: 3600, aliasTTL: 0, wantIPs: 2},
+		{name: "expired IPv4 with fresh IPv6", aTTL: 1, aaaaTTL: 60, aliasTTL: 60, aaaaDelay: 2 * time.Second, wantTTL: time.Minute, wantIPs: 1},
+		{name: "expired alias with fresh IPv6", aTTL: 60, aaaaTTL: 60, aliasTTL: 1, aaaaDelay: 2 * time.Second, wantTTL: time.Minute, wantIPs: 1},
+		{name: "zero alias does not revive expired IPv4", aTTL: 1, aaaaTTL: 60, aliasTTL: 0, aaaaDelay: 2 * time.Second, wantTTL: time.Minute, wantIPs: 1},
 		{name: "failed IPv6", aTTL: 3600, aliasTTL: 3600, failAAAA: true, wantTTL: defaultBlockingCleanUpInterval, wantIPs: 1},
 		{name: "short IPv4 with failed IPv6", aTTL: 1, aliasTTL: 3600, failAAAA: true, wantTTL: time.Second, wantIPs: 1},
 	} {
@@ -348,6 +398,7 @@ func TestFQDNClientAddressLifetime(t *testing.T) {
 							&dns.A{Hdr: dns.RR_Header{Ttl: tc.aTTL}, A: net.IPv4(192, 0, 2, 10)},
 						}
 					} else {
+						time.Sleep(tc.aaaaDelay)
 						if tc.failAAAA {
 							return nil, errors.New("temporary IPv6 lookup failure")
 						}
