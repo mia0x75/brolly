@@ -1,6 +1,7 @@
 package resolver
 
 import (
+	"net"
 	"testing"
 
 	"github.com/mia0x75/brolly/model"
@@ -44,5 +45,32 @@ func TestFailureCacheKey(t *testing.T) {
 	}
 	if failureCacheKey(second, "other", nil) == key {
 		t.Fatal("upstream views must not share failures")
+	}
+}
+
+func TestFailureCacheKeyClientIsolation(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name  string
+		first net.IP
+		same  net.IP
+		other net.IP
+	}{
+		{"IPv4", net.IPv4(192, 0, 2, 1).To4(), net.ParseIP("::ffff:192.0.2.1"), net.ParseIP("198.51.100.1")},
+		{"IPv6", net.ParseIP("2001:db8::1"), net.ParseIP("2001:0db8:0:0:0:0:0:1"), net.ParseIP("2001:db8::2")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			req := &model.Request{Req: new(dns.Msg).SetQuestion("example.test.", dns.TypeA), ClientIP: tt.first}
+			key := failureCacheKey(req, "view", nil)
+			req.ClientIP = tt.same
+			if failureCacheKey(req, "view", nil) != key {
+				t.Fatal("equivalent client addresses must share their own failure")
+			}
+			req.ClientIP = tt.other
+			if failureCacheKey(req, "view", nil) == key {
+				t.Fatal("different clients must not share DNSSEC failures")
+			}
+		})
 	}
 }

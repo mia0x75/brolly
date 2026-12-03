@@ -1111,6 +1111,39 @@ var _ = Describe("DNSSECResolver", func() {
 					q.IsEdns0().Option = []dns.EDNS0{&dns.EDNS0_NSID{Code: dns.EDNS0NSID}}
 				}, false))
 
+			It("isolates validation failures between automatically generated ECS subnets", func() {
+				ecs := NewECSResolver(config.ECS{IPv4Mask: 24})
+				ecs.Next(mockUpstream)
+				sut.Next(ecs)
+				upstream := mockUpstream.ResolveFn
+				mockUpstream.ResolveFn = func(ctx context.Context, req *model.Request) (*model.Response, error) {
+					if req.Req.Question[0].Qtype == dns.TypeA {
+						subnet := util.GetEdns0Option[*dns.EDNS0_SUBNET](req.Req)
+						Expect(subnet).ShouldNot(BeNil())
+						if subnet.Address.Equal(net.ParseIP("192.0.2.0")) {
+							replies = []*dns.Msg{{Answer: []dns.RR{newRR("example.com. 300 IN A 203.0.113.66"), signed(a)[1]}}}
+						} else {
+							Expect(subnet.Address.Equal(net.ParseIP("198.51.100.0"))).Should(BeTrue())
+							replies = []*dns.Msg{{Answer: signed(a)}}
+						}
+					}
+
+					return upstream(ctx, req)
+				}
+				request.ClientIP = net.ParseIP("192.0.2.1")
+				Expect(util.GetEdns0Option[*dns.EDNS0_SUBNET](request.Req)).Should(BeNil())
+				Expect(told(resolve()).InfoCode).Should(Equal(dns.ExtendedErrorCodeDNSBogus))
+				Expect(asked[dns.TypeA]).Should(Equal(2))
+				request = &model.Request{Req: util.NewMsgWithQuestion("example.com.", A), ClientIP: net.ParseIP("198.51.100.1")}
+				resp := resolve()
+				Expect(resp.Res.Rcode).Should(Equal(dns.RcodeSuccess))
+				Expect(resp.Res.AuthenticatedData).Should(BeTrue())
+				Expect(asked[dns.TypeA]).Should(Equal(3), "the healthy subnet must reach its own upstream answer")
+				request = &model.Request{Req: util.NewMsgWithQuestion("example.com.", A), ClientIP: net.ParseIP("192.0.2.1")}
+				Expect(told(resolve()).InfoCode).Should(Equal(dns.ExtendedErrorCodeDNSBogus))
+				Expect(asked[dns.TypeA]).Should(Equal(3), "the failing client must retain its own refusal")
+			})
+
 			It("preserves view and client ECS isolation in fixed size failure keys", func() {
 				query := func(options ...dns.EDNS0) *model.Request {
 					msg := util.NewMsgWithQuestion("example.com.", A)

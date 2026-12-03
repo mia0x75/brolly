@@ -52,7 +52,7 @@ func failureCacheKey(request *model.Request, view string, subnet *dns.EDNS0_SUBN
 	if err != nil {
 		return ""
 	}
-	named := append([]byte(view+"\x00"), packed...)
+	named := append([]byte(view+"\x00"+request.ClientIP.String()+"\x00"), packed...)
 	if subnet != nil {
 		named = fmt.Appendf(named, "\x00%d %d %d %s",
 			subnet.Family, subnet.SourceNetmask, subnet.SourceScope, subnet.Address)
