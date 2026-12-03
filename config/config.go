@@ -406,6 +406,10 @@ func (c *Ports) validate() error {
 		return fmt.Errorf("dohPath must not contain '#', got %q", c.DOHPath)
 	}
 
+	if strings.ContainsAny(c.DOHPath, "{}*") {
+		return fmt.Errorf("dohPath must be a static path without route patterns, got %q", c.DOHPath)
+	}
+
 	seenProxyProtocolListeners := make(map[ProxyProtocolType]struct{}, len(c.ProxyProtocol))
 	for _, listener := range c.ProxyProtocol {
 		if _, ok := seenProxyProtocolListeners[listener]; ok {
