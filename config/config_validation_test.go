@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -8,6 +9,27 @@ import (
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestLoadConfigRejectsEmptyClientIdentifiers(t *testing.T) {
+	for _, tc := range []struct {
+		name, key string
+	}{
+		{name: "empty", key: ""},
+		{name: "whitespace", key: " \t "},
+		{name: "leading comma", key: ",192.0.2.1"},
+		{name: "trailing comma", key: "192.0.2.1,"},
+		{name: "consecutive commas", key: "192.0.2.1,,192.0.2.2"},
+		{name: "whitespace segment", key: "192.0.2.1, \t ,192.0.2.2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yml")
+			data := fmt.Sprintf("upstreams:\n  groups: {default: [192.0.2.53]}\nblocking:\n  denylists: {restricted: [/unused/list]}\n  clientGroupsBlock:\n    %q: [restricted]\n", tc.key)
+			require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+			_, err := LoadConfigWithLogger(slog.New(slog.DiscardHandler), path, true)
+			require.ErrorContains(t, err, "empty client identifier")
+		})
+	}
+}
 
 func TestLoadConfigRejectsInvalidBlocking(t *testing.T) {
 	for _, tc := range []struct {

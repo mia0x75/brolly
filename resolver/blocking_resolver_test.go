@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,6 +31,51 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
+
+func TestBlockingClientIdentifierWhitespace(t *testing.T) {
+	for _, tc := range []struct {
+		name, key, client string
+		names             []string
+	}{
+		{name: "unspaced control", key: "192.0.2.1,192.0.2.2", client: "192.0.2.2"},
+		{name: "spaces and tabs", key: " 192.0.2.1 , \t192.0.2.2 ", client: "192.0.2.2"},
+		{name: "IPv6", key: " 2001:0DB8:0:0:0:0:0:1 ", client: "2001:db8::1"},
+		{name: "CIDR", key: " 192.0.2.0/24 ", client: "192.0.2.2"},
+		{name: "IPv6 CIDR", key: " 2001:DB8::/64 ", client: "2001:db8::1"},
+		{name: "literal name", key: " Laptop , Tablet ", client: "198.51.100.2", names: []string{"TaBlEt"}},
+		{name: "name glob", key: " Laptop-* , Tablet-* ", client: "198.51.100.2", names: []string{"TABLET-ONE"}},
+		{name: "FQDN", key: " DEVICE.Example ", client: "192.0.2.2"},
+		{name: "default", key: " default ", client: "198.51.100.2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yml")
+			data := fmt.Sprintf("upstreams:\n  groups: {default: [192.0.2.53]}\nblocking:\n  blockType: NXDOMAIN\n  denylists:\n    restricted:\n      - |\n        blocked.example\n  clientGroupsBlock:\n    %q: [restricted]\n", tc.key)
+			require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+			cfg, err := config.LoadConfigWithLogger(slog.New(slog.DiscardHandler), path, true)
+			require.NoError(t, err)
+			r, err := NewBlockingResolver(t.Context(), cfg.Blocking, &Bootstrap{})
+			require.NoError(t, err)
+			upstream := &mockResolver{ResolveFn: func(_ context.Context, req *Request) (*Response, error) {
+				msg := new(dns.Msg).SetReply(req.Req)
+				if req.Req.Question[0].Name == "device.example." && req.Req.Question[0].Qtype == dns.TypeA {
+					msg.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Ttl: 60}, A: net.IPv4(192, 0, 2, 2)}}
+				}
+
+				return &Response{Res: msg}, nil
+			}}
+			upstream.On("Resolve", mock.Anything).Return(nil, nil)
+			r.Next(upstream)
+			response, err := r.Resolve(t.Context(), newRequestWithClient("blocked.example.", A, tc.client, tc.names...))
+			require.NoError(t, err)
+			require.Equal(t, ResponseTypeBLOCKED, response.RType)
+			if tc.name != "default" {
+				response, err = r.Resolve(t.Context(), newRequestWithClient("blocked.example.", A, "198.51.100.9", "unlisted"))
+				require.NoError(t, err)
+				require.Equal(t, ResponseTypeRESOLVED, response.RType, "normalization must not give unrelated clients this policy")
+			}
+		})
+	}
+}
 
 func TestBlockingResponseAddressHints(t *testing.T) {
 	for _, tc := range []struct {

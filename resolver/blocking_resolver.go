@@ -145,6 +145,7 @@ func clientGroupsBlock(cfg config.Blocking) map[string][]scheduledGroup {
 	for _, identifier := range slices.Sorted(maps.Keys(cfg.ClientGroupsBlock)) {
 		cfgGroups := cfg.ClientGroupsBlock[identifier]
 		for ipart := range strings.SplitSeq(strings.ToLower(identifier), ",") {
+			ipart = strings.TrimSpace(ipart)
 			if ip := net.ParseIP(ipart); ip != nil {
 				ipart = ip.String()
 			}

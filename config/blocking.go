@@ -155,6 +155,12 @@ func (c *Blocking) validate() error {
 	}
 
 	for clientGroupKey, clientGroupLists := range c.ClientGroupsBlock {
+		for identifier := range strings.SplitSeq(clientGroupKey, ",") {
+			if strings.TrimSpace(identifier) == "" {
+				return fmt.Errorf("clientGroupsBlock %q contains an empty client identifier", clientGroupKey)
+			}
+		}
+
 		for _, listKey := range clientGroupLists {
 			if !listKeys[listKey] {
 				availableKeys := slices.Sorted(maps.Keys(listKeys))
