@@ -235,8 +235,7 @@ func buildTopSnapshot(ctx context.Context, dimension, window string) (*topWindow
 func buildTopSnapshotAt(ctx context.Context, now time.Time, dimension, window string) (*topWindowSnapshot, error) {
 	var entities []storage.EntityMetric
 	var global storage.GlobalStats
-	// Maintenance must not replace a selected rollup before the counts are read.
-	err := storage.WithWindowRollupUpdateContext(ctx, func() error {
+	read := func() error {
 		entityGranularity, entityStart, entityEnd := topEntityBounds(ctx, now, window)
 		totalGranularity, totalStart, totalEnd := topWindowBounds(now, window)
 		var err error
@@ -245,7 +244,14 @@ func buildTopSnapshotAt(ctx context.Context, now time.Time, dimension, window st
 			storage.MetricRange{Granularity: totalGranularity, Start: totalStart, End: totalEnd})
 
 		return err
-	})
+	}
+	var err error
+	if window == window7Days || window == window30Days {
+		// Maintenance must not replace a selected rollup before the counts are read.
+		err = storage.WithWindowRollupUpdateContext(ctx, read)
+	} else {
+		err = read()
+	}
 	if err != nil {
 		return nil, err
 	}
