@@ -217,17 +217,7 @@ export async function fetchQueryLogs(
   }>(`/api/logs/query?${params}`, signal);
 
   return {
-    items: data.items.map((item) => ({
-      id: item.id,
-      requestTs: item.requestTs,
-      clientIp: item.clientIp,
-      clientName: item.clientName,
-      durationMs: item.durationMs,
-      reason: item.reason,
-      questionName: item.questionName,
-      responseType: item.responseType,
-      questionType: item.questionType,
-    })),
+    items: data.items,
     nextCursor: data.nextCursor ?? null,
     hasMore: data.hasMore,
   };
