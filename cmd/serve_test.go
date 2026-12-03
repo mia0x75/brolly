@@ -130,25 +130,40 @@ var _ = Describe("Serve command", func() {
 		})
 
 		It("should start without error and terminate with signal", func() {
+			upstream := resolver.NewMockUDPUpstreamServer().
+				WithAnswerRR("example.com. 60 IN A 192.0.2.1").
+				Start()
 			By("initialize config", func() {
 				cfgFile := tmpDir.CreateStringFile("config.yaml",
 					"upstreams:",
 					"  groups:",
 					"    default:",
-					"      - 1.1.1.1",
+					"      - "+upstream.String(),
 					"ports:",
 					"  dns: "+port)
 
-				os.Setenv(configFileEnvVar, cfgFile.Path)
-				DeferCleanup(func() { os.Unsetenv(configFileEnvVar) })
+				GinkgoT().Setenv(configFileEnvVar, cfgFile.Path)
 			})
 
-			errChan := make(chan error)
+			errChan := make(chan error, 1)
+			stopped := make(chan struct{})
 			By("start server", func() {
 				go func() {
-					// it is a blocking function, call async
+					defer close(stopped)
 					errChan <- startServer(newServeCommand(), []string{})
 				}()
+			})
+			DeferCleanup(func() {
+				select {
+				case <-stopped:
+					return
+				default:
+				}
+				select {
+				case signals <- syscall.SIGINT:
+				default:
+				}
+				Eventually(stopped, "12s").Should(BeClosed())
 			})
 
 			By("check DNS port is open", func() {
@@ -164,6 +179,7 @@ var _ = Describe("Serve command", func() {
 
 				// no errors
 				Eventually(errChan).Should(Receive(BeNil()))
+				Eventually(stopped).Should(BeClosed())
 			})
 		})
 	})
