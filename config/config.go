@@ -826,12 +826,17 @@ func isYAMLFile(filePath string) bool {
 func readFromDir(path string) ([]configFile, error) {
 	var files []configFile
 
-	err := filepath.WalkDir(path, func(filePath string, d os.DirEntry, err error) error {
+	root, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to resolve config directory %s: %w", path, err)
+	}
+
+	err = filepath.WalkDir(root, func(filePath string, d os.DirEntry, err error) error {
 		if err != nil {
 			return fmt.Errorf("error accessing %s: %w", filePath, err)
 		}
 
-		if path == filePath {
+		if root == filePath {
 			return nil
 		}
 
