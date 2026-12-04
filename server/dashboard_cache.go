@@ -233,25 +233,8 @@ func buildTopSnapshot(ctx context.Context, dimension, window string) (*topWindow
 // buildTopSnapshotAt builds one snapshot from a single timestamp so the ranked
 // entities and the denominator always cover the same window.
 func buildTopSnapshotAt(ctx context.Context, now time.Time, dimension, window string) (*topWindowSnapshot, error) {
-	var entities []storage.EntityMetric
-	var global storage.GlobalStats
-	read := func() error {
-		entityGranularity, entityStart, entityEnd := topEntityBounds(ctx, now, window)
-		totalGranularity, totalStart, totalEnd := topWindowBounds(now, window)
-		var err error
-		entities, global, err = storage.GetTopEntitiesWithTotals(ctx, dimension,
-			storage.MetricRange{Granularity: entityGranularity, Start: entityStart, End: entityEnd},
-			storage.MetricRange{Granularity: totalGranularity, Start: totalStart, End: totalEnd})
-
-		return err
-	}
-	var err error
-	if window == window7Days || window == window30Days {
-		// Maintenance must not replace a selected rollup before the counts are read.
-		err = storage.WithWindowRollupUpdateContext(ctx, read)
-	} else {
-		err = read()
-	}
+	source := topEntityBounds(now, window)
+	entities, global, err := storage.GetTopEntitiesWithTotals(ctx, dimension, source, source)
 	if err != nil {
 		return nil, err
 	}
@@ -363,28 +346,18 @@ func dailyWindowBounds(now time.Time, days int) (granularity string, start, end 
 	return storage.GranularityDay, storage.WindowStart(now, days), storage.DayBucket(now)
 }
 
-// topEntityBounds returns where the ranked entities come from. The 7d and 30d
-// windows read the trailing window rollups (one row per entity) instead of
-// every day bucket. The rollups are only read while their watermarks still
-// cover the window ending at now; after midnight the day buckets stay
-// authoritative until maintenance catches up.
-func topEntityBounds(ctx context.Context, now time.Time, window string) (granularity string, start, end int64) {
-	var rollupGranularity string
-
+// A rollup is only preferred; storage checks its coverage in the same snapshot as its counts.
+func topEntityBounds(now time.Time, window string) storage.MetricRange {
+	granularity, start, end := topWindowBounds(now, window)
+	source := storage.MetricRange{Granularity: granularity, Start: start, End: end}
 	switch window {
 	case window7Days:
-		rollupGranularity = storage.GranularityWindow7d
+		source.Rollup = storage.GranularityWindow7d
 	case window30Days:
-		rollupGranularity = storage.GranularityWindow30d
-	default:
-		return topWindowBounds(now, window)
+		source.Rollup = storage.GranularityWindow30d
 	}
 
-	if !storage.WindowRollupsReady() || !storage.WindowRollupsCurrentContext(ctx, now) {
-		return topWindowBounds(now, window)
-	}
-
-	return rollupGranularity, 0, 0
+	return source
 }
 
 func normalizeWindow(window string, days, hours int) string {

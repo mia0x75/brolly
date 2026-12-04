@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestTopSourceSelectionWaitsForWindowMaintenance(t *testing.T) {
+func TestTopSourceSelectionDoesNotWaitForWindowMaintenance(t *testing.T) {
 	require.NoError(t, storage.CloseDB())
 	path := filepath.Join(t.TempDir(), "window-snapshot.db")
 	require.NoError(t, storage.InitDB(path))
@@ -39,8 +39,6 @@ func TestTopSourceSelectionWaitsForWindowMaintenance(t *testing.T) {
 	require.NoError(t, err)
 	defer db.Close()
 	locked, release := make(chan struct{}), make(chan struct{})
-	var once sync.Once
-	unblock := func() { once.Do(func() { close(release) }) }
 	maintenance := make(chan error, 1)
 	go func() {
 		maintenance <- storage.WithWindowRollupUpdateContext(t.Context(), func() error {
@@ -57,12 +55,18 @@ func TestTopSourceSelectionWaitsForWindowMaintenance(t *testing.T) {
 			return updateErr
 		})
 	}()
-	defer func() { unblock(); require.NoError(t, <-maintenance) }()
+	finishMaintenance := sync.OnceValue(func() error {
+		close(release)
+
+		return <-maintenance
+	})
+	defer func() { require.NoError(t, finishMaintenance()) }()
 	<-locked
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
-	_, err = buildTopSnapshotAt(ctx, now, storage.DimensionDomain, window7Days)
-	require.ErrorIs(t, err, context.DeadlineExceeded, "waiting for maintenance must honor the caller deadline")
+	snapshot, err := buildTopSnapshotAt(ctx, now, storage.DimensionDomain, window7Days)
+	require.NoError(t, err)
+	require.EqualValues(t, 20, snapshot.Total)
 	type result struct {
 		snapshot *topWindowSnapshot
 		err      error
@@ -73,12 +77,6 @@ func TestTopSourceSelectionWaitsForWindowMaintenance(t *testing.T) {
 		finished <- result{snapshot, buildErr}
 	}()
 	select {
-	case <-finished:
-		t.Fatal("Top source selection passed active window maintenance")
-	case <-time.After(50 * time.Millisecond):
-	}
-	unblock()
-	select {
 	case got := <-finished:
 		require.NoError(t, got.err)
 		require.EqualValues(t, 20, got.snapshot.Total)
@@ -86,6 +84,10 @@ func TestTopSourceSelectionWaitsForWindowMaintenance(t *testing.T) {
 		require.EqualValues(t, 20, got.snapshot.All[0].Count)
 		require.InDelta(t, 100, got.snapshot.All[0].Percentage, 0.001)
 	case <-time.After(time.Second):
-		t.Fatal("Top read did not finish after maintenance")
+		t.Fatal("Top read waited for maintenance")
 	}
+	require.NoError(t, finishMaintenance())
+	snapshot, err = buildTopSnapshotAt(t.Context(), now, storage.DimensionDomain, window7Days)
+	require.NoError(t, err)
+	require.EqualValues(t, 20, snapshot.All[0].Count, "a replaced rollup must fall back to the original day buckets")
 }

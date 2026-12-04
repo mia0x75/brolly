@@ -33,29 +33,29 @@ VALUES ('day', 'client', ?, ?, ?, ?)`, row.bucket, row.entity, row.label, row.to
 	}
 
 	t.Run("filters after aggregation and ranks before limiting", func(t *testing.T) {
-		rows, err := GetEntitySuggestions(t.Context(), DimensionClient, GranularityDay, 1, 2, "match", 2)
+		rows, err := GetEntitySuggestions(t.Context(), DimensionClient, MetricRange{Granularity: GranularityDay, Start: 1, End: 2}, "match", 2)
 		require.NoError(t, err)
 		require.Equal(t, []EntityMetric{
 			{Entity: "10.0.0.2", Label: "Match-a", Total: 30},
 			{Entity: "10.0.0.1", Label: "Match-z", Total: 30},
 		}, rows)
-		limited, err := GetEntitySuggestions(t.Context(), DimensionClient, GranularityDay, 1, 2, "match", 1)
+		limited, err := GetEntitySuggestions(t.Context(), DimensionClient, MetricRange{Granularity: GranularityDay, Start: 1, End: 2}, "match", 1)
 		require.NoError(t, err)
 		require.Equal(t, rows[:1], limited)
-		oldLabel, err := GetEntitySuggestions(t.Context(), DimensionClient, GranularityDay, 1, 2, "old", 2)
+		oldLabel, err := GetEntitySuggestions(t.Context(), DimensionClient, MetricRange{Granularity: GranularityDay, Start: 1, End: 2}, "old", 2)
 		require.NoError(t, err)
 		require.Empty(t, oldLabel)
 	})
 	t.Run("IP matching retains full counts and falls back to the IP", func(t *testing.T) {
-		rows, err := GetEntitySuggestions(t.Context(), DimensionClient, GranularityDay, 1, 2, "10.0.0.1", 1)
+		rows, err := GetEntitySuggestions(t.Context(), DimensionClient, MetricRange{Granularity: GranularityDay, Start: 1, End: 2}, "10.0.0.1", 1)
 		require.NoError(t, err)
 		require.Equal(t, []EntityMetric{{Entity: "10.0.0.1", Label: "Match-z", Total: 30}}, rows)
-		rows, err = GetEntitySuggestions(t.Context(), DimensionClient, GranularityDay, 1, 2, "10.0.0.5", 1)
+		rows, err = GetEntitySuggestions(t.Context(), DimensionClient, MetricRange{Granularity: GranularityDay, Start: 1, End: 2}, "10.0.0.5", 1)
 		require.NoError(t, err)
 		require.Equal(t, []EntityMetric{{Entity: "10.0.0.5", Label: "10.0.0.5", Total: 2}}, rows)
 	})
 	t.Run("wildcards are literal", func(t *testing.T) {
-		rows, err := GetEntitySuggestions(t.Context(), DimensionClient, GranularityDay, 1, 2, "%_\\", 10)
+		rows, err := GetEntitySuggestions(t.Context(), DimensionClient, MetricRange{Granularity: GranularityDay, Start: 1, End: 2}, "%_\\", 10)
 		require.NoError(t, err)
 		require.Equal(t, []EntityMetric{{Entity: "10.0.0.4", Label: "Literal%_\\name", Total: 1}}, rows)
 	})
@@ -64,14 +64,14 @@ VALUES ('day', 'client', ?, ?, ?, ?)`, row.bucket, row.entity, row.label, row.to
 		require.NoError(t, err)
 		defer held.Close()
 
-		rows, err := GetEntitySuggestions(t.Context(), DimensionClient, GranularityDay, 1, 2, "münchen", 1)
+		rows, err := GetEntitySuggestions(t.Context(), DimensionClient, MetricRange{Granularity: GranularityDay, Start: 1, End: 2}, "münchen", 1)
 		require.NoError(t, err)
 		require.Equal(t, []EntityMetric{{Entity: "10.0.0.6", Label: "MÜNCHEN", Total: 3}}, rows)
 	})
 	t.Run("cancelled requests stop the query", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		_, err := GetEntitySuggestions(ctx, DimensionClient, GranularityDay, 1, 2, "match", 1)
+		_, err := GetEntitySuggestions(ctx, DimensionClient, MetricRange{Granularity: GranularityDay, Start: 1, End: 2}, "match", 1)
 		require.ErrorIs(t, err, context.Canceled)
 	})
 }

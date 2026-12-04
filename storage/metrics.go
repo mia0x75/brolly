@@ -552,11 +552,38 @@ ORDER BY SUM(total) DESC, entity ASC`,
 	return scanEntityMetrics(rows)
 }
 
-// MetricRange selects inclusive buckets for a metrics snapshot.
+// MetricRange selects inclusive fallback buckets; Rollup is used only with matching persisted coverage.
 type MetricRange struct {
 	Granularity string
+	Rollup      string
 	Start       int64
 	End         int64
+}
+
+// Select the source inside the statement so maintenance cannot change it between reads.
+const metricSourceCTE = `
+WITH ready(ok) AS (
+  SELECT EXISTS (
+    SELECT 1 FROM metrics
+    WHERE granularity = 'window_state' AND dimension = 'meta'
+      AND bucket_start = 0 AND entity = ? AND entity <> ''
+      AND total = ? AND blocked = ? AND other = 1
+  )
+), source(granularity, start, end) AS (
+  SELECT CASE WHEN ok THEN ? ELSE ? END,
+         CASE WHEN ok THEN 0 ELSE ? END,
+         CASE WHEN ok THEN 0 ELSE ? END
+  FROM ready
+)
+`
+
+const metricSourceWhere = `
+WHERE granularity = (SELECT granularity FROM source) AND dimension = ?
+  AND bucket_start >= (SELECT start FROM source)
+  AND bucket_start <= (SELECT end FROM source)`
+
+func (r MetricRange) sourceArgs() []any {
+	return []any{r.Rollup, r.Start, r.End, r.Rollup, r.Granularity, r.Start, r.End}
 }
 
 // GetTopEntitiesWithTotals reads entity counts and global totals from one SQLite statement snapshot.
@@ -567,15 +594,14 @@ func GetTopEntitiesWithTotals(
 	if err != nil {
 		return nil, GlobalStats{}, err
 	}
-	rows, err := conn.QueryContext(ctx, `
+	args := append(entities.sourceArgs(), dimension, totals.Granularity, DimensionGlobal, totals.Start, totals.End)
+	rows, err := conn.QueryContext(ctx, metricSourceCTE+`
 SELECT entity, MAX(entity_label), SUM(total), SUM(blocked) FROM metrics
-WHERE granularity = ? AND dimension = ? AND bucket_start >= ? AND bucket_start <= ? AND entity <> ''
+`+metricSourceWhere+` AND entity <> ''
 GROUP BY entity HAVING SUM(total) > 0 OR SUM(blocked) > 0
 UNION ALL
 SELECT '', '', COALESCE(SUM(total), 0), COALESCE(SUM(blocked), 0) FROM metrics
-WHERE granularity = ? AND dimension = ? AND bucket_start >= ? AND bucket_start <= ?`,
-		entities.Granularity, dimension, entities.Start, entities.End,
-		totals.Granularity, DimensionGlobal, totals.Start, totals.End)
+WHERE granularity = ? AND dimension = ? AND bucket_start >= ? AND bucket_start <= ?`, args...)
 	if err != nil {
 		return nil, GlobalStats{}, fmt.Errorf("can't read top metrics snapshot: %w", err)
 	}
@@ -598,7 +624,7 @@ WHERE granularity = ? AND dimension = ? AND bucket_start >= ? AND bucket_start <
 
 // GetEntitySuggestions filters aggregated domain/client metrics and limits rows in SQL.
 func GetEntitySuggestions(
-	ctx context.Context, dimension, granularity string, start, end int64, query string, limit int,
+	ctx context.Context, dimension string, source MetricRange, query string, limit int,
 ) ([]EntityMetric, error) {
 	if limit <= 0 {
 		return []EntityMetric{}, nil
@@ -609,21 +635,21 @@ func GetEntitySuggestions(
 	}
 
 	query = strings.ToLower(query)
-	rows, err := conn.QueryContext(ctx, `
+	args := append(source.sourceArgs(), dimension, DimensionClient, dimension, query, query, limit)
+	rows, err := conn.QueryContext(ctx, metricSourceCTE+`
 SELECT entity, name, total, blocked
 FROM (
   SELECT entity,
     CASE WHEN ? = ? THEN COALESCE(NULLIF(MAX(entity_label), ''), entity) ELSE entity END AS name,
     SUM(total) AS total, SUM(blocked) AS blocked
   FROM metrics
-  WHERE granularity = ? AND dimension = ?
-    AND bucket_start >= ? AND bucket_start <= ? AND entity <> ''
+`+metricSourceWhere+` AND entity <> ''
   GROUP BY entity
   HAVING SUM(total) > 0 OR SUM(blocked) > 0
 )
 WHERE instr(unicode_lower(entity), ?) > 0 OR instr(unicode_lower(name), ?) > 0
 ORDER BY total DESC, name ASC, entity ASC
-LIMIT ?`, dimension, DimensionClient, granularity, dimension, start, end, query, query, limit)
+LIMIT ?`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("can't search %s metrics: %w", TableMetrics, err)
 	}

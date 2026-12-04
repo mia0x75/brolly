@@ -83,7 +83,7 @@ func TestQueryTypesWindowAcrossMidnightDST(t *testing.T) {
 	}
 }
 
-func TestSearchWindowWaitsForMaintenanceAcrossMidnight(t *testing.T) {
+func TestSearchWindowDoesNotWaitForMaintenanceAcrossMidnight(t *testing.T) {
 	for _, dimension := range []string{storage.DimensionDomain, storage.DimensionClient} {
 		for _, window := range []struct {
 			name string
@@ -136,15 +136,25 @@ func TestSearchWindowWaitsForMaintenanceAcrossMidnight(t *testing.T) {
 						handler(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet,
 							"/?range="+window.name+"&query=boundary", nil))
 					}()
-					synctest.Wait()
 					time.Sleep(2 * time.Second)
 					require.NotEqual(t, storage.DayBucket(previous), storage.DayBucket(time.Now()))
-					unblock()
+					synctest.Wait()
+					select {
+					case <-finished:
+					default:
+						t.Fatal("search waited for the writer semaphore")
+					}
 					<-finished
 					require.Equal(t, http.StatusOK, response.Code)
 					var got []struct {
 						Count int64 `json:"count"`
 					}
+					require.NoError(t, json.Unmarshal(response.Body.Bytes(), &got))
+					require.Len(t, got, 1)
+					require.EqualValues(t, 15, got[0].Count)
+					response = httptest.NewRecorder()
+					handler(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet,
+						"/?range="+window.name+"&query=boundary", nil))
 					require.NoError(t, json.Unmarshal(response.Body.Bytes(), &got))
 					require.Len(t, got, 1)
 					require.EqualValues(t, 5, got[0].Count)
@@ -164,12 +174,12 @@ func TestSearchWindowMaintenanceHonorsCancellation(t *testing.T) {
 			require.NoError(t, storage.InitDB(filepath.Join(t.TempDir(), "search-cancel.db")))
 			defer func() { require.NoError(t, storage.CloseDB()) }()
 			err := storage.WithWindowRollupUpdateContext(t.Context(), func() error {
-				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
-				defer cancel()
+				ctx, cancel := context.WithCancel(t.Context())
+				cancel()
 				response := httptest.NewRecorder()
 				handler.call(response, httptest.NewRequestWithContext(ctx, http.MethodGet, "/?range=7d&query=boundary", nil))
 				require.Equal(t, http.StatusInternalServerError, response.Code)
-				require.Contains(t, response.Body.String(), context.DeadlineExceeded.Error())
+				require.Contains(t, response.Body.String(), context.Canceled.Error())
 
 				return nil
 			})

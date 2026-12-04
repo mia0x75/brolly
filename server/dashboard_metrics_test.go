@@ -232,8 +232,7 @@ func testDashboardWindowRollups(t *testing.T, _ dashboardFixture) {
 		t.Fatal("window rollups are not ready after maintenance")
 	}
 
-	// Seeded after the rollup was built, so it only exists in the day buckets:
-	// the 7d list must not see it once it reads the rollup.
+	// Day-only writes invalidate the certificate, so reads must fall back until maintenance.
 	seedDayDomain(t, day, "day-only.test", 9)
 
 	invalidateDashboardCache()
@@ -249,12 +248,10 @@ func testDashboardWindowRollups(t *testing.T, _ dashboardFixture) {
 		t.Fatalf("rollup entity missing from the 7d list: %+v", all)
 	}
 
-	if containsTopName(all, "day-only.test") {
-		t.Fatal("7d list read the day buckets instead of the window rollup")
+	if !containsTopName(all, "day-only.test") {
+		t.Fatal("7d list used an incomplete window rollup")
 	}
 
-	// The search endpoints use the same source, so the day-only entity must
-	// not show up there either.
 	var found []SearchDomainEntry
 
 	rec = apiRequest(t, http.MethodGet, "/api/stats/search_domains?range=7d&query=rollup", &found)
@@ -271,8 +268,8 @@ func testDashboardWindowRollups(t *testing.T, _ dashboardFixture) {
 		t.Fatalf("GET search_domains returned %d: %s", rec.Code, rec.Body.String())
 	}
 
-	if len(found) != 0 {
-		t.Fatalf("search_domains read the day buckets: %+v", found)
+	if len(found) != 1 || found[0].Domain != "day-only.test" || found[0].Count != 9 {
+		t.Fatalf("search_domains used an incomplete window rollup: %+v", found)
 	}
 }
 

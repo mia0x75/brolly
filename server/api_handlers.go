@@ -564,22 +564,7 @@ func handleSearchClients(w http.ResponseWriter, r *http.Request) {
 func searchEntitySuggestions(
 	ctx context.Context, dimension, window, query string, limit int,
 ) ([]storage.EntityMetric, error) {
-	var entities []storage.EntityMetric
-	read := func() error {
-		granularity, start, end := topEntityBounds(ctx, time.Now(), window)
-		var err error
-		entities, err = storage.GetEntitySuggestions(ctx, dimension, granularity, start, end, query, limit)
-
-		return err
-	}
-	var err error
-	if window == window7Days || window == window30Days {
-		err = storage.WithWindowRollupUpdateContext(ctx, read)
-	} else {
-		err = read()
-	}
-
-	return entities, err
+	return storage.GetEntitySuggestions(ctx, dimension, topEntityBounds(time.Now(), window), query, limit)
 }
 
 func windowFromRequest(r *http.Request) string {
