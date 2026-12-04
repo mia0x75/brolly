@@ -488,6 +488,9 @@ func (r *CachingResolver) prepareCacheTTLs(msg *dns.Msg) time.Duration {
 			if soa, ok := rr.(*dns.SOA); ok {
 				// Downstream caches must age the denial from its effective authoritative TTL.
 				soa.Hdr.Ttl = min(soa.Hdr.Ttl, soa.Minttl)
+				if r.cfg.MaxCachingTime.IsAboveZero() {
+					soa.Hdr.Ttl = min(soa.Hdr.Ttl, r.cfg.MaxCachingTime.SecondsU32())
+				}
 			}
 		}
 	}
@@ -535,6 +538,9 @@ func (r *CachingResolver) cacheLifetime(msg *dns.Msg, signed bool) time.Duration
 
 	if isNegativeCacheResponse(msg) {
 		ttl = r.cfg.CacheTimeNegative.ToDuration()
+		if r.cfg.MaxCachingTime.IsAboveZero() {
+			ttl = min(ttl, r.cfg.MaxCachingTime.ToDuration())
+		}
 		for _, rr := range msg.Ns {
 			if soa, ok := rr.(*dns.SOA); ok {
 				// RFC 2308 bounds denial caching even when the configured limit is longer.

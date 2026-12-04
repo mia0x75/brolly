@@ -86,6 +86,53 @@ func TestCachingResolverDoesNotInsertZeroNegativeTTL(t *testing.T) {
 	}
 }
 
+func TestCachingResolverNegativeMaxTime(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		rcode   int
+		withSOA bool
+	}{
+		{"NXDOMAIN", dns.RcodeNameError, true},
+		{"NODATA", dns.RcodeSuccess, true},
+		{"NXDOMAIN without SOA", dns.RcodeNameError, false},
+		{"NODATA without SOA", dns.RcodeSuccess, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				g := NewWithT(t)
+				cfg := config.Caching{MaxCachingTime: config.Duration(time.Second), CacheTimeNegative: config.Duration(time.Hour)}
+				resolver := &CachingResolver{configurable: withConfig(&cfg), typed: withType("caching"), resultCache: cache.NewCache[[]byte](cache.Options{})}
+				calls := 0
+				upstream := &mockResolver{ResolveFn: func(_ context.Context, req *Request) (*Response, error) {
+					calls++
+					msg := new(dns.Msg).SetReply(req.Req)
+					msg.Rcode = tc.rcode
+					if tc.withSOA {
+						msg.Ns = []dns.RR{&dns.SOA{Hdr: dns.RR_Header{Name: "example.", Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: 3600}, Ns: "ns.example.", Mbox: "hostmaster.example.", Minttl: 3600}}
+					}
+
+					return &Response{Res: msg, RType: ResponseTypeRESOLVED}, nil
+				}}
+				upstream.On("Resolve", mock.Anything).Return(nil, nil)
+				chain := Chain(resolver, upstream)
+				first, err := chain.Resolve(t.Context(), newRequest("host.example.", A))
+				g.Expect(err).To(Succeed())
+				if tc.withSOA && first.Res.Ns[0].Header().Ttl != 1 {
+					t.Errorf("SOA TTL = %d, want 1", first.Res.Ns[0].Header().Ttl)
+				}
+				hit, err := chain.Resolve(t.Context(), newRequest("host.example.", A))
+				g.Expect(err).To(Succeed())
+				g.Expect(hit.RType).To(Equal(ResponseTypeCACHED))
+				time.Sleep(2 * time.Second)
+				response, err := chain.Resolve(t.Context(), newRequest("host.example.", A))
+				g.Expect(err).To(Succeed())
+				g.Expect(response.RType).To(Equal(ResponseTypeRESOLVED))
+				g.Expect(calls).To(Equal(2))
+			})
+		})
+	}
+}
+
 func TestCachingResolverNegativeTTLBounds(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -93,19 +140,25 @@ func TestCachingResolverNegativeTTLBounds(t *testing.T) {
 		soaTTL   uint32
 		minimum  uint32
 		cnameTTL uint32
+		maxTime  time.Duration
 		want     time.Duration
 	}{
-		{"NXDOMAIN SOA TTL", dns.RcodeNameError, 8, 20, 0, 8 * time.Second},
-		{"NODATA SOA minimum", dns.RcodeSuccess, 20, 8, 0, 8 * time.Second},
-		{"NXDOMAIN CNAME", dns.RcodeNameError, 20, 10, 4, 4 * time.Second},
-		{"NODATA CNAME and SOA", dns.RcodeSuccess, 20, 8, 30, 8 * time.Second},
-		{"configured upper bound", dns.RcodeNameError, 3600, 3600, 0, 30 * time.Minute},
-		{"no SOA compatibility", dns.RcodeNameError, 0, 0, 0, 30 * time.Minute},
+		{"NXDOMAIN SOA TTL", dns.RcodeNameError, 8, 20, 0, 0, 8 * time.Second},
+		{"NODATA SOA minimum", dns.RcodeSuccess, 20, 8, 0, 0, 8 * time.Second},
+		{"NXDOMAIN CNAME", dns.RcodeNameError, 20, 10, 4, 0, 4 * time.Second},
+		{"NODATA CNAME and SOA", dns.RcodeSuccess, 20, 8, 30, 0, 8 * time.Second},
+		{"configured upper bound", dns.RcodeNameError, 3600, 3600, 0, 0, 30 * time.Minute},
+		{"no SOA compatibility", dns.RcodeNameError, 0, 0, 0, 0, 30 * time.Minute},
+		{"NXDOMAIN maxTime aging", dns.RcodeNameError, 3600, 3600, 0, 4 * time.Second, 4 * time.Second},
+		{"NODATA maxTime aging", dns.RcodeSuccess, 3600, 3600, 0, 4 * time.Second, 4 * time.Second},
+		{"CNAME below maxTime", dns.RcodeNameError, 20, 10, 4, time.Minute, 4 * time.Second},
+		{"SOA minimum below maxTime", dns.RcodeSuccess, 20, 8, 0, time.Minute, 8 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				g := NewWithT(t)
 				cfg := config.Caching{CacheTimeNegative: config.Duration(30 * time.Minute), MinCachingTime: config.Duration(time.Hour)}
+				cfg.MaxCachingTime = config.Duration(tc.maxTime)
 				resolver := &CachingResolver{configurable: withConfig(&cfg), typed: withType("caching"), resultCache: cache.NewCache[[]byte](cache.Options{})}
 				calls := 0
 				upstream := NewMockChainedResolver(t)
@@ -126,15 +179,19 @@ func TestCachingResolverNegativeTTLBounds(t *testing.T) {
 				chain := Chain(resolver, upstream)
 				first, err := chain.Resolve(t.Context(), newRequest("host.example.", A))
 				g.Expect(err).To(Succeed())
+				soaTTL := min(tc.soaTTL, tc.minimum)
+				if tc.maxTime > 0 {
+					soaTTL = min(soaTTL, uint32(tc.maxTime/time.Second))
+				}
 				if tc.soaTTL != 0 {
-					g.Expect(first.Res.Ns[0].Header().Ttl).To(Equal(min(tc.soaTTL, tc.minimum)))
+					g.Expect(first.Res.Ns[0].Header().Ttl).To(Equal(soaTTL))
 				}
 				time.Sleep(2 * time.Second)
 				hit, err := chain.Resolve(t.Context(), newRequest("host.example.", A))
 				g.Expect(err).To(Succeed())
 				g.Expect(hit.RType).To(Equal(ResponseTypeCACHED))
 				if tc.soaTTL != 0 {
-					g.Expect(hit.Res.Ns[0].Header().Ttl).To(Equal(min(tc.soaTTL, tc.minimum) - 2))
+					g.Expect(hit.Res.Ns[0].Header().Ttl).To(Equal(soaTTL - 2))
 				}
 				if tc.cnameTTL != 0 {
 					g.Expect(hit.Res.Answer[0].Header().Ttl).To(Equal(tc.cnameTTL - 2))
