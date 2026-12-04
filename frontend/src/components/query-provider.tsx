@@ -14,6 +14,7 @@ export function QueryProvider({ children }: { children: ReactNode }) {
             retry: false,
           },
           queries: {
+            networkMode: "always",
             staleTime: 30_000,
             retry: (count, error) =>
               !(error instanceof UnauthorizedError) && count < 1,
