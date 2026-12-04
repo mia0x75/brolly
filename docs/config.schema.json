@@ -718,7 +718,7 @@
         },
         "creationAttempts": {
           "type": "integer",
-          "description": "Maximum number of attempts to create the query log writer on startup.",
+          "description": "Maximum number of attempts to create the query log writer on startup; 0 retries until success.",
           "default": 3
         },
         "creationCooldown": {

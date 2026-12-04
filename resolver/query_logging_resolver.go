@@ -220,6 +220,7 @@ func NewQueryLoggingResolver(ctx context.Context, cfg config.QueryLog) (*QueryLo
 
 			return err
 		},
+		retry.Context(ctx),
 		retry.Attempts(uint(cfg.CreationAttempts)),
 		retry.DelayType(retry.FixedDelay),
 		retry.Delay(cfg.CreationCooldown.ToDuration()),
@@ -232,6 +233,9 @@ func NewQueryLoggingResolver(ctx context.Context, cfg config.QueryLog) (*QueryLo
 			))
 		}))
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
 		logger.ErrorContext(ctx, fmt.Sprint("can't create query log writer, using console as fallback: ", err))
 
 		writer = querylog.NewLoggerWriter()

@@ -1096,6 +1096,9 @@ func (cfg *Config) validate(logger *slog.Logger) error {
 	if err := cfg.Statistics.validate(); err != nil {
 		return err
 	}
+	if err := cfg.QueryLog.validate(); err != nil {
+		return err
+	}
 
 	return cfg.RebindingProtection.validate()
 }

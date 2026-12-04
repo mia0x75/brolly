@@ -31,7 +31,7 @@ type QueryLog struct {
 	Type QueryLogType `yaml:"type"`
 	// Per-table TTL retention settings for the embedded store.
 	Retention QueryLogRetention `yaml:"retention"`
-	// Maximum number of attempts to create the query log writer on startup.
+	// Maximum number of attempts to create the query log writer on startup; 0 retries until success.
 	CreationAttempts int `default:"3" yaml:"creationAttempts"`
 	// Delay between query log writer creation attempts.
 	CreationCooldown Duration `default:"2s" yaml:"creationCooldown"`
@@ -72,6 +72,14 @@ func (c *QueryLog) SetDefaults() {
 	// Since the default depends on the enum values, set it dynamically
 	// to avoid having to repeat the values in the annotation.
 	c.Fields = QueryLogFieldValues()
+}
+
+func (c *QueryLog) validate() error {
+	if c.CreationAttempts < 0 {
+		return fmt.Errorf("queryLog.creationAttempts must be >= 0, got %d", c.CreationAttempts)
+	}
+
+	return nil
 }
 
 // IsEnabled implements `config.Configurable`.

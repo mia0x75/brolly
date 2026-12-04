@@ -1,15 +1,45 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"testing"
 	"time"
 
 	"github.com/creasty/defaults"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v2"
 )
+
+func TestQueryLogCreationAttempts(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		attempts int
+		wantErr  bool
+	}{
+		{name: "negative", attempts: -1, wantErr: true},
+		{name: "unlimited", attempts: 0},
+		{name: "bounded", attempts: 3},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yml")
+			data := fmt.Sprintf("queryLog:\n  creationAttempts: %d\n", tt.attempts)
+			require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+
+			cfg, err := LoadConfig(path, true)
+			if tt.wantErr {
+				require.ErrorContains(t, err, "queryLog.creationAttempts")
+
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.attempts, cfg.QueryLog.CreationAttempts)
+		})
+	}
+}
 
 var _ = Describe("QueryLogConfig", func() {
 	var cfg QueryLog

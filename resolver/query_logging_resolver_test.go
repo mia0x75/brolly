@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	. "github.com/mia0x75/brolly/helpertest"
@@ -26,6 +27,92 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+func TestNewQueryLoggingResolverCanceledContext(t *testing.T) {
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+
+	for _, tt := range []struct {
+		name     string
+		expired  bool
+		attempts int
+		wantErr  error
+	}{
+		{name: "canceled", attempts: 3, wantErr: context.Canceled},
+		{name: "expired", expired: true, attempts: 3, wantErr: context.DeadlineExceeded},
+		{name: "unlimited", attempts: 0, wantErr: context.Canceled},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := canceled
+			if tt.expired {
+				ctx = expired
+			}
+			logging, err := NewQueryLoggingResolver(ctx, config.QueryLog{
+				Type: config.QueryLogTypeConsole, CreationAttempts: tt.attempts,
+			})
+			if logging != nil {
+				t.Cleanup(func() { require.NoError(t, logging.CloseContext(ctx)) })
+			}
+			require.ErrorIs(t, err, tt.wantErr)
+			require.Nil(t, logging)
+		})
+	}
+}
+
+func TestNewQueryLoggingResolverRetryDeadline(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "not-a-directory")
+	require.NoError(t, os.WriteFile(target, nil, 0o600))
+
+	for _, tt := range []struct {
+		name     string
+		attempts int
+	}{
+		{name: "bounded", attempts: 3},
+		{name: "unlimited", attempts: 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				started := time.Now()
+				logging, err := NewQueryLoggingResolver(ctx, config.QueryLog{
+					Type:             config.QueryLogTypeSqlite,
+					Target:           config.Secret(filepath.Join(target, "querylog.db")),
+					CreationAttempts: tt.attempts,
+					CreationCooldown: config.Duration(time.Hour),
+				})
+				if logging != nil {
+					t.Cleanup(func() { require.NoError(t, logging.Close()) })
+				}
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				require.Nil(t, logging)
+				require.Equal(t, time.Second, time.Since(started))
+			})
+		})
+	}
+}
+
+func TestNewQueryLoggingResolverWriterFailureFallback(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "not-a-directory")
+	require.NoError(t, os.WriteFile(target, nil, 0o600))
+
+	synctest.Test(t, func(t *testing.T) {
+		started := time.Now()
+		logging, err := NewQueryLoggingResolver(t.Context(), config.QueryLog{
+			Type:             config.QueryLogTypeSqlite,
+			Target:           config.Secret(filepath.Join(target, "querylog.db")),
+			CreationAttempts: 3,
+			CreationCooldown: config.Duration(time.Second),
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, logging.Close()) })
+		require.Equal(t, config.QueryLogTypeConsole, logging.cfg.Type)
+		require.IsType(t, &querylog.LoggerWriter{}, logging.writer)
+		require.Equal(t, 2*time.Second, time.Since(started))
+	})
+}
 
 func TestNumericQueryTypesRemainDistinct(t *testing.T) {
 	require.NoError(t, storage.CloseDB())
