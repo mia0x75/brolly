@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Window } from "happy-dom";
-import { act } from "react";
+import { act, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryLogFilter } from "~/components/dashboard/query-logs/query-log-filter-combobox";
 
 test("filter preserves modified shortcuts and IME while plain typing replaces it", async () => {
   const browser = new Window({ url: "https://localhost/" });
@@ -46,14 +47,23 @@ test("filter preserves modified shortcuts and IME while plain typing replaces it
   const changes: unknown[] = [];
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => Response.json([]);
+  function FilterHarness() {
+    const [value, setValue] = useState<QueryLogFilter>(selected);
+    return (
+      <QueryLogFilterCombobox
+        value={value}
+        onChange={(next) => {
+          changes.push(next);
+          setValue(next);
+        }}
+      />
+    );
+  }
   try {
     await act(async () =>
       root.render(
         <QueryClientProvider client={client}>
-          <QueryLogFilterCombobox
-            value={selected}
-            onChange={(value) => changes.push(value)}
-          />
+          <FilterHarness />
         </QueryClientProvider>,
       ),
     );
@@ -89,6 +99,31 @@ test("filter preserves modified shortcuts and IME while plain typing replaces it
       );
     });
     assert.deepEqual(changes, [null]);
+    assert.equal(input.value, "x");
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <FilterHarness key="paste" />
+        </QueryClientProvider>,
+      ),
+    );
+    changes.length = 0;
+    const selectedInput = container.querySelector("input");
+    assert.ok(selectedInput);
+    const setter = Object.getOwnPropertyDescriptor(
+      browser.HTMLInputElement.prototype,
+      "value",
+    )?.set;
+    assert.ok(setter);
+    await act(async () => {
+      selectedInput.setSelectionRange(0, selectedInput.value.length);
+      setter.call(selectedInput, "new.example.test");
+      selectedInput.dispatchEvent(
+        new browser.Event("input", { bubbles: true }),
+      );
+    });
+    assert.deepEqual(changes, [null]);
+    assert.equal(selectedInput.value, "new.example.test");
   } finally {
     await act(async () => root.unmount());
     client.clear();

@@ -104,9 +104,9 @@ export function QueryLogFilterCombobox({
             placeholder="Filter by domain or client..."
             value={value ? displayValue : search}
             onChange={(e) => {
-              if (!value) {
-                setSearch(e.target.value);
-              }
+              if (value) onChange(null);
+              setSearch(e.target.value);
+              setOpen(true);
             }}
             onKeyDown={handleKeyDown}
             onFocus={() => setOpen(true)}
