@@ -249,15 +249,17 @@ func (b *Bootstrap) dialContext(ctx context.Context, network, addr string) (net.
 
 	var dialErr *multierror.Error
 
-	for _, ip := range ips {
+	for i, ip := range ips {
 		if logger.Enabled(ctx, log.LevelTrace) {
 			logger.LogAttrs(ctx, log.LevelTrace, "dialing "+host, slog.Any("ip", ip))
 		}
 
-		// Use the standard dialer to actually connect
+		// Reserve time for fallback; HTTP transports may supply no deadline.
 		addrWithIP := net.JoinHostPort(ip.String(), port)
+		dialCtx, cancel := context.WithTimeout(ctx, b.dialTimeout(ctx, len(ips)-i))
+		conn, err := b.dialer.DialContext(dialCtx, network, addrWithIP)
+		cancel()
 
-		conn, err := b.dialer.DialContext(ctx, network, addrWithIP)
 		if err == nil {
 			return conn, nil
 		}
@@ -266,6 +268,14 @@ func (b *Bootstrap) dialContext(ctx context.Context, network, addr string) (net.
 	}
 
 	return nil, fmt.Errorf("failed to dial '%s' (resolved from '%s'): %w", addr, host, dialErr.ErrorOrNil())
+}
+
+func (b *Bootstrap) dialTimeout(ctx context.Context, remaining int) time.Duration {
+	if deadline, ok := ctx.Deadline(); ok {
+		return time.Until(deadline) / time.Duration(remaining)
+	}
+
+	return b.cfg.timeout.ToDuration()
 }
 
 func (b *Bootstrap) resolve(ctx context.Context, hostname string, qTypes []dns.Type) (ips []net.IP, err error) {
