@@ -55,7 +55,7 @@ export async function fetchDashboardConfig(): Promise<DashboardConfig> {
   throw new Error("Invalid dashboard configuration response.");
 }
 
-async function fetchSfsDbSnapshot(): Promise<StatsSnapshot> {
+export async function fetchStatsSnapshot(): Promise<StatsSnapshot> {
   const [summary, listed] = await Promise.all([
     fetchJSON<{
       totalQueries: number;
@@ -93,10 +93,6 @@ async function fetchSfsDbSnapshot(): Promise<StatsSnapshot> {
     },
     lists: listed,
   };
-}
-
-export async function fetchStatsSnapshot(): Promise<StatsSnapshot> {
-  return fetchSfsDbSnapshot();
 }
 
 export async function fetchBlockingStatus(): Promise<BlockingStatus> {
@@ -184,8 +180,6 @@ export async function executeQuery(
     detail,
   };
 }
-
-// --- sfsDb JSON API (our new endpoints) ---
 
 export async function fetchQueryLogs(
   options: QueryLogsOptions,
