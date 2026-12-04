@@ -80,13 +80,14 @@ func (s *Server) cacheEntryCount() int {
 
 func (s *Server) registerDoHEndpoints(router *chi.Mux, cfg *config.Config) {
 	pathDohQuery := cfg.Ports.DOHPath
+	pathClientQuery := strings.TrimRight(pathDohQuery, "/") + "/{clientID}"
 
 	router.Get(pathDohQuery, s.dohGetRequestHandler)
 	router.Get(pathDohQuery+"/", s.dohGetRequestHandler)
-	router.Get(pathDohQuery+"/{clientID}", s.dohGetRequestHandler)
+	router.Get(pathClientQuery, s.dohGetRequestHandler)
 	router.Post(pathDohQuery, s.dohPostRequestHandler)
 	router.Post(pathDohQuery+"/", s.dohPostRequestHandler)
-	router.Post(pathDohQuery+"/{clientID}", s.dohPostRequestHandler)
+	router.Post(pathClientQuery, s.dohPostRequestHandler)
 }
 
 func (s *Server) dohGetRequestHandler(rw http.ResponseWriter, req *http.Request) {
