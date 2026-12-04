@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -257,6 +258,33 @@ var _ = Describe("stats command", func() {
 			Entry("seven days", "7"),
 			Entry("thirty days", "30"),
 		)
+	})
+
+	When("ranking counters exceed 32 bits", func() {
+		BeforeEach(func() {
+			handler = func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/stats/summary":
+					writeTestJSON(w, sampleSummary())
+				case "/api/stats/top_domains":
+					_, _ = io.WriteString(w, `[{"name":"large.example","count":4294967296}]`)
+				case "/api/stats/top_clients":
+					_, _ = io.WriteString(w, `[{"name":"MOCK_CLIENT","count":4294967297,"blocked":4294967296}]`)
+				case "/api/stats/query_types":
+					_, _ = io.WriteString(w, `[]`)
+				default:
+					w.WriteHeader(http.StatusServiceUnavailable)
+				}
+			}
+		})
+		It("decodes and renders the complete backend counters", func() {
+			cmd := withContext(newStatsCommand())
+			var buf bytes.Buffer
+			cmd.SetOut(&buf)
+			Expect(stats(cmd, nil)).Should(Succeed())
+			Expect(buf.String()).Should(ContainSubstring("4,294,967,296"))
+			Expect(buf.String()).Should(ContainSubstring("4,294,967,297"))
+		})
 	})
 
 	When("statistics are disabled (503)", func() {

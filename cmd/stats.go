@@ -78,13 +78,13 @@ type statsSummary struct {
 
 type nameCount struct {
 	Name  string `json:"name"`
-	Count uint32 `json:"count"`
+	Count uint64 `json:"count"`
 }
 
 type clientCount struct {
 	Name    string `json:"name"`
-	Count   uint32 `json:"count"`
-	Blocked uint32 `json:"blocked"`
+	Count   uint64 `json:"count"`
+	Blocked uint64 `json:"blocked"`
 }
 
 type queryTypeCount struct {
@@ -288,7 +288,7 @@ func renderTopTable(w io.Writer, title string, rows []nameCount) {
 	t.AppendHeader(table.Row{"Domain", statsCountColLabel})
 
 	for _, r := range rows {
-		t.AppendRow(table.Row{r.Name, formatCount(uint64(r.Count))})
+		t.AppendRow(table.Row{r.Name, formatCount(r.Count)})
 	}
 
 	t.Render()
@@ -308,7 +308,7 @@ func renderClientTable(w io.Writer, title string, rows []clientCount) {
 	t.AppendHeader(table.Row{"Client", statsCountColLabel, "Blocked"})
 
 	for _, r := range rows {
-		t.AppendRow(table.Row{r.Name, formatCount(uint64(r.Count)), formatCount(uint64(r.Blocked))})
+		t.AppendRow(table.Row{r.Name, formatCount(r.Count), formatCount(r.Blocked)})
 	}
 
 	t.Render()
