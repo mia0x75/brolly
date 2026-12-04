@@ -1,6 +1,8 @@
 package server
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
 	"time"
@@ -8,6 +10,79 @@ import (
 	"github.com/mia0x75/brolly/storage"
 	"github.com/stretchr/testify/require"
 )
+
+func TestDashboardTopFailedRefreshStopsServingStale(t *testing.T) {
+	for _, tc := range []struct {
+		dimension string
+		handler   http.HandlerFunc
+	}{
+		{storage.DimensionDomain, handleTopDomains},
+		{storage.DimensionClient, handleTopClients},
+	} {
+		t.Run(tc.dimension, func(t *testing.T) {
+			require.NoError(t, storage.CloseDB())
+			path := filepath.Join(t.TempDir(), "failed-refresh.db")
+			require.NoError(t, storage.InitDB(path))
+			invalidateDashboardCache()
+			t.Cleanup(func() {
+				require.NoError(t, storage.CloseDB())
+				invalidateDashboardCache()
+			})
+			request := func() *httptest.ResponseRecorder {
+				response := httptest.NewRecorder()
+				tc.handler(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/?range=1h", nil))
+
+				return response
+			}
+			waitForRefresh := func() {
+				dashboardCache.mu.Lock()
+				done := dashboardCache.building[tc.dimension+":"+windowOneHour]
+				dashboardCache.mu.Unlock()
+				if done != nil {
+					waitDashboardBuild(t, done)
+				}
+			}
+			require.Equal(t, http.StatusOK, request().Code)
+			dashboardCache.mu.Lock()
+			dashboardCache.topCache(tc.dimension)[windowOneHour].Expires = time.Now().Add(-24 * time.Hour)
+			dashboardCache.mu.Unlock()
+			require.NoError(t, storage.CloseDB())
+
+			stale := request()
+			waitForRefresh()
+			require.Equal(t, http.StatusOK, stale.Code, "an expired snapshot remains available while its refresh runs")
+			for range 3 {
+				failed := request()
+				waitForRefresh()
+				require.Equal(t, http.StatusInternalServerError, failed.Code, "a failed refresh must stop serving stale success responses")
+			}
+
+			require.NoError(t, storage.InitDB(path))
+			require.Equal(t, http.StatusOK, request().Code, "a later successful build must recover the cache")
+		})
+	}
+}
+
+func TestDashboardTopFailedBuildPreservesNewGeneration(t *testing.T) {
+	require.NoError(t, storage.CloseDB())
+	for _, dimension := range []string{storage.DimensionDomain, storage.DimensionClient} {
+		t.Run(dimension, func(t *testing.T) {
+			cache := &dashboardSnapshotCache{
+				domains:    make(map[string]*topWindowSnapshot),
+				clients:    make(map[string]*topWindowSnapshot),
+				building:   make(map[string]chan struct{}),
+				generation: 1,
+			}
+			fresh := &topWindowSnapshot{Total: 2, Expires: time.Now().Add(snapshotTTL)}
+			cache.topCache(dimension)[windowOneHour] = fresh
+			_, err := cache.buildTop(t.Context(), dimension, windowOneHour, cache.topCache(dimension), 0)
+			require.Error(t, err)
+			got, err := cache.getTop(t.Context(), dimension, windowOneHour)
+			require.NoError(t, err)
+			require.Same(t, fresh, got, "an older failed build must not evict a newer generation's snapshot")
+		})
+	}
+}
 
 func TestTopSnapshotReadsOneDatabaseSnapshot(t *testing.T) {
 	require.NoError(t, storage.CloseDB())

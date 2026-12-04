@@ -119,9 +119,10 @@ func (c *dashboardSnapshotCache) getSummary(ctx context.Context) (storage.Global
 //
 // A cached snapshot is served until it expires. Once it expires the stale
 // snapshot is still returned immediately while a single background rebuild
-// refreshes it, so a slow 30-day rebuild never stalls the dashboard. A cold
-// window (no snapshot yet) is built synchronously, and concurrent callers wait
-// for that first build instead of starting their own.
+// refreshes it, so a slow 30-day rebuild never stalls the dashboard. A failed
+// rebuild discards the stale snapshot. A cold window (no snapshot yet) is built
+// synchronously, and concurrent callers wait for that first build instead of
+// starting their own.
 func (c *dashboardSnapshotCache) getTop(ctx context.Context, dimension, window string) (*topWindowSnapshot, error) {
 	cache, key := c.topCache(dimension), dimension+":"+window
 
@@ -201,6 +202,12 @@ func (c *dashboardSnapshotCache) buildTop(
 ) (*topWindowSnapshot, error) {
 	snapshot, err := buildTopSnapshot(ctx, dimension, window)
 	if err != nil {
+		c.mu.Lock()
+		if c.generation == generation {
+			delete(cache, window)
+		}
+		c.mu.Unlock()
+
 		return nil, err
 	}
 
