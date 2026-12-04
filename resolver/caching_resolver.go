@@ -18,6 +18,7 @@ import (
 	"github.com/mia0x75/brolly/model"
 	"github.com/mia0x75/brolly/util"
 	"github.com/miekg/dns"
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -42,6 +43,7 @@ type CachingResolver struct {
 	resultCache cache.ExpiringCache[[]byte]
 
 	compiledExclusions []*regexp.Regexp
+	misses             singleflight.Group
 }
 
 // NewCachingResolver creates a new resolver instance
@@ -227,9 +229,98 @@ func (r *CachingResolver) Resolve(ctx context.Context, request *model.Request) (
 	return response, nil
 }
 
-// resolveCacheMiss resolves one question through the next resolver and stores a private copy
-// of the reply, so concurrent callers cannot read TTLs that packing has changed.
+type cacheMissResult struct {
+	response    *model.Response
+	owner       *model.Request
+	interrupted bool
+}
+
 func (r *CachingResolver) resolveCacheMiss(
+	ctx context.Context,
+	logger *slog.Logger,
+	request *model.Request,
+	cacheKey, domain string,
+) (*model.Response, error) {
+	// Validation retries must obtain a fresh answer, even while a first ask is in flight.
+	if request.AskedAgain || len(request.Req.Question) != 1 || request.Req.IsTsig() != nil {
+		return r.resolveUncached(ctx, logger, request, cacheKey, domain)
+	}
+
+	owned, key, err := prepareCacheMiss(request)
+	if err != nil {
+		return r.resolveUncached(ctx, logger, request, cacheKey, domain)
+	}
+	id := owned.Req.Id
+
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		done := r.misses.DoChan(key, func() (value any, err error) {
+			// The server's panic boundary cannot recover a panic on this worker goroutine.
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					value = cacheMissResult{owner: &owned}
+					err = fmt.Errorf("cache miss resolution panicked: %v", recovered)
+				}
+			}()
+			response, err := r.resolveUncached(ctx, logger, &owned, cacheKey, domain)
+
+			return cacheMissResult{response: response, owner: &owned, interrupted: err != nil && ctx.Err() != nil}, err
+		})
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case result := <-done:
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			shared, ok := result.Val.(cacheMissResult)
+			if !ok {
+				return nil, fmt.Errorf("unexpected cache miss result %T", result.Val)
+			}
+			// A canceled leader must not fail live waiters or detach its network I/O.
+			if shared.interrupted {
+				continue
+			}
+			if result.Err != nil {
+				// Upstream errors can contain DNS messages that the server normalizes in place.
+				if shared.owner != &owned {
+					return r.resolveUncached(ctx, logger, request, cacheKey, domain)
+				}
+
+				return shared.response, result.Err
+			}
+			response := *shared.response
+			response.Res = shared.response.Res.Copy()
+			response.Res.Id = id
+
+			return &response, nil
+		}
+	}
+}
+
+func prepareCacheMiss(request *model.Request) (model.Request, string, error) {
+	owned := *request
+	owned.Req = request.Req.Copy()
+	owned.ClientIP = slices.Clone(request.ClientIP)
+	owned.ClientNames = slices.Clone(request.ClientNames)
+	id := owned.Req.Id
+	owned.Req.Id = 0
+	packed, err := owned.Req.Pack()
+	owned.Req.Id = id
+	if err != nil {
+		return owned, "", err
+	}
+	// Preserve every wire option and client boundary; only the transaction ID may differ.
+	key := fmt.Sprintf("%q %q %q %d %s", owned.ClientIP.String(), owned.ClientNames,
+		owned.RequestClientID, owned.Protocol, packed)
+
+	return owned, key, nil
+}
+
+// resolveUncached stores a private reply so packing cannot change another caller's TTLs.
+func (r *CachingResolver) resolveUncached(
 	ctx context.Context,
 	logger *slog.Logger,
 	request *model.Request,
