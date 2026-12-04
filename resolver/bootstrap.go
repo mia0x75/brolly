@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -231,8 +232,7 @@ func (b *Bootstrap) dialContext(ctx context.Context, network, addr string) (net.
 		qTypes = config.IPVersionDual.QTypes()
 	}
 
-	// Resolve the host with the bootstrap DNS
-	ips, err := b.resolve(ctx, host, qTypes)
+	ips, err := b.resolveForDial(ctx, host, qTypes)
 	if err != nil {
 		logger.ErrorContext(ctx, fmt.Sprintf("resolve error: %s", err))
 
@@ -270,6 +270,14 @@ func (b *Bootstrap) dialContext(ctx context.Context, network, addr string) (net.
 	return nil, fmt.Errorf("failed to dial '%s' (resolved from '%s'): %w", addr, host, dialErr.ErrorOrNil())
 }
 
+func (b *Bootstrap) resolveForDial(ctx context.Context, host string, qTypes []dns.Type) ([]net.IP, error) {
+	// Bound DNS work and reserve at least half the remaining deadline for connections.
+	ctx, cancel := context.WithTimeout(ctx, min(b.cfg.timeout.ToDuration(), b.dialTimeout(ctx, 2)))
+	defer cancel()
+
+	return b.resolve(ctx, host, qTypes)
+}
+
 func (b *Bootstrap) dialTimeout(ctx context.Context, remaining int) time.Duration {
 	if deadline, ok := ctx.Deadline(); ok {
 		return time.Until(deadline) / time.Duration(remaining)
@@ -281,15 +289,28 @@ func (b *Bootstrap) dialTimeout(ctx context.Context, remaining int) time.Duratio
 func (b *Bootstrap) resolve(ctx context.Context, hostname string, qTypes []dns.Type) (ips []net.IP, err error) {
 	ips = make([]net.IP, 0, len(qTypes))
 
-	for _, qType := range qTypes {
-		qIPs, qErr := b.resolveType(ctx, hostname, qType)
-		if qErr != nil {
-			err = multierror.Append(err, qErr)
+	results := make([]struct {
+		ips []net.IP
+		err error
+	}, len(qTypes))
+
+	var lookups sync.WaitGroup
+
+	for i, qType := range qTypes {
+		lookups.Go(func() {
+			results[i].ips, results[i].err = b.resolveType(ctx, hostname, qType)
+		})
+	}
+	lookups.Wait()
+
+	for _, result := range results {
+		if result.err != nil {
+			err = multierror.Append(err, result.err)
 
 			continue
 		}
 
-		ips = append(ips, qIPs...)
+		ips = append(ips, result.ips...)
 	}
 
 	if len(ips) > 0 {

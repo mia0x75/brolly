@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mia0x75/brolly/config"
@@ -53,6 +54,112 @@ func TestBootstrapKeepsPartialSuccess(t *testing.T) {
 			require.True(t, set.Current().Equal(ips[0]))
 		})
 	}
+}
+
+func TestBootstrapKeepsSuccessWhenOtherFamilyTimesOut(t *testing.T) {
+	for _, goodType := range []uint16{dns.TypeA, dns.TypeAAAA} {
+		t.Run(dns.TypeToString[goodType], func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := NewMockChainedResolver(t)
+				m.EXPECT().Resolve(mock.Anything, mock.Anything).RunAndReturn(
+					func(ctx context.Context, req *model.Request) (*model.Response, error) {
+						if req.Req.Question[0].Qtype != goodType {
+							<-ctx.Done()
+
+							return nil, ctx.Err()
+						}
+						if err := ctx.Err(); err != nil {
+							return nil, err
+						}
+
+						reply := new(dns.Msg).SetReply(req.Req)
+						if goodType == dns.TypeA {
+							reply.Answer = []dns.RR{&dns.A{A: net.ParseIP("192.0.2.1")}}
+						} else {
+							reply.Answer = []dns.RR{&dns.AAAA{AAAA: net.ParseIP("2001:db8::1")}}
+						}
+
+						return &model.Response{Res: reply}, nil
+					}).Times(2)
+
+				cfg := &bootstrapConfig{connectIPVersion: config.IPVersionDual, timeout: config.Duration(time.Second)}
+				b := &Bootstrap{resolver: m, configurable: withConfig(cfg)}
+				ips, err := b.resolveUpstream(t.Context(), nil, "bootstrap.example.")
+				require.NoError(t, err)
+				require.Len(t, ips, 1)
+				if goodType == dns.TypeA {
+					require.True(t, ips[0].Equal(net.ParseIP("192.0.2.1")))
+				} else {
+					require.True(t, ips[0].Equal(net.ParseIP("2001:db8::1")))
+				}
+			})
+		})
+	}
+}
+
+func newPartialTimeoutBootstrap(t *testing.T, dialErr error) *Bootstrap {
+	t.Helper()
+	m := NewMockChainedResolver(t)
+	m.EXPECT().Resolve(mock.Anything, mock.Anything).RunAndReturn(
+		func(ctx context.Context, req *model.Request) (*model.Response, error) {
+			if req.Req.Question[0].Qtype == dns.TypeA {
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-time.After(6 * time.Second):
+					return nil, context.DeadlineExceeded
+				}
+			}
+			reply := new(dns.Msg).SetReply(req.Req)
+			reply.Answer = []dns.RR{&dns.AAAA{AAAA: net.ParseIP("2001:db8::1")}}
+
+			return &model.Response{Res: reply}, nil
+		}).Times(2)
+	cfg := &bootstrapConfig{connectIPVersion: config.IPVersionDual, timeout: config.Duration(2 * time.Second)}
+	b := &Bootstrap{resolver: m, configurable: withConfig(cfg), typed: withType("bootstrap")}
+	b.dialer = funcDialer{fn: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
+		return nil, dialErr
+	}}
+
+	return b
+}
+
+func TestBootstrapHTTPStartsDialBeforeTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reached := errors.New("reached healthy address")
+		b := newPartialTimeoutBootstrap(t, reached)
+		transport := b.NewHTTPTransport()
+		transport.Proxy = nil
+		defer transport.CloseIdleConnections()
+		client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://bootstrap.example/", nil)
+		require.NoError(t, err)
+		started := time.Now()
+		response, err := client.Do(request)
+		if response != nil {
+			require.NoError(t, response.Body.Close())
+		}
+		require.ErrorIs(t, err, reached)
+		require.Less(t, time.Since(started), 5*time.Second)
+	})
+}
+
+func TestBootstrapDialReservesTimeAfterLookup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reached := errors.New("reached healthy address")
+		b := newPartialTimeoutBootstrap(t, reached)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		started := time.Now()
+		_, err := b.NewHTTPTransport().DialContext(ctx, "tcp", "bootstrap.example:443")
+		require.ErrorIs(t, err, reached)
+		require.NoError(t, ctx.Err())
+		require.Less(t, time.Since(started), time.Second)
+	})
 }
 
 var _ = Describe("Bootstrap", Label("bootstrap"), func() {
