@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/miekg/dns"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -65,6 +66,14 @@ var _ = Describe("Hashed wildcard cache", func() {
 
 	DescribeTable("matches",
 		func(entries []string, query, wantRule string) {
+			if strings.ContainsRune(query, '\\') {
+				message := new(dns.Msg).SetQuestion(dns.Fqdn(query), dns.TypeA)
+				wire, err := message.Pack()
+				Expect(err).NotTo(HaveOccurred())
+				Expect(message.Unpack(wire)).To(Succeed())
+				query = message.Question[0].Name
+			}
+
 			rule, ok := build(entries...).findMatch(query)
 
 			Expect(ok).To(Equal(wantRule != ""), query)
@@ -100,6 +109,12 @@ var _ = Describe("Hashed wildcard cache", func() {
 		Entry("unicode rule and query", []string{"*.bücher.example"}, "WWW.BÜCHER.EXAMPLE", "*.bücher.example"),
 		Entry("unicode query below an ASCII rule", []string{"*.example"}, "BÜCHER.EXAMPLE", "*.example"),
 		Entry("suffix without a label boundary", []string{"*.example.com"}, "an-example.com", ""),
+		Entry("an escaped dot is not a label boundary", []string{"*.allowed.example"}, `outside\.allowed.example.`, ""),
+		Entry("an escaped dot below a matching parent", []string{"*.allowed.example"}, `with\.dot.allowed.example.`, "*.allowed.example"),
+		Entry("an escaped backslash leaves a label boundary", []string{"*.allowed.example"}, `outside\\.allowed.example.`, "*.allowed.example"),
+		Entry("an escaped dot in a rule stays inside its label", []string{`*.with\.dot.example`}, `sub.with\.dot.example.`, `*.with\.dot.example`),
+		Entry("an escaped trailing dot stays inside its label", []string{`*.allowed\.`}, `sub.allowed\.`, `*.allowed\.`),
+		Entry("an escaped dot before a boundary is preserved", []string{`*.allowed\..example`}, `sub.allowed\..example.`, `*.allowed\..example`),
 		Entry("prefix of a rule", []string{"*.example.com"}, "example.coma", ""),
 	)
 
@@ -156,7 +171,9 @@ var _ = Describe("Hashed wildcard cache", func() {
 
 // cleanLabels splits a domain into its lowercase, non-empty labels.
 func cleanLabels(domain string) []string {
-	return strings.FieldsFunc(strings.ToLower(domain), func(c rune) bool { return c == '.' })
+	labels := dns.SplitDomainName(strings.ToLower(domain))
+
+	return slices.DeleteFunc(labels, func(label string) bool { return label == "" })
 }
 
 // naiveWildcardMatch is the specification of the wildcard cache: the shortest
@@ -187,6 +204,8 @@ func FuzzWildcardCacheMatchesNaiveOracle(f *testing.F) {
 	f.Add("a..b", "..", "..a.b..")
 	f.Add("", ".", "")
 	f.Add("Bücher.example", "example", "BÜCHER.EXAMPLE")
+	f.Add("allowed.example", "elsewhere.example", `outside\.allowed.example.`)
+	f.Add(`allowed\..example`, `allowed\.`, `sub.allowed\..example.`)
 	f.Add(strings.Repeat("a.", 200)+"com", "com", "x."+strings.Repeat("a.", 200)+"com")
 
 	f.Fuzz(func(t *testing.T, ruleA, ruleB, query string) {

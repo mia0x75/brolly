@@ -2,10 +2,12 @@ package stringcache
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/mia0x75/brolly/log"
+	"github.com/miekg/dns"
 )
 
 // wildcardCache matches a domain against "*.suffix" rules, stored as hashes of
@@ -22,6 +24,10 @@ func (c wildcardCache) elementCount() int {
 }
 
 func (c wildcardCache) findMatch(query string) (string, bool) {
+	if strings.ContainsRune(query, '\\') {
+		return c.findEscapedMatch(query)
+	}
+
 	domain := query
 
 	start, found, nonASCII := c.walk(domain)
@@ -39,6 +45,23 @@ func (c wildcardCache) findMatch(query string) (string, bool) {
 	logMatch("wildcard_cache", "wildcard block rule", rule, query)
 
 	return rule, true
+}
+
+func (c wildcardCache) findEscapedMatch(query string) (string, bool) {
+	domain := collapseDots(strings.ToLower(query))
+	labels := dns.Split(domain)
+
+	for _, start := range slices.Backward(labels) {
+		suffix := domain[start:]
+		if c.set.contains(hashReversed(c.seed, suffix)) {
+			rule := "*." + suffix
+			logMatch("wildcard_cache", "wildcard block rule", rule, query)
+
+			return rule, true
+		}
+	}
+
+	return "", false
 }
 
 // walk hashes domain from its end towards its start, ASCII case-insensitively
@@ -129,11 +152,28 @@ func (f *wildcardCacheFactory) create() stringCache {
 
 // normalizeWildcard turns a "*.example.com" entry into its lowercase suffix "example.com".
 func normalizeWildcard(domain string) string {
+	if strings.ContainsRune(domain, '\\') {
+		return collapseDots(strings.ToLower(strings.TrimLeft(domain, "*")))
+	}
+
 	return strings.Trim(strings.ToLower(strings.TrimLeft(domain, "*")), ".")
 }
 
 // collapseDots replaces runs of dots by a single dot.
 func collapseDots(domain string) string {
+	if strings.ContainsRune(domain, '\\') {
+		labels := dns.SplitDomainName(domain)
+		nonEmpty := labels[:0]
+
+		for _, label := range labels {
+			if label != "" {
+				nonEmpty = append(nonEmpty, label)
+			}
+		}
+
+		return strings.Join(nonEmpty, ".")
+	}
+
 	if !strings.Contains(domain, "..") {
 		return domain
 	}

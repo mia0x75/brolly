@@ -8,6 +8,24 @@ import (
 	"testing"
 )
 
+func BenchmarkWildcardEscapedLabels(b *testing.B) {
+	factory := newWildcardCacheFactory()
+	factory.addEntry("*.allowed.example")
+	cache := factory.create()
+
+	for _, query := range []string{
+		"outside.allowed.example.", "outside.other.example.",
+		`outside\.allowed.example.`, `with\.dot.allowed.example.`,
+	} {
+		b.Run(query, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				cache.findMatch(query)
+			}
+		})
+	}
+}
+
 // BLOCKY_WILDCARD_LIST selects a downloaded list without network access during
 // the benchmark. Run the same benchmark on both revisions for comparable data.
 func BenchmarkLargeList(b *testing.B) {
