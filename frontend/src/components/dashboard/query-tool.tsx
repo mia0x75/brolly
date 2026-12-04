@@ -30,7 +30,9 @@ function QueryResultPane({
   returnCode,
   answers,
   detail,
-}: QueryResult) {
+  query,
+  type,
+}: QueryResult & { query: string; type: DnsRecordType }) {
   const answerLabel = answers.length === 1 ? "answer" : "answers";
   const isBlocked = responseType === "BLOCKED";
 
@@ -51,6 +53,9 @@ function QueryResultPane({
           <Radio className="h-3.5 w-3.5" /> Query outcome
         </div>
         <div className="mt-8 min-w-0">
+          <p className="text-muted-foreground mb-2 font-mono text-sm break-all">
+            {query} · {type}
+          </p>
           <p className="text-3xl font-black tracking-tight break-all">
             {responseType}
           </p>
@@ -172,7 +177,12 @@ export function QueryTool() {
           </div>
         </form>
 
-        {queryMutation.data && <QueryResultPane {...queryMutation.data} />}
+        {queryMutation.data && queryMutation.variables && (
+          <QueryResultPane
+            {...queryMutation.data}
+            {...queryMutation.variables}
+          />
+        )}
       </CardContent>
     </Card>
   );
