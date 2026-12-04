@@ -12,10 +12,56 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/mia0x75/brolly/auth"
 	"github.com/mia0x75/brolly/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestTrustedLoginSurvivesAnonymousReadBudget(t *testing.T) {
+	hash, err := auth.HashPassword([]byte(authTestPassword))
+	require.NoError(t, err)
+	for _, tc := range []struct{ name, peer, trusted string }{
+		{"IPv4", "192.0.2.250:1234", "192.0.2.250"},
+		{"scoped IPv6", "[fe80::10%eth0]:1234", "fe80::10"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				credentials := config.Auth{Username: "admin", PasswordHash: hash, TrustedIPs: []string{tc.trusted}}
+				service := newAuthService(&config.Config{Auth: credentials})
+				reads := 0
+				service.load = func() (config.Auth, error) {
+					reads++
+
+					return credentials, nil
+				}
+				handler := authTestHandler(service)
+				require.True(t, service.globalLoginLimit.AllowN(time.Now(), globalLoginBurst))
+				for i := range loginReadBurst + 2 {
+					peer := fmt.Sprintf("[2001:db8::%x]:1234", i+1)
+					response := authTestLoginAttempt(t, handler, peer, "")
+					require.Equal(t, http.StatusTooManyRequests, response.Code)
+				}
+				require.Equal(t, loginReadBurst, reads)
+				require.Empty(t, service.loginSlots)
+
+				response := authTestLoginAttempt(t, handler, tc.peer, authTestPassword)
+				require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+				require.Equal(t, loginReadBurst+2, reads)
+				require.Equal(t, http.StatusUnauthorized, authTestLoginAttempt(t, handler, tc.peer, "").Code)
+
+				credentials.TrustedIPs = nil
+				response = authTestLoginAttempt(t, handler, tc.peer, authTestPassword)
+				require.Equal(t, http.StatusTooManyRequests, response.Code)
+				require.Equal(t, loginReadBurst+4, reads)
+				response = authTestLoginAttempt(t, handler, tc.peer, authTestPassword)
+				require.Equal(t, http.StatusTooManyRequests, response.Code)
+				require.Equal(t, "1", response.Header().Get("Retry-After"))
+				require.Equal(t, loginReadBurst+4, reads, "revoked peers must use the exhausted anonymous budget")
+			})
+		})
+	}
+}
 
 func TestAnonymousStatusBoundsConfigurationReads(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

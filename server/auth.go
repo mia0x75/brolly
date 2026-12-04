@@ -47,6 +47,7 @@ type authService struct {
 	loginLimit        loginLimiters
 	globalLoginLimit  *rate.Limiter
 	loginReadLimit    *rate.Limiter
+	trustedReadLimit  *rate.Limiter
 	statusLimit       loginLimiters
 	globalStatusLimit *rate.Limiter
 	loginSlots        chan struct{}
@@ -100,6 +101,7 @@ func newAuthService(cfg *config.Config) *authService {
 		loginLimit:        loginLimiters{buckets: make(map[string]*rate.Limiter)},
 		globalLoginLimit:  rate.NewLimiter(rate.Every(time.Second), globalLoginBurst),
 		loginReadLimit:    rate.NewLimiter(rate.Every(time.Second), loginReadBurst),
+		trustedReadLimit:  rate.NewLimiter(rate.Every(time.Second), loginReadBurst),
 		statusLimit:       loginLimiters{buckets: make(map[string]*rate.Limiter)},
 		globalStatusLimit: rate.NewLimiter(rate.Every(time.Second), globalLoginBurst),
 		// A global cap bounds concurrent Argon2 hashes (64 MiB each).
@@ -352,6 +354,18 @@ func (a *authService) login(w http.ResponseWriter, r *http.Request) {
 	a.authenticate(w, r, browser)
 }
 
+func (a *authService) allowLoginRead(ip net.IP) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	// Cached trust selects only a bounded read budget; fresh configuration decides the exemption.
+	if a.credentials.IsTrustedIP(ip) {
+		return a.trustedReadLimit.Allow()
+	}
+
+	return a.loginReadLimit.Allow()
+}
+
 func (a *authService) authenticate(w http.ResponseWriter, r *http.Request, browser bool) {
 	client := clientKey(r)
 	if !a.loginLimit.allow(client) {
@@ -378,8 +392,8 @@ func (a *authService) authenticate(w http.ResponseWriter, r *http.Request, brows
 		return
 	}
 
-	// Bound configuration I/O before taking the session lock, including for trusted peers.
-	if !a.loginReadLimit.Allow() {
+	peerIP, _ := netip.ParseAddr(client)
+	if !a.allowLoginRead(net.IP(peerIP.AsSlice())) {
 		w.Header().Set("Retry-After", "1")
 		http.Error(w, "too many login attempts", http.StatusTooManyRequests)
 
@@ -391,7 +405,6 @@ func (a *authService) authenticate(w http.ResponseWriter, r *http.Request, brows
 
 		return
 	}
-	peerIP, _ := netip.ParseAddr(client)
 	// AsSlice omits the IPv6 zone; keep it in client for per-IP limits.
 	if !credentials.IsTrustedIP(net.IP(peerIP.AsSlice())) && !a.globalLoginLimit.Allow() {
 		w.Header().Set("Retry-After", "1")
