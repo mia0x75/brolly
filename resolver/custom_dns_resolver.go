@@ -408,6 +408,7 @@ func (r *CustomDNSResolver) processCNAME(
 	result = append(result, targetResp.Res.Answer...)
 	// Preserve negative results and their cache lifetime through the alias chain.
 	response.Rcode = targetResp.Res.Rcode
+	response.Truncated = response.Truncated || targetResp.Res.Truncated
 	response.Ns = append(response.Ns, targetResp.Res.Ns...)
 
 	return result, nil

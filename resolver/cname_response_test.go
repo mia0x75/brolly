@@ -17,11 +17,14 @@ func TestCustomCNAMEKeepsTargetResult(t *testing.T) {
 		rcode      int
 		noResponse bool
 		answer     bool
+		truncated  bool
 	}{
 		{name: "NXDOMAIN", rcode: dns.RcodeNameError},
 		{name: "NODATA", rcode: dns.RcodeSuccess},
 		{name: "REFUSED", rcode: dns.RcodeRefused},
 		{name: "positive", rcode: dns.RcodeSuccess, answer: true},
+		{name: "truncated positive", rcode: dns.RcodeSuccess, answer: true, truncated: true},
+		{name: "truncated empty", rcode: dns.RcodeSuccess, truncated: true},
 		{name: "no response", noResponse: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -37,6 +40,7 @@ func TestCustomCNAMEKeepsTargetResult(t *testing.T) {
 					return NoResponse, nil
 				}
 				msg := new(dns.Msg).SetRcode(req.Req, tc.rcode)
+				msg.Truncated = tc.truncated
 				msg.Ns = []dns.RR{soa}
 				if tc.answer {
 					rr, err := dns.NewRR("target.example. 60 IN A 192.0.2.1")
@@ -53,6 +57,7 @@ func TestCustomCNAMEKeepsTargetResult(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, "alias.example.", query.Req.Question[0].Name)
 			require.Equal(t, tc.rcode, got.Res.Rcode)
+			require.Equal(t, tc.truncated, got.Res.Truncated)
 			if tc.noResponse {
 				require.Empty(t, got.Res.Ns)
 			} else {
