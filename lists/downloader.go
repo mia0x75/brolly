@@ -22,6 +22,8 @@ const cacheDirPermission os.FileMode = 0o750
 
 const maxDownloadBytes int64 = 64 << 20
 
+const maxDownloadRedirects = 10
+
 type downloadSizeError struct{}
 
 func (*downloadSizeError) Error() string {
@@ -91,6 +93,16 @@ func newDownloader(cfg config.Downloader, transport http.RoundTripper) *httpDown
 		client: http.Client{
 			Transport: transport,
 			Timeout:   cfg.Timeout.ToDuration(),
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= maxDownloadRedirects {
+					return fmt.Errorf("stopped after %d redirects", maxDownloadRedirects)
+				}
+				// Validators belong to a resource, even when redirect targets share a host.
+				req.Header.Del("If-None-Match")
+				req.Header.Del("If-Modified-Since")
+
+				return nil
+			},
 		},
 	}
 }

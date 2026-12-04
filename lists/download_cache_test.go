@@ -22,6 +22,68 @@ import (
 	. "github.com/onsi/gomega"
 )
 
+func TestDownloadCacheRedirectUsesNewResource(t *testing.T) {
+	t.Parallel()
+	for _, validator := range []struct{ name, response, request, value string }{
+		{"etag", "ETag", "If-None-Match", `"revision-1"`},
+		{"last modified", "Last-Modified", "If-Modified-Since", "Mon, 01 Jan 2024 00:00:00 GMT"},
+	} {
+		t.Run(validator.name, func(t *testing.T) {
+			t.Parallel()
+			var second atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/list" {
+					target := "/first"
+					if second.Load() {
+						target = "/second"
+					}
+					http.Redirect(w, r, target, http.StatusFound)
+
+					return
+				}
+				w.Header().Set(validator.response, validator.value)
+				if r.Header.Get(validator.request) == validator.value {
+					w.WriteHeader(http.StatusNotModified)
+
+					return
+				}
+				_, _ = io.WriteString(w, r.URL.Path+".example\n")
+			}))
+			defer server.Close()
+			dl := NewDownloader(config.Downloader{Attempts: 1, CachePath: t.TempDir()}, nil)
+			read := func() string {
+				t.Helper()
+				body, err := dl.DownloadFile(t.Context(), server.URL+"/list")
+				require.NoError(t, err)
+				defer body.Close()
+				data, err := io.ReadAll(body)
+				require.NoError(t, err)
+				require.NoError(t, CommitSource(body))
+
+				return string(data)
+			}
+			require.Equal(t, "/first.example\n", read())
+			second.Store(true)
+			for range 3 {
+				require.Equal(t, "/second.example\n", read())
+			}
+		})
+	}
+}
+
+func TestDownloaderLimitsRedirects(t *testing.T) {
+	t.Parallel()
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		http.Redirect(w, r, "/loop", http.StatusFound)
+	}))
+	defer server.Close()
+	_, err := NewDownloader(config.Downloader{Attempts: 1}, nil).DownloadFile(t.Context(), server.URL)
+	require.ErrorContains(t, err, "stopped after 10 redirects")
+	require.EqualValues(t, 10, requests.Load())
+}
+
 func TestDownloadSizeTakesPriorityOverGzipChecksumError(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
