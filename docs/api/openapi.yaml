@@ -878,16 +878,19 @@ components:
           type: object
           additionalProperties:
             type: integer
+            format: int64
           description: Raw per-RType counts over the window (CACHED, BLOCKED, ...).
         byQueryType:
           type: object
           additionalProperties:
             type: integer
+            format: int64
           description: Counts per DNS query type over the window (A, AAAA, ...).
         byResponseCode:
           type: object
           additionalProperties:
             type: integer
+            format: int64
           description: Counts per DNS response code over the window (NOERROR, NXDOMAIN, ...).
         perHour:
           type: array
@@ -929,27 +932,35 @@ components:
       properties:
         queries:
           type: integer
+          format: int64
           description: Total queries received in the window.
         cached:
           type: integer
+          format: int64
         forwarded:
           type: integer
+          format: int64
         blocked:
           type: integer
+          format: int64
           description: >-
             Real blocks: denylist hits (BLOCKED) and DNS rebinding-protection hits (REBIND).
             Excludes query-type filtered and NOTFQDN responses.
         filtered:
           type: integer
+          format: int64
           description: >-
             Query-type filtered (e.g. AAAA via filtering.queryTypes) and NOTFQDN responses.
             These are not blocks.
         local:
           type: integer
+          format: int64
         dropped:
           type: integer
+          format: int64
         errors:
           type: integer
+          format: int64
           description: >-
             Queries that did not resolve: a resolver returned an error, or the answer
             failed DNSSEC validation (BOGUS). Not blocks.
@@ -976,6 +987,7 @@ components:
           type: string
         count:
           type: integer
+          format: int64
       required:
         - name
         - count
@@ -988,11 +1000,14 @@ components:
           description: Start of the hour bucket. UTC (RFC 3339).
         queries:
           type: integer
+          format: int64
         blocked:
           type: integer
+          format: int64
           description: Real blocks in this hour, same definition as summary.blocked.
         filtered:
           type: integer
+          format: int64
           description: Query-type filtered / NOTFQDN responses in this hour, same definition as summary.filtered.
       required:
         - hour

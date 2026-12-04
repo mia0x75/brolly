@@ -206,18 +206,22 @@ func TestAPIRoundTrip(t *testing.T) {
 		require.Contains(t, string(resp.Body), "download failed")
 	})
 
-	t.Run("GetStats returns the snapshot when enabled", func(t *testing.T) {
+	t.Run("GetStats preserves counts beyond the 32-bit limit", func(t *testing.T) {
 		rt := newAPIRoundTrip(t)
-		now := time.Now().Truncate(time.Hour)
+		now := time.Now().UTC().Truncate(time.Hour)
+		const count int64 = 1 << 31
 		rt.provider.On("StatsEnabled").Return(true)
 		rt.provider.On("Stats").Return(stats.Result{
-			Start:   now,
-			End:     now.Add(24 * time.Hour),
-			Summary: stats.Summary{Queries: 42, Cached: 10, CacheHitRate: 0.5},
-			PerHour: []stats.HourPoint{{Hour: now, Queries: 42, Blocked: 1, Filtered: 2}},
-			TopDomains: []stats.NameCount{
-				{Name: "example.com", Count: 7},
-			},
+			Start:             now,
+			End:               now.Add(24 * time.Hour),
+			Summary:           stats.Summary{Queries: count, Cached: count, CacheHitRate: 0.5},
+			ByResponseType:    map[string]int64{"CACHED": count},
+			ByQueryType:       map[string]int64{"A": count},
+			ByResponseCode:    map[string]int64{"NOERROR": count},
+			PerHour:           []stats.HourPoint{{Hour: now, Queries: count, Blocked: count, Filtered: count}},
+			TopDomains:        []stats.NameCount{{Name: "example.com", Count: count}},
+			TopBlockedDomains: []stats.NameCount{{Name: "example.com", Count: count}},
+			TopClients:        []stats.NameCount{{Name: "client", Count: count}},
 		})
 
 		resp, err := rt.client.GetStatsWithResponse(t.Context())
@@ -225,9 +229,15 @@ func TestAPIRoundTrip(t *testing.T) {
 
 		require.Equal(t, http.StatusOK, resp.StatusCode())
 		require.NotNil(t, resp.JSON200)
-		require.Equal(t, 42, resp.JSON200.Summary.Queries)
-		require.Len(t, resp.JSON200.PerHour, 1)
-		require.Equal(t, "example.com", resp.JSON200.TopDomains[0].Name)
+		require.Equal(t, count, resp.JSON200.Summary.Queries)
+		require.Equal(t, count, resp.JSON200.Summary.Cached)
+		require.Equal(t, map[string]int64{"CACHED": count}, resp.JSON200.ByResponseType)
+		require.Equal(t, map[string]int64{"A": count}, resp.JSON200.ByQueryType)
+		require.Equal(t, map[string]int64{"NOERROR": count}, resp.JSON200.ByResponseCode)
+		require.Equal(t, []ApiHourPoint{{Hour: now, Queries: count, Blocked: count, Filtered: count}}, resp.JSON200.PerHour)
+		require.Equal(t, []ApiNameCount{{Name: "example.com", Count: count}}, resp.JSON200.TopDomains)
+		require.Equal(t, []ApiNameCount{{Name: "example.com", Count: count}}, resp.JSON200.TopBlockedDomains)
+		require.Equal(t, []ApiNameCount{{Name: "client", Count: count}}, resp.JSON200.TopClients)
 	})
 
 	t.Run("GetStats returns 503 when statistics are disabled", func(t *testing.T) {

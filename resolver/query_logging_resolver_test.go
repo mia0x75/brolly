@@ -138,7 +138,7 @@ func TestNumericQueryTypesRemainDistinct(t *testing.T) {
 	counts, err := storage.GetQueryTypeCounts(storage.GranularityAllTime, 0, 0)
 	require.NoError(t, err)
 	require.Equal(t, map[string]uint64{"TYPE65400": 1, "TYPE65401": 1}, counts)
-	require.Equal(t, map[string]int{"TYPE65400": 1, "TYPE65401": 1}, collector.Snapshot().ByQueryType)
+	require.Equal(t, map[string]int64{"TYPE65400": 1, "TYPE65401": 1}, collector.Snapshot().ByQueryType)
 	for _, name := range []string{"TYPE65400", "TYPE65401"} {
 		t.Run(name, func(t *testing.T) {
 			page, err := storage.GetQueryLogsPage(t.Context(), "", 10, "", "", "", name)

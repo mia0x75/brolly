@@ -51,19 +51,19 @@ type Sample struct {
 // NameCount is a (name, count) pair for top-N lists.
 type NameCount struct {
 	Name  string
-	Count int
+	Count int64
 }
 
 // Summary holds the curated outcome categories, cumulative since start.
 type Summary struct {
-	Queries       int
-	Cached        int
-	Forwarded     int
-	Blocked       int
-	Filtered      int
-	Local         int
-	Dropped       int
-	Errors        int
+	Queries       int64
+	Cached        int64
+	Forwarded     int64
+	Blocked       int64
+	Filtered      int64
+	Local         int64
+	Dropped       int64
+	Errors        int64
 	AvgResponseMs int
 	CacheHitRate  float64
 }
@@ -71,9 +71,9 @@ type Summary struct {
 // HourPoint is one point in the per-hour time series.
 type HourPoint struct {
 	Hour     time.Time
-	Queries  int
-	Blocked  int
-	Filtered int
+	Queries  int64
+	Blocked  int64
+	Filtered int64
 }
 
 // ListCounts holds current per-group list entry counts (point-in-time).
@@ -87,9 +87,9 @@ type Result struct {
 	Start             time.Time
 	End               time.Time
 	Summary           Summary
-	ByResponseType    map[string]int
-	ByQueryType       map[string]int
-	ByResponseCode    map[string]int
+	ByResponseType    map[string]int64
+	ByQueryType       map[string]int64
+	ByResponseCode    map[string]int64
 	PerHour           []HourPoint
 	TopDomains        []NameCount
 	TopBlockedDomains []NameCount
@@ -100,26 +100,26 @@ type Result struct {
 
 type bucket struct {
 	hourStart      time.Time
-	dropped        int
-	errors         int
+	dropped        int64
+	errors         int64
 	durationSumMs  int64
-	byResponseType map[string]int
-	byQueryType    map[string]int
-	byResponseCode map[string]int
-	domains        map[string]int
-	blockedDomains map[string]int
-	clients        map[string]int
+	byResponseType map[string]int64
+	byQueryType    map[string]int64
+	byResponseCode map[string]int64
+	domains        map[string]int64
+	blockedDomains map[string]int64
+	clients        map[string]int64
 }
 
 func newBucket(hourStart time.Time) *bucket {
 	return &bucket{
 		hourStart:      hourStart,
-		byResponseType: map[string]int{},
-		byQueryType:    map[string]int{},
-		byResponseCode: map[string]int{},
-		domains:        map[string]int{},
-		blockedDomains: map[string]int{},
-		clients:        map[string]int{},
+		byResponseType: map[string]int64{},
+		byQueryType:    map[string]int64{},
+		byResponseCode: map[string]int64{},
+		domains:        map[string]int64{},
+		blockedDomains: map[string]int64{},
+		clients:        map[string]int64{},
 	}
 }
 
@@ -128,9 +128,9 @@ func newBucket(hourStart time.Time) *bucket {
 // while the service runs, while the per-hour series and top-N lists stay
 // bounded by the 24h window.
 type lifetime struct {
-	byResponseType map[string]int
-	dropped        int
-	errs           int
+	byResponseType map[string]int64
+	dropped        int64
+	errs           int64
 	durationSumMs  int64
 }
 
@@ -154,7 +154,7 @@ func NewCollector() *Collector {
 func newCollectorWithClock(now func() time.Time) *Collector {
 	return &Collector{
 		buckets:  map[string]*bucket{},
-		lifetime: lifetime{byResponseType: map[string]int{}},
+		lifetime: lifetime{byResponseType: map[string]int64{}},
 		// Normalize to UTC so every timestamp the API reports (start/end/perHour)
 		// is in a single zone, consistent with the UTC-keyed buckets.
 		startTime: now().UTC(),
@@ -257,8 +257,8 @@ func (c *Collector) evict(now time.Time) {
 
 // trackedMaps returns the high-cardinality maps that are bounded by pruning, so
 // pruneBucket and capWorkingSet stay in sync when a dimension is added.
-func (b *bucket) trackedMaps() []*map[string]int {
-	return []*map[string]int{&b.domains, &b.blockedDomains, &b.clients}
+func (b *bucket) trackedMaps() []*map[string]int64 {
+	return []*map[string]int64{&b.domains, &b.blockedDomains, &b.clients}
 }
 
 func pruneBucket(b *bucket) {
@@ -276,13 +276,13 @@ func capWorkingSet(b *bucket) {
 }
 
 // pruneMap keeps only the keepPerHour highest-count entries of m.
-func pruneMap(m map[string]int) map[string]int {
+func pruneMap(m map[string]int64) map[string]int64 {
 	if len(m) <= keepPerHour {
 		return m
 	}
 
 	top := topNList(m, keepPerHour)
-	out := make(map[string]int, keepPerHour)
+	out := make(map[string]int64, keepPerHour)
 
 	for _, nc := range top {
 		out[nc.Name] = nc.Count
@@ -314,22 +314,22 @@ func (c *Collector) SetAllowlistCount(group string, n int) {
 
 // liveAggregate is the merge of all in-window buckets, computed under the lock.
 type liveAggregate struct {
-	byResponseType, byQueryType, byResponseCode map[string]int
-	domains, blockedDomains, clients            map[string]int
+	byResponseType, byQueryType, byResponseCode map[string]int64
+	domains, blockedDomains, clients            map[string]int64
 	hourly                                      []*bucket
-	dropped, errs                               int
+	dropped, errs                               int64
 	oldest                                      time.Time
 }
 
 // mergeLiveBuckets aggregates all buckets within the window. Caller holds the lock.
 func (c *Collector) mergeLiveBuckets(now time.Time) liveAggregate {
 	agg := liveAggregate{
-		byResponseType: map[string]int{},
-		byQueryType:    map[string]int{},
-		byResponseCode: map[string]int{},
-		domains:        map[string]int{},
-		blockedDomains: map[string]int{},
-		clients:        map[string]int{},
+		byResponseType: map[string]int64{},
+		byQueryType:    map[string]int64{},
+		byResponseCode: map[string]int64{},
+		domains:        map[string]int64{},
+		blockedDomains: map[string]int64{},
+		clients:        map[string]int64{},
 		hourly:         make([]*bucket, 0, len(c.buckets)),
 	}
 
@@ -456,10 +456,10 @@ func isBlockedRType(rtype string) bool {
 // category) plus drops and errors, so a future model.ResponseType can never
 // silently vanish from the total. answeredDurationSum already excludes
 // drop/error latency, including BOGUS, so the average excludes those outcomes.
-func curatedSummary(rt map[string]int, dropped, errs int, answeredDurationSum int64) Summary {
+func curatedSummary(rt map[string]int64, dropped, errs, answeredDurationSum int64) Summary {
 	s := Summary{Dropped: dropped, Errors: errs}
 
-	answered := 0
+	var answered int64
 
 	for rtype, n := range rt {
 		answered += n
@@ -491,13 +491,13 @@ func curatedSummary(rt map[string]int, dropped, errs int, answeredDurationSum in
 	}
 
 	if eligible := s.Queries - s.Dropped - s.Errors; eligible > 0 {
-		s.AvgResponseMs = int(answeredDurationSum / int64(eligible))
+		s.AvgResponseMs = int(answeredDurationSum / eligible)
 	}
 
 	return s
 }
 
-func addInto(dst, src map[string]int) {
+func addInto(dst, src map[string]int64) {
 	for k, v := range src {
 		dst[k] += v
 	}
@@ -510,7 +510,7 @@ func copyIntMap(src map[string]int) map[string]int {
 	return out
 }
 
-func topNList(m map[string]int, n int) []NameCount {
+func topNList(m map[string]int64, n int) []NameCount {
 	cs := make([]NameCount, 0, len(m))
 	for k, v := range m {
 		cs = append(cs, NameCount{Name: k, Count: v})

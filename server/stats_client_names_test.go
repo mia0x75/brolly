@@ -163,7 +163,7 @@ var _ = Describe("Client identity for queries answered at the head of the chain"
 		Expect(logging.Close()).Should(Succeed())
 		provider, err := resolver.GetFromChainWithType[api.StatsProvider](srv.queryResolver)
 		Expect(err).Should(Succeed())
-		Eventually(func() int { return provider.Stats().Summary.Dropped }).Should(Equal(1))
+		Eventually(func() int64 { return provider.Stats().Summary.Dropped }).Should(Equal(int64(1)))
 		metrics, err := storage.GetGlobalStats(storage.GranularityAllTime, 0)
 		Expect(err).Should(Succeed())
 		Expect(metrics.Total).Should(Equal(uint64(2)))

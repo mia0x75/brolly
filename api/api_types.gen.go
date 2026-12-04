@@ -28,14 +28,14 @@ type ApiCacheStats struct {
 // ApiHourPoint defines model for api.HourPoint.
 type ApiHourPoint struct {
 	// Blocked Real blocks in this hour, same definition as summary.blocked.
-	Blocked int `json:"blocked"`
+	Blocked int64 `json:"blocked"`
 
 	// Filtered Query-type filtered / NOTFQDN responses in this hour, same definition as summary.filtered.
-	Filtered int `json:"filtered"`
+	Filtered int64 `json:"filtered"`
 
 	// Hour Start of the hour bucket. UTC (RFC 3339).
 	Hour    time.Time `json:"hour"`
-	Queries int       `json:"queries"`
+	Queries int64     `json:"queries"`
 }
 
 // ApiListCounts Current per-group list entry counts (point-in-time, not windowed).
@@ -46,7 +46,7 @@ type ApiListCounts struct {
 
 // ApiNameCount defines model for api.NameCount.
 type ApiNameCount struct {
-	Count int    `json:"count"`
+	Count int64  `json:"count"`
 	Name  string `json:"name"`
 }
 
@@ -80,13 +80,13 @@ type ApiQueryResult struct {
 // ApiStats In-memory DNS statistics snapshot.
 type ApiStats struct {
 	// ByQueryType Counts per DNS query type over the window (A, AAAA, ...).
-	ByQueryType map[string]int `json:"byQueryType"`
+	ByQueryType map[string]int64 `json:"byQueryType"`
 
 	// ByResponseCode Counts per DNS response code over the window (NOERROR, NXDOMAIN, ...).
-	ByResponseCode map[string]int `json:"byResponseCode"`
+	ByResponseCode map[string]int64 `json:"byResponseCode"`
 
 	// ByResponseType Raw per-RType counts over the window (CACHED, BLOCKED, ...).
-	ByResponseType map[string]int `json:"byResponseType"`
+	ByResponseType map[string]int64 `json:"byResponseType"`
 
 	// Cache Current cache state (point-in-time, not windowed).
 	Cache ApiCacheStats `json:"cache"`
@@ -115,21 +115,21 @@ type ApiStatsSummary struct {
 	AvgResponseMs int `json:"avgResponseMs"`
 
 	// Blocked Real blocks: denylist hits (BLOCKED) and DNS rebinding-protection hits (REBIND). Excludes query-type filtered and NOTFQDN responses.
-	Blocked      int     `json:"blocked"`
+	Blocked      int64   `json:"blocked"`
 	CacheHitRate float64 `json:"cacheHitRate"`
-	Cached       int     `json:"cached"`
-	Dropped      int     `json:"dropped"`
+	Cached       int64   `json:"cached"`
+	Dropped      int64   `json:"dropped"`
 
 	// Errors Queries that did not resolve: a resolver returned an error, or the answer failed DNSSEC validation (BOGUS). Not blocks.
-	Errors int `json:"errors"`
+	Errors int64 `json:"errors"`
 
 	// Filtered Query-type filtered (e.g. AAAA via filtering.queryTypes) and NOTFQDN responses. These are not blocks.
-	Filtered  int `json:"filtered"`
-	Forwarded int `json:"forwarded"`
-	Local     int `json:"local"`
+	Filtered  int64 `json:"filtered"`
+	Forwarded int64 `json:"forwarded"`
+	Local     int64 `json:"local"`
 
 	// Queries Total queries received in the window.
-	Queries int `json:"queries"`
+	Queries int64 `json:"queries"`
 }
 
 // DisableBlockingParams defines parameters for DisableBlocking.

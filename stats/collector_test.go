@@ -1,6 +1,7 @@
 package stats
 
 import (
+	"math"
 	"strconv"
 	"time"
 
@@ -24,6 +25,60 @@ var _ = Describe("Collector", func() {
 	}
 
 	Describe("summary", func() {
+		It("keeps accumulated counts beyond the 32-bit limit", func() {
+			clk := &fakeClock{t: mustParse("2026-06-08T10:00:00Z")}
+			c := newCollectorWithClock(clk.now)
+			b := c.currentBucket(clk.now())
+			rtypes := []string{"CACHED", "RESOLVED", "BLOCKED", "FILTERED", "HOSTSFILE", "BOGUS"}
+			for _, rtype := range rtypes {
+				c.lifetime.byResponseType[rtype] = math.MaxInt32
+				b.byResponseType[rtype] = math.MaxInt32
+			}
+			c.lifetime.dropped, c.lifetime.errs = math.MaxInt32, math.MaxInt32
+			b.dropped, b.errors = math.MaxInt32, math.MaxInt32
+			c.lifetime.durationSumMs = 5 * int64(math.MaxInt32) * 10
+			b.durationSumMs = c.lifetime.durationSumMs
+			b.byQueryType["A"], b.byResponseCode["NOERROR"] = math.MaxInt32, math.MaxInt32
+			b.domains["example.com"], b.blockedDomains["example.com"] = math.MaxInt32, math.MaxInt32
+			b.clients["client"] = math.MaxInt32
+			for _, rtype := range rtypes {
+				c.Record(answered(rtype, "A", "NOERROR", "example.com", "client"))
+			}
+			c.Record(Sample{Disposition: DispositionDropped})
+			c.Record(Sample{Disposition: DispositionErrored})
+
+			res := c.Snapshot()
+			count := int64(math.MaxInt32) + 1
+			Expect(res.Summary.Queries).Should(Equal(8 * count))
+			Expect(res.Summary.Cached).Should(Equal(count))
+			Expect(res.Summary.Forwarded).Should(Equal(count))
+			Expect(res.Summary.Blocked).Should(Equal(count))
+			Expect(res.Summary.Filtered).Should(Equal(count))
+			Expect(res.Summary.Local).Should(Equal(count))
+			Expect(res.Summary.Dropped).Should(Equal(count))
+			Expect(res.Summary.Errors).Should(Equal(2 * count))
+			Expect(res.Summary.AvgResponseMs).Should(Equal(10))
+			Expect(res.Summary.CacheHitRate).Should(Equal(0.5))
+			Expect(res.PerHour[0].Queries).Should(Equal(8 * count))
+			Expect(res.PerHour[0].Blocked).Should(Equal(count))
+			Expect(res.PerHour[0].Filtered).Should(Equal(count))
+			Expect(res.ByQueryType["A"]).Should(Equal(count + 5))
+			Expect(res.ByResponseCode["NOERROR"]).Should(Equal(count + 5))
+			Expect(res.TopDomains[0].Count).Should(Equal(count + 5))
+			Expect(res.TopClients[0].Count).Should(Equal(count + 5))
+
+			clk.t = clk.t.Add(time.Hour)
+			c.Record(answered("BLOCKED", "A", "NOERROR", "example.com", "client"))
+			res = c.Snapshot()
+			Expect(res.Summary.Queries).Should(Equal(8*count + 1))
+			Expect(res.ByResponseType["BLOCKED"]).Should(Equal(count + 1))
+			Expect(res.ByQueryType["A"]).Should(Equal(count + 6))
+			Expect(res.ByResponseCode["NOERROR"]).Should(Equal(count + 6))
+			Expect(res.TopDomains[0].Count).Should(Equal(count + 6))
+			Expect(res.TopBlockedDomains[0].Count).Should(Equal(count + 1))
+			Expect(res.TopClients[0].Count).Should(Equal(count + 6))
+		})
+
 		DescribeTable("excludes failures from average latency without losing counts",
 			func(success bool) {
 				if success {
@@ -35,16 +90,16 @@ var _ = Describe("Collector", func() {
 				sut.Record(Sample{Disposition: DispositionErrored, DurationMs: 200})
 				sut.Record(Sample{Disposition: DispositionDropped, DurationMs: 300})
 				res := sut.Snapshot()
-				wantTotal, wantAverage := 3, 0
+				wantTotal, wantAverage := int64(3), 0
 				if success {
 					wantTotal, wantAverage = 4, 10
 				}
 				Expect(res.Summary.Queries).Should(Equal(wantTotal))
-				Expect(res.Summary.Errors).Should(Equal(2))
-				Expect(res.Summary.Dropped).Should(Equal(1))
+				Expect(res.Summary.Errors).Should(Equal(int64(2)))
+				Expect(res.Summary.Dropped).Should(Equal(int64(1)))
 				Expect(res.Summary.AvgResponseMs).Should(Equal(wantAverage))
-				Expect(res.ByResponseType["BOGUS"]).Should(Equal(1))
-				Expect(res.ByResponseCode["SERVFAIL"]).Should(Equal(1))
+				Expect(res.ByResponseType["BOGUS"]).Should(Equal(int64(1)))
+				Expect(res.ByResponseCode["SERVFAIL"]).Should(Equal(int64(1)))
 			},
 			Entry("mixed success and failures", true),
 			Entry("only failures", false),
@@ -63,14 +118,14 @@ var _ = Describe("Collector", func() {
 
 			res := sut.Snapshot()
 
-			Expect(res.Summary.Cached).Should(Equal(1))
-			Expect(res.Summary.Forwarded).Should(Equal(2)) // RESOLVED + CONDITIONAL
-			Expect(res.Summary.Blocked).Should(Equal(1))   // BLOCKED only
-			Expect(res.Summary.Filtered).Should(Equal(2))  // FILTERED + NOTFQDN
-			Expect(res.Summary.Local).Should(Equal(1))     // HOSTSFILE
-			Expect(res.Summary.Dropped).Should(Equal(1))
-			Expect(res.Summary.Errors).Should(Equal(1))
-			Expect(res.Summary.Queries).Should(Equal(9))
+			Expect(res.Summary.Cached).Should(Equal(int64(1)))
+			Expect(res.Summary.Forwarded).Should(Equal(int64(2))) // RESOLVED + CONDITIONAL
+			Expect(res.Summary.Blocked).Should(Equal(int64(1)))   // BLOCKED only
+			Expect(res.Summary.Filtered).Should(Equal(int64(2)))  // FILTERED + NOTFQDN
+			Expect(res.Summary.Local).Should(Equal(int64(1)))     // HOSTSFILE
+			Expect(res.Summary.Dropped).Should(Equal(int64(1)))
+			Expect(res.Summary.Errors).Should(Equal(int64(1)))
+			Expect(res.Summary.Queries).Should(Equal(int64(9)))
 			// 7 answered queries × 10ms each / 7; drop (1ms) and error (2ms) latency is excluded.
 			Expect(res.Summary.AvgResponseMs).Should(Equal(10))
 		})
@@ -93,8 +148,8 @@ var _ = Describe("Collector", func() {
 
 			res := sut.Snapshot()
 
-			Expect(res.Summary.Blocked).Should(Equal(2))  // BLOCKED + REBIND
-			Expect(res.Summary.Filtered).Should(Equal(1)) // FILTERED only
+			Expect(res.Summary.Blocked).Should(Equal(int64(2)))  // BLOCKED + REBIND
+			Expect(res.Summary.Filtered).Should(Equal(int64(1))) // FILTERED only
 			Expect(namesOf(res.TopBlockedDomains)).Should(ContainElement("rebind.example.com"))
 		})
 
@@ -105,12 +160,12 @@ var _ = Describe("Collector", func() {
 
 			res := sut.Snapshot()
 
-			Expect(res.Summary.Blocked).Should(Equal(1)) // BLOCKED only
-			Expect(res.Summary.Errors).Should(Equal(2))  // chain error + BOGUS
+			Expect(res.Summary.Blocked).Should(Equal(int64(1))) // BLOCKED only
+			Expect(res.Summary.Errors).Should(Equal(int64(2)))  // chain error + BOGUS
 			// a domain with broken signatures is not something brolly blocked
 			Expect(namesOf(res.TopBlockedDomains)).ShouldNot(ContainElement("bogus.example.com"))
 			// still a query that reached an answer, so it counts in the total
-			Expect(res.Summary.Queries).Should(Equal(3))
+			Expect(res.Summary.Queries).Should(Equal(int64(3)))
 		})
 
 		It("computes cacheHitRate as cached/(cached+forwarded)", func() {
@@ -142,12 +197,12 @@ var _ = Describe("Collector", func() {
 			sut.Record(answered("BLOCKED", "AAAA", "NXDOMAIN", "ads.com", "c1"))
 
 			res := sut.Snapshot()
-			Expect(res.ByResponseType).Should(HaveKeyWithValue("CACHED", 1))
-			Expect(res.ByResponseType).Should(HaveKeyWithValue("BLOCKED", 1))
-			Expect(res.ByQueryType).Should(HaveKeyWithValue("A", 1))
-			Expect(res.ByQueryType).Should(HaveKeyWithValue("AAAA", 1))
-			Expect(res.ByResponseCode).Should(HaveKeyWithValue("NOERROR", 1))
-			Expect(res.ByResponseCode).Should(HaveKeyWithValue("NXDOMAIN", 1))
+			Expect(res.ByResponseType).Should(HaveKeyWithValue("CACHED", int64(1)))
+			Expect(res.ByResponseType).Should(HaveKeyWithValue("BLOCKED", int64(1)))
+			Expect(res.ByQueryType).Should(HaveKeyWithValue("A", int64(1)))
+			Expect(res.ByQueryType).Should(HaveKeyWithValue("AAAA", int64(1)))
+			Expect(res.ByResponseCode).Should(HaveKeyWithValue("NOERROR", int64(1)))
+			Expect(res.ByResponseCode).Should(HaveKeyWithValue("NXDOMAIN", int64(1)))
 		})
 	})
 
@@ -163,12 +218,12 @@ var _ = Describe("Collector", func() {
 
 			res := c.Snapshot()
 			// The window only sees the newer sample ...
-			Expect(res.ByResponseType).Should(HaveKeyWithValue("RESOLVED", 1))
+			Expect(res.ByResponseType).Should(HaveKeyWithValue("RESOLVED", int64(1)))
 			names := namesOf(res.TopDomains)
 			Expect(names).Should(ContainElement("new.com"))
 			Expect(names).ShouldNot(ContainElement("old.com"))
 			// ... but the summary is all-time cumulative and never shrinks.
-			Expect(res.Summary.Queries).Should(Equal(2))
+			Expect(res.Summary.Queries).Should(Equal(int64(2)))
 		})
 
 		It("keeps the summary monotonic across window evictions", func() {
@@ -178,14 +233,14 @@ var _ = Describe("Collector", func() {
 			c.Record(Sample{Disposition: DispositionAnswered, RType: "CACHED", QType: "A", Domain: "a.com"})
 
 			first := c.Snapshot().Summary
-			Expect(first.Queries).Should(Equal(1))
+			Expect(first.Queries).Should(Equal(int64(1)))
 
 			clk.t = mustParse("2026-06-09T01:30:00Z") // > 24h later, old bucket evicted
 			c.Record(Sample{Disposition: DispositionAnswered, RType: "BLOCKED", QType: "A", Domain: "ads.com"})
 
 			second := c.Snapshot().Summary
-			Expect(second.Queries).Should(Equal(2))
-			Expect(second.Blocked).Should(Equal(1))
+			Expect(second.Queries).Should(Equal(int64(2)))
+			Expect(second.Blocked).Should(Equal(int64(1)))
 			Expect(first.Queries).Should(BeNumerically(">=", 1))
 			Expect(second.Queries).Should(BeNumerically(">=", first.Queries))
 		})
@@ -201,14 +256,13 @@ var _ = Describe("Collector", func() {
 			res := c.Snapshot()
 			Expect(res.PerHour).Should(HaveLen(2))
 
-			total := 0
-			blocked := 0
+			var total, blocked int64
 			for _, p := range res.PerHour {
 				total += p.Queries
 				blocked += p.Blocked
 			}
-			Expect(total).Should(Equal(2))
-			Expect(blocked).Should(Equal(1))
+			Expect(total).Should(Equal(int64(2)))
+			Expect(blocked).Should(Equal(int64(1)))
 		})
 
 		It("counts only true blocks in the per-hour blocked series", func() {
@@ -223,12 +277,12 @@ var _ = Describe("Collector", func() {
 			res := c.Snapshot()
 
 			Expect(res.PerHour).Should(HaveLen(1))
-			Expect(res.PerHour[0].Queries).Should(Equal(4))
+			Expect(res.PerHour[0].Queries).Should(Equal(int64(4)))
 			// BLOCKED + REBIND; query-type filtered and NOTFQDN are not blocks.
-			Expect(res.PerHour[0].Blocked).Should(Equal(2))
+			Expect(res.PerHour[0].Blocked).Should(Equal(int64(2)))
 			// FILTERED + NOTFQDN keep their own series, so the volume the blocked
 			// series no longer carries stays observable per hour.
-			Expect(res.PerHour[0].Filtered).Should(Equal(2))
+			Expect(res.PerHour[0].Filtered).Should(Equal(int64(2)))
 		})
 
 		It("prunes high-cardinality maps of closed buckets to keepPerHour", func() {

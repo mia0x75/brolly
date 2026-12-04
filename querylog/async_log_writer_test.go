@@ -250,8 +250,8 @@ var _ = Describe("AsyncLogWriter", func() {
 			Expect(stats.TotalLatencyMs).Should(Equal(uint64(10)))
 			Expect(stats.AverageResponseMs()).Should(Equal(uint64(10)))
 			summary := collector.Snapshot().Summary
-			Expect(summary.Queries).Should(Equal(int(stats.Total)))
-			Expect(summary.Errors).Should(Equal(int(stats.Errors)))
+			Expect(summary.Queries).Should(Equal(int64(stats.Total)))
+			Expect(summary.Errors).Should(Equal(int64(stats.Errors)))
 			Expect(summary.AvgResponseMs).Should(Equal(int(stats.AverageResponseMs())))
 			page, err := storage.GetQueryLogsPage(context.Background(), "", 10, "bogus-latency.test", "BOGUS", "", "")
 			Expect(err).ShouldNot(HaveOccurred())

@@ -169,12 +169,12 @@ var _ = Describe("StatsResolver", func() {
 			_, err := sut.Resolve(ctx, newRequestWithClient("example.com.", A, "1.2.3.4", "client1"))
 			Expect(err).Should(Succeed())
 
-			Eventually(func() int {
+			Eventually(func() int64 {
 				return sut.Stats().Summary.Queries
-			}).Should(Equal(1))
+			}).Should(Equal(int64(1)))
 
 			res := sut.Stats()
-			Expect(res.ByResponseType).Should(HaveKeyWithValue("RESOLVED", 1))
+			Expect(res.ByResponseType).Should(HaveKeyWithValue("RESOLVED", int64(1)))
 			Expect(namesOf(res.TopDomains)).Should(ContainElement("example.com"))
 			Expect(namesOf(res.TopClients)).Should(ContainElement("client1"))
 		})
@@ -186,9 +186,9 @@ var _ = Describe("StatsResolver", func() {
 			_, err := sut.Resolve(ctx, newRequestWithClient("dropped.com.", A, "1.2.3.4", "client1"))
 			Expect(err).Should(MatchError(ErrRateLimited))
 
-			Eventually(func() int {
+			Eventually(func() int64 {
 				return sut.Stats().Summary.Dropped
-			}).Should(Equal(1))
+			}).Should(Equal(int64(1)))
 		})
 
 		It("records other errors as errors", func(ctx context.Context) {
@@ -198,9 +198,9 @@ var _ = Describe("StatsResolver", func() {
 			_, err := sut.Resolve(ctx, newRequestWithClient("err.com.", A, "1.2.3.4", "client1"))
 			Expect(err).Should(HaveOccurred())
 
-			Eventually(func() int {
+			Eventually(func() int64 {
 				return sut.Stats().Summary.Errors
-			}).Should(Equal(1))
+			}).Should(Equal(int64(1)))
 		})
 
 		It("logs config", func(ctx context.Context) {
@@ -244,7 +244,7 @@ var _ = Describe("StatsResolver", func() {
 			_, err := sut.Resolve(ctx, newRequestWithClient("example.com.", A, "1.2.3.4", "client1"))
 			Expect(err).Should(Succeed())
 
-			Expect(sut.Stats().Summary.Queries).Should(Equal(0))
+			Expect(sut.Stats().Summary.Queries).Should(Equal(int64(0)))
 			m.AssertExpectations(GinkgoT())
 		})
 	})

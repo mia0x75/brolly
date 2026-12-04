@@ -327,9 +327,9 @@ var _ = Describe("API implementation tests", func() {
 					Queries: 21, Cached: 2, Forwarded: 3, Blocked: 4, Filtered: 5,
 					Local: 6, Dropped: 7, Errors: 8, AvgResponseMs: 9, CacheHitRate: 0.4,
 				},
-				ByResponseType: map[string]int{"RESOLVED": 1, "CACHED": 1, "BLOCKED": 1},
-				ByQueryType:    map[string]int{"A": 3},
-				ByResponseCode: map[string]int{"NOERROR": 3},
+				ByResponseType: map[string]int64{"RESOLVED": 1, "CACHED": 1, "BLOCKED": 1},
+				ByQueryType:    map[string]int64{"A": 3},
+				ByResponseCode: map[string]int64{"NOERROR": 3},
 				PerHour:        []stats.HourPoint{{Hour: hour, Queries: 10, Blocked: 4, Filtered: 5}},
 				TopDomains:     []stats.NameCount{{Name: "example.com", Count: 2}},
 				Lists:          stats.ListCounts{Denylist: map[string]int{}, Allowlist: map[string]int{}},
@@ -348,7 +348,7 @@ var _ = Describe("API implementation tests", func() {
 			Expect(resp200.PerHour).Should(ConsistOf(ApiHourPoint{
 				Hour: hour, Queries: 10, Blocked: 4, Filtered: 5,
 			}))
-			Expect(resp200.ByResponseType).Should(HaveKeyWithValue("BLOCKED", 1))
+			Expect(resp200.ByResponseType).Should(HaveKeyWithValue("BLOCKED", int64(1)))
 			Expect(resp200.TopDomains).Should(HaveLen(1))
 		})
 
