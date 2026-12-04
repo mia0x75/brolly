@@ -327,7 +327,7 @@ var _ = Describe("root command", func() {
 
 			_, err := initConfig()
 			Expect(err).Should(HaveOccurred())
-			Expect(err.Error()).Should(ContainSubstring("can't convert port"))
+			Expect(err.Error()).Should(ContainSubstring("invalid ports.admin"))
 		})
 	})
 

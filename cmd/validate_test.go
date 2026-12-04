@@ -16,6 +16,27 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestValidateRejectsEveryListenerPort(t *testing.T) {
+	saveCommandGlobals(t)
+	t.Cleanup(log.SaveSettings(log.Log()))
+	for _, ports := range []string{
+		"  dns: ['127.0.0.1:0', '127.0.0.1:65536']\n",
+		"  dns: []\n  tls: ['127.0.0.1:65536']\n",
+		"  dns: []\n  http: ['127.0.0.1:65536']\n",
+		"  dns: []\n  https: ['127.0.0.1:65536']\n",
+	} {
+		t.Run(ports, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "invalid-listener.yml")
+			require.NoError(t, os.WriteFile(path, []byte("upstreams: {groups: {default: [192.0.2.53]}}\nports:\n"+ports), 0o600))
+			command := NewRootCommand()
+			command.SetOut(io.Discard)
+			command.SetErr(io.Discard)
+			command.SetArgs([]string{"validate", "--config", path})
+			require.ErrorContains(t, command.Execute(), "invalid port")
+		})
+	}
+}
+
 func TestValidateConfigPathSelection(t *testing.T) {
 	saveCommandGlobals(t)
 	t.Cleanup(log.SaveSettings(log.Log()))

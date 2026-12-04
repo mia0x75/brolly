@@ -221,6 +221,24 @@ func (l *ListenConfig) prefixPorts() {
 	}
 }
 
+func (l ListenConfig) validate() error {
+	for _, address := range l {
+		normalized := address
+		if !strings.ContainsRune(normalized, ':') {
+			normalized = ":" + normalized
+		}
+		_, port, err := net.SplitHostPort(normalized)
+		if err != nil {
+			return fmt.Errorf("invalid listen address %q: %w", address, err)
+		}
+		if _, err := ConvertPort(port); err != nil {
+			return fmt.Errorf("invalid listen address %q: %w", address, err)
+		}
+	}
+
+	return nil
+}
+
 // UnmarshalYAML creates BootstrapDNS from YAML
 func (b *BootstrapDNS) UnmarshalYAML(unmarshal func(any) error) error {
 	var single BootstrappedUpstream
@@ -386,6 +404,18 @@ func (c *Ports) LogConfig(logger *slog.Logger) {
 }
 
 func (c *Ports) validate() error {
+	for _, listener := range []struct {
+		name      string
+		addresses ListenConfig
+	}{
+		{string(ProxyProtocolTypeDns), c.DNS}, {"admin", c.Admin},
+		{string(ProxyProtocolTypeHttp), c.HTTP}, {string(ProxyProtocolTypeHttps), c.HTTPS},
+		{string(ProxyProtocolTypeTls), c.TLS},
+	} {
+		if err := listener.addresses.validate(); err != nil {
+			return fmt.Errorf("invalid ports.%s: %w", listener.name, err)
+		}
+	}
 	if c.DOHPath == "" {
 		return errors.New("dohPath must not be empty")
 	}

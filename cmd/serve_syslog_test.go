@@ -123,8 +123,8 @@ var _ = Describe("Serve command logging to syslog", func() {
 			Expect(received(200 * time.Millisecond)).Should(BeEmpty())
 		},
 		Entry("invalid", []string{"ports:", "  dohPath: nope"}, "dohPath must start with '/'"),
-		Entry("DNS listen address", []string{"ports:", "  dns: 1.2.3.4:99999"}, "can't parse DNS listen address"),
-		Entry("management listen address", []string{"ports:", "  admin: abc"}, "can't convert port 'abc'"),
+		Entry("DNS listen address", []string{"ports:", "  dns: 1.2.3.4:99999"}, "invalid ports.dns"),
+		Entry("management listen address", []string{"ports:", "  admin: abc"}, "invalid ports.admin"),
 	)
 
 	DescribeTable("should load the config once when serve runs", func(args []string) {
