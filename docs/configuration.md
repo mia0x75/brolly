@@ -665,6 +665,7 @@ Custom DNS supports multiple record types (A, AAAA, CNAME, TXT, SRV, HTTPS, SVCB
 | customTTL           | duration used for simple mappings (no unit is minutes) | no        | 1h            | Time-to-live for DNS records defined in the mapping section                                |
 | rewrite             | string: string (domain: domain)                        | no        |               | Domain rewriting rules applied before DNS resolution                                       |
 | mapping             | string: string (hostname: address list)                | no        |               | Simple domain to IP mappings                                                               |
+| clientMapping       | client identifier: hostname: address list              | no        |               | Mappings for particular clients; see [Per-client mapping](#per-client-mapping)               |
 | zone                | string containing a DNS Zone                           | no        |               | DNS zone file content for more complex configurations                                      |
 | filterUnmappedTypes | boolean                                                | no        | true          | Whether to filter query types that aren't defined for a domain or forward them to upstream |
 
@@ -689,6 +690,57 @@ This configuration will resolve:
 ### Subdomain Resolution
 
 Custom DNS automatically resolves subdomains of defined domains. For example, with the above configuration, queries for `my.printer.lan` or `any.subdomain.of.printer.lan` will also resolve to `192.168.178.3`.
+
+### Per-client mapping
+
+`clientMapping` lets a name resolve differently for each client. Each entry holds a simple mapping in the same format as `mapping`:
+
+!!! example
+
+    ```yaml
+    customDNS:
+      mapping:
+        printer.example: 203.0.113.3
+      clientMapping:
+        192.0.2.0/24:
+          www.example.com: 198.51.100.10
+        'laptop, phone*, 2001:db8::/64':
+          www.example.com: 198.51.100.20
+        192.0.2.5: {}
+    ```
+
+Every client resolves `printer.example` to `203.0.113.3`. Clients in `192.0.2.0/24` resolve `www.example.com` to
+`198.51.100.10`, except `192.0.2.5`, whose empty entry leaves it to upstream. The named clients and the IPv6 subnet
+use `198.51.100.20`. Clients outside these entries use upstream for that name. A configuration containing only
+`clientMapping` also enables custom DNS.
+
+Identifiers follow [blocking client groups](#client-groups): literal client names, name patterns using `*`, `?` or
+`[...]`, IP addresses, or CIDRs. Separate identifiers with commas to share an entry. Names are case insensitive;
+IPs and CIDRs are compared in canonical form. Invalid identifiers, empty identifiers, `default`, and duplicate
+normalized identifiers are rejected when loading the configuration. Use `mapping` for records shared by all clients.
+A fully qualified client name matches the client's names only; custom DNS does not resolve it to an address.
+
+Exactly one entry applies to each query, in this order:
+
+1. A literal client name, following the request's client-name order.
+2. The client's exact IP address.
+3. A client-name wildcard, with matching patterns ordered lexically.
+4. The containing CIDR with the longest prefix, with equal prefixes ordered by identifier.
+
+Other client entries are ignored, including when the chosen entry is empty or lacks the queried name.
+The [subdomain walk](#subdomain-resolution) checks each name from most specific to least specific. At each name,
+the chosen client's entry is checked before the global `mapping` and `zone`. A more specific global name therefore
+wins over a client parent name; for the same name, the client's records win.
+
+A client entry replaces every record type for that name. For example, a client IPv4-only entry hides a global
+IPv6 record for the same name. With `filterUnmappedTypes: true`, that client's `AAAA` query returns NODATA with an
+SOA; with `false`, it goes upstream. `customTTL`, `rewrite` and `fallbackUpstream` keep their usual behavior.
+Zone records keep their own TTLs. CNAME targets are resolved in the same chosen client view.
+
+[Reverse DNS](#reverse-dns) uses the effective visible records: the client's own addresses and global records whose
+names it has not overridden. Overridden global addresses do not appear in that client's PTR answers.
+[Client name lookup](#client-name-lookup) consults only the global mapping and zone to avoid circular selection.
+Custom DNS runs before the shared [cache](#caching), so one client's local answer is never cached for another client.
 
 ### Domain Rewriting
 

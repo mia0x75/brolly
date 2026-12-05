@@ -1085,6 +1085,10 @@ func (cfg *Config) validate(logger *slog.Logger) error {
 		return fmt.Errorf("invalid blocking configuration: %w", err)
 	}
 
+	if err := cfg.CustomDNS.validate(); err != nil {
+		return err
+	}
+
 	// DNS64 validation
 	if err := cfg.DNS64.validate(logger, &cfg.Filtering, &cfg.Caching); err != nil {
 		return err

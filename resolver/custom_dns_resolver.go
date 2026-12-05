@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"slices"
 	"strings"
@@ -40,36 +41,30 @@ type CustomDNSResolver struct {
 	createAnswerFromQuestion createAnswerFunc
 	mapping                  config.CustomDNSMapping
 	reverseAddresses         map[string][]string
+	clients                  clientIndex[*customDNSView]
+}
+
+// customDNSView holds one client's overrides and the PTR index of its effective records.
+type customDNSView struct {
+	mapping          config.CustomDNSMapping
+	reverseAddresses map[string][]string
 }
 
 // NewCustomDNSResolver creates new resolver instance
 func NewCustomDNSResolver(cfg config.CustomDNS) *CustomDNSResolver {
-	// Capacity hint only: the sum of both lengths could overflow, so the map
-	// grows on demand instead.
-	dnsRecords := make(config.CustomDNSMapping, len(cfg.Mapping))
-
-	for url, entries := range cfg.Mapping {
-		url = util.ExtractDomainOnly(url)
-		dnsRecords[url] = entries
-
-		for _, entry := range entries {
-			entry.Header().Ttl = cfg.CustomTTL.SecondsU32()
-		}
-	}
-
+	dnsRecords := mappingRecords(cfg.Mapping, cfg.CustomTTL.SecondsU32())
 	for url, entries := range cfg.Zone.RRs {
 		url = util.ExtractDomainOnly(url)
 		dnsRecords[url] = entries
 	}
 
-	reverse := make(map[string][]string, len(dnsRecords))
-
-	for url, entries := range dnsRecords {
-		for _, entry := range entries {
-			if ip := extractIPFromRecord(entry); ip != nil {
-				r, _ := dns.ReverseAddr(ip.String())
-				reverse[r] = append(reverse[r], url)
-			}
+	clients := make(map[string]*customDNSView, len(cfg.ClientMapping))
+	for key, mapping := range cfg.ClientMapping {
+		view := newCustomDNSView(mappingRecords(mapping, cfg.CustomTTL.SecondsU32()), dnsRecords)
+		// Invalid and duplicate identifiers are rejected during configuration loading.
+		ids, _ := config.ParseClientIdentifiers(key)
+		for _, id := range ids {
+			clients[id] = view
 		}
 	}
 
@@ -79,8 +74,59 @@ func NewCustomDNSResolver(cfg config.CustomDNS) *CustomDNSResolver {
 
 		createAnswerFromQuestion: util.CreateAnswerFromQuestion,
 		mapping:                  dnsRecords,
-		reverseAddresses:         reverse,
+		reverseAddresses:         reverseIndex(dnsRecords),
+		clients:                  newClientIndex(clients),
 	}
+}
+
+func mappingRecords(mapping config.CustomDNSMapping, ttl uint32) config.CustomDNSMapping {
+	// Capacity hint only: adding another mapping's length could overflow.
+	records := make(config.CustomDNSMapping, len(mapping))
+	for url, entries := range mapping {
+		url = util.ExtractDomainOnly(url)
+		records[url] = entries
+
+		for _, entry := range entries {
+			entry.Header().Ttl = ttl
+		}
+	}
+
+	return records
+}
+
+func newCustomDNSView(client, global config.CustomDNSMapping) *customDNSView {
+	visible := make(config.CustomDNSMapping, len(global))
+	maps.Copy(visible, global)
+	maps.Copy(visible, client)
+
+	return &customDNSView{
+		mapping:          client,
+		reverseAddresses: reverseIndex(visible),
+	}
+}
+
+func reverseIndex(records config.CustomDNSMapping) map[string][]string {
+	reverse := make(map[string][]string, len(records))
+
+	for url, entries := range records {
+		for _, entry := range entries {
+			if ip := extractIPFromRecord(entry); ip != nil {
+				r, _ := dns.ReverseAddr(ip.String())
+				reverse[r] = append(reverse[r], url)
+			}
+		}
+	}
+
+	return reverse
+}
+
+func (r *CustomDNSResolver) clientView(request *model.Request) *customDNSView {
+	if len(r.cfg.ClientMapping) == 0 {
+		return nil
+	}
+	view, _ := r.clients.mostSpecific(request.ClientNames, request.ClientIP)
+
+	return view
 }
 
 func isSupportedType(ip net.IP, question dns.Question) bool {
@@ -90,6 +136,7 @@ func isSupportedType(ip net.IP, question dns.Question) bool {
 
 // LookupReverse returns the domain names mapped to the given IP by the custom DNS
 // configuration, consulting only in-memory data (no network I/O). Returns nil if there is no match.
+// Client naming uses only global records to avoid depending on client-view selection.
 func (r *CustomDNSResolver) LookupReverse(ip net.IP) []string {
 	arpa, err := dns.ReverseAddr(ip.String())
 	if err != nil {
@@ -108,12 +155,17 @@ func (r *CustomDNSResolver) LookupReverse(ip net.IP) []string {
 	return names
 }
 
-func (r *CustomDNSResolver) handleReverseDNS(request *model.Request) *model.Response {
+func (r *CustomDNSResolver) handleReverseDNS(request *model.Request, view *customDNSView) *model.Response {
 	question := request.Req.Question[0]
 	if question.Qtype == dns.TypePTR {
+		reverseAddresses := r.reverseAddresses
+		if view != nil {
+			reverseAddresses = view.reverseAddresses
+		}
+
 		// reverseAddresses is keyed by dns.ReverseAddr output, which is lower case:
 		// DNS names are case insensitive, so normalize before looking up.
-		urls, found := r.reverseAddresses[strings.ToLower(question.Name)]
+		urls, found := reverseAddresses[strings.ToLower(question.Name)]
 		if found {
 			answers := make([]dns.RR, 0, len(urls))
 			for _, url := range urls {
@@ -131,7 +183,7 @@ func (r *CustomDNSResolver) handleReverseDNS(request *model.Request) *model.Resp
 	return nil
 }
 
-// processRequest resolves a query from the configured mapping. It reports
+// processRequest resolves a query in the chosen client view (nil uses global records). It reports
 // whether the mapping handled the query at all; when it did not, the caller
 // continues down the chain itself, so that it can restore a rewritten request
 // first.
@@ -139,6 +191,7 @@ func (r *CustomDNSResolver) processRequest(
 	ctx context.Context,
 	logger *slog.Logger,
 	request *model.Request,
+	view *customDNSView,
 	resolvedCnames []string,
 ) (handled bool, response *model.Response, err error) {
 	question := request.Req.Question[0]
@@ -149,12 +202,12 @@ func (r *CustomDNSResolver) processRequest(
 			return true, nil, fmt.Errorf("context cancelled during custom DNS resolution: %w", err)
 		}
 
-		entries, found := r.mapping[domain]
+		entries, found := r.entriesFor(view, domain)
 
 		if found {
 			response = model.NewResponseWithReason(request, model.ResponseTypeCUSTOMDNS, "CUSTOM DNS")
 			for _, entry := range entries {
-				result, err := r.processDNSEntry(ctx, logger, request, resolvedCnames, question, entry, response.Res)
+				result, err := r.processDNSEntry(ctx, logger, request, view, resolvedCnames, question, entry, response.Res)
 				if err != nil {
 					return true, nil, err
 				}
@@ -201,10 +254,23 @@ func (r *CustomDNSResolver) processRequest(
 	return false, nil, nil
 }
 
+// A client override replaces every global record type for exactly the same name.
+func (r *CustomDNSResolver) entriesFor(view *customDNSView, domain string) (config.CustomDNSEntries, bool) {
+	if view != nil {
+		if entries, found := view.mapping[domain]; found {
+			return entries, true
+		}
+	}
+	entries, found := r.mapping[domain]
+
+	return entries, found
+}
+
 func (r *CustomDNSResolver) processDNSEntry(
 	ctx context.Context,
 	logger *slog.Logger,
 	request *model.Request,
+	view *customDNSView,
 	resolvedCnames []string,
 	question dns.Question,
 	entry dns.RR,
@@ -224,7 +290,7 @@ func (r *CustomDNSResolver) processDNSEntry(
 	case *dns.SVCB:
 		return processServiceBinding(v, dns.TypeSVCB, question), nil
 	case *dns.CNAME:
-		return r.processCNAME(ctx, logger, request, *v, resolvedCnames, question, v.Header().Ttl, response)
+		return r.processCNAME(ctx, logger, request, view, *v, resolvedCnames, question, v.Header().Ttl, response)
 	}
 
 	// A zone can legitimately contain record types brolly does not serve (SOA, NS,
@@ -246,7 +312,8 @@ func (r *CustomDNSResolver) processDNSEntry(
 func (r *CustomDNSResolver) Resolve(ctx context.Context, request *model.Request) (*model.Response, error) {
 	ctx, logger := r.log(ctx)
 
-	reverseResp := r.handleReverseDNS(request)
+	view := r.clientView(request)
+	reverseResp := r.handleReverseDNS(request, view)
 	if reverseResp != nil {
 		return reverseResp, nil
 	}
@@ -258,7 +325,7 @@ func (r *CustomDNSResolver) Resolve(ctx context.Context, request *model.Request)
 		request.Req = rewritten
 	}
 
-	handled, response, err := r.processRequest(ctx, logger, request, nil)
+	handled, response, err := r.processRequest(ctx, logger, request, view, nil)
 
 	// Revert the request before it leaves this resolver: the rewritten name is
 	// meant for the mapping, not for the rest of the chain.
@@ -354,6 +421,7 @@ func (r *CustomDNSResolver) processCNAME(
 	ctx context.Context,
 	logger *slog.Logger,
 	request *model.Request,
+	view *customDNSView,
 	targetCname dns.CNAME,
 	resolvedCnames []string,
 	question dns.Question,
@@ -385,8 +453,8 @@ func (r *CustomDNSResolver) processCNAME(
 		{Name: dns.Fqdn(targetWithoutDot), Qtype: question.Qtype, Qclass: question.Qclass},
 	}
 
-	// resolve the target recursively
-	handled, targetResp, err := r.processRequest(ctx, logger, &targetRequest, cnames)
+	// Resolve recursively in the view chosen for the original query.
+	handled, targetResp, err := r.processRequest(ctx, logger, &targetRequest, view, cnames)
 	if err != nil {
 		return nil, err
 	}
