@@ -302,6 +302,9 @@ type Config struct {
 	Log log.Config `yaml:"log"`
 	// Listen addresses for DNS, HTTPS management, HTTP/HTTPS DoH, and DoT.
 	Ports Ports `yaml:"ports"`
+	// IPs or CIDRs of HTTP proxies trusted to report the original DNS client address.
+	TrustedProxies       []string `yaml:"trustedProxies"`
+	parsedTrustedProxies []*net.IPNet
 	// Single-user management authentication. Set or reset using brolly auth.
 	Auth Auth `yaml:"auth"`
 	// Optional management debugging endpoints.
@@ -1073,7 +1076,26 @@ func (cfg *Config) migrate(logger *slog.Logger) bool {
 	return usesDepredOpts
 }
 
+// ParsedTrustedProxies returns the proxy networks validated at configuration load.
+func (cfg *Config) ParsedTrustedProxies() []*net.IPNet {
+	if cfg == nil {
+		return nil
+	}
+
+	return cfg.parsedTrustedProxies
+}
+
 func (cfg *Config) validate(logger *slog.Logger) error {
+	cfg.parsedTrustedProxies = nil
+	parsed := make([]*net.IPNet, 0, len(cfg.TrustedProxies))
+	for _, entry := range cfg.TrustedProxies {
+		network, err := parseCIDRorIP(entry)
+		if err != nil {
+			return fmt.Errorf("trustedProxies: %w", err)
+		}
+		parsed = append(parsed, network)
+	}
+	cfg.parsedTrustedProxies = parsed
 	if err := cfg.Auth.validate(); err != nil {
 		return fmt.Errorf("invalid auth configuration: %w", err)
 	}

@@ -77,19 +77,32 @@ Cross-origin management requests are not supported. See
 
 When Brolly's HTTP / DoH listener is fronted by a reverse proxy
 (nginx, Traefik, Caddy, HAProxy, ...), the TCP peer Brolly sees is
-the proxy, not the real client. Brolly ignores `Forwarded` and
-`X-Forwarded-For`: clients can forge those headers. Client groups,
-rate limits, upstream selection and query logs use the connection IP.
-All clients behind an ordinary HTTP reverse proxy therefore share
-the proxy's identity. To preserve client IPs, use the existing
-[PROXY protocol support](#running-dotdoh-behind-a-tcp-proxy) on a
-listener reachable only from trusted proxies.
+the proxy, not the real client. By default, `trustedProxies` is empty and
+Brolly ignores `Forwarded` and `X-Forwarded-For`. To preserve separate DNS
+rate limits, client groups and query logs, explicitly trust the controlled proxy addresses:
+
+```yaml
+trustedProxies:
+  - 192.0.2.10
+  - 2001:db8:1::10/128
+```
+
+List only networks controlled by your proxies, never arbitrary client networks.
+The edge proxy must strip incoming forwarding headers and overwrite them with
+the connection address. Brolly reads all repeated fields and walks the chain
+from right to left until the first untrusted hop. Malformed chains or disagreement
+between the complete `Forwarded` and `X-Forwarded-For` chains use the connection IP.
+This applies to DNS queries through DoH and the management query API. Management
+authentication, trusted-peer exemptions and login budgets still use the original
+connection; HTTP forwarding trust grants no management access.
 
 !!! example "nginx"
 
     ```nginx
     location /dns-query {
         proxy_pass http://brolly-backend:8080/dns-query;
+        proxy_set_header Forwarded "";
+        proxy_set_header X-Forwarded-For $remote_addr;
     }
     ```
 
@@ -103,7 +116,7 @@ listener reachable only from trusted proxies.
             servers:
               - url: "http://brolly-backend:8080"
       middlewares: {}
-      # All clients use the proxy's IP unless PROXY protocol is configured.
+      # Configure trustedProxies for the controlled Traefik address.
     ```
 
 ## Running DoT/DoH behind a TCP proxy

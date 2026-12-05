@@ -66,7 +66,9 @@ func (s *Server) createOpenAPIInterfaceImpl() (impl api.StrictServerInterface, e
 		statsProvider = nil
 	}
 
-	return api.NewOpenAPIInterfaceImpl(bControl, s, refresher, cacheControl, statsProvider), nil
+	return api.NewOpenAPIInterfaceImpl(
+		bControl, s, refresher, cacheControl, statsProvider, s.cfg.ParsedTrustedProxies()...,
+	), nil
 }
 
 // cacheEntryCount reports the current size of the in-memory result cache
@@ -200,7 +202,7 @@ func (s *Server) processDohMessage(rawMsg []byte, rw http.ResponseWriter, httpRe
 		return
 	}
 
-	ctx, dnsReq, err := newRequestFromHTTP(httpReq.Context(), httpReq, msg)
+	ctx, dnsReq, err := newRequestFromHTTP(httpReq.Context(), httpReq, msg, s.cfg.ParsedTrustedProxies()...)
 	if err != nil {
 		http.Error(rw, err.Error(), http.StatusBadRequest)
 

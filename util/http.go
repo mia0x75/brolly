@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -77,8 +78,63 @@ func DefaultHTTPTransport() *http.Transport {
 	return baseTransport.Clone()
 }
 
-// HTTPClientIP uses the connection address (including configured PROXY protocol), never spoofable HTTP headers.
-func HTTPClientIP(r *http.Request) net.IP {
+// forwardedHop accepts one unambiguous for= address and rejects unsupported quoting.
+func forwardedHop(element string) net.IP {
+	var ip net.IP
+	for param := range strings.SplitSeq(element, ";") {
+		key, value, ok := strings.Cut(strings.TrimSpace(param), "=")
+		if !ok || key == "" || value == "" || strings.ContainsAny(key, "\"\\ \t") {
+			return nil
+		}
+		if len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' {
+			value = value[1 : len(value)-1]
+		}
+		if strings.ContainsAny(value, "\"\\") {
+			return nil
+		}
+		if !strings.EqualFold(key, "for") {
+			continue
+		}
+		if ip != nil {
+			return nil
+		}
+		if ap, err := netip.ParseAddrPort(value); err == nil {
+			value = ap.Addr().String()
+		} else if strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]") {
+			value = value[1 : len(value)-1]
+		}
+		ip = net.ParseIP(value)
+		if ip == nil {
+			return nil
+		}
+	}
+
+	return ip
+}
+
+func forwardingChain(values []string, forwarded bool) []net.IP {
+	var chain []net.IP
+	for _, line := range values {
+		for item := range strings.SplitSeq(line, ",") {
+			item = strings.TrimSpace(item)
+			var ip net.IP
+			if forwarded {
+				ip = forwardedHop(item)
+			} else {
+				ip = net.ParseIP(item)
+			}
+			if ip == nil {
+				return nil
+			}
+			chain = append(chain, ip)
+		}
+	}
+
+	return chain
+}
+
+// HTTPClientIP follows forwarding headers only through explicitly trusted proxy networks.
+func HTTPClientIP(r *http.Request, trusted ...*net.IPNet) net.IP {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
@@ -88,5 +144,30 @@ func HTTPClientIP(r *http.Request) net.IP {
 		return nil
 	}
 	// Address bytes omit the zone while To16 preserves the existing IPv4 representation.
-	return net.IP(addr.AsSlice()).To16()
+	peer := net.IP(addr.AsSlice()).To16()
+	isTrusted := func(ip net.IP) bool {
+		return slices.ContainsFunc(trusted, func(n *net.IPNet) bool { return n != nil && n.Contains(ip) })
+	}
+	if !isTrusted(peer) {
+		return peer
+	}
+	var chain []net.IP
+	for _, name := range []string{"Forwarded", "X-Forwarded-For"} {
+		if values := r.Header.Values(name); len(values) > 0 {
+			hops := forwardingChain(values, name == "Forwarded")
+			if hops == nil || (chain != nil && !slices.EqualFunc(chain, hops, net.IP.Equal)) {
+				return peer
+			}
+			chain = hops
+		}
+	}
+	ip := peer
+	for _, hop := range slices.Backward(chain) {
+		ip = hop
+		if !isTrusted(ip) {
+			break
+		}
+	}
+
+	return ip
 }

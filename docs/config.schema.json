@@ -1075,6 +1075,13 @@
       "type": "object",
       "description": "Listen addresses for DNS, HTTPS management, HTTP/HTTPS DoH, and DoT."
     },
+    "trustedProxies": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array",
+      "description": "IPs or CIDRs of HTTP proxies trusted to report the original DNS client address."
+    },
     "auth": {
       "properties": {
         "username": {
