@@ -46,12 +46,12 @@ func TestQueryLogsPageCancellation(t *testing.T) {
 	// rather than while waiting for a connection or before the query starts.
 	_, err = raw.ExecContext(t.Context(), `CREATE TEMP VIEW query_logs AS
 WITH RECURSIVE numbers(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM numbers WHERE n < 100000000)
-SELECT n AS id, 0 AS timestamp, '' AS client_ip, '' AS client_name,
-cancel_scan() AS domain, 'A' AS query_type, 'RESOLVED' AS response_type,
+SELECT n+length(cancel_scan()) AS id, 0 AS timestamp, 0 AS client_id, 0 AS domain_id,
+1 AS query_type_code, '' AS query_type, 1 AS response_type_code, '' AS response_type,
 '' AS reason, 0 AS duration_ms FROM numbers`)
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
-	page, err = GetQueryLogsPage(ctx, "", 10, "missing.test", "", "", "")
+	page, err = GetQueryLogsPage(ctx, "", 10, "", "", "", "")
 	require.True(t, started)
 	require.ErrorIs(t, err, context.Canceled)
 	require.Nil(t, page)
@@ -86,8 +86,8 @@ func TestQueryLogsPagePreservesInt64(t *testing.T) {
 	ids := []int64{1<<31 + 1, 1<<53 + 1, math.MaxInt64}
 	for _, id := range ids {
 		_, err := conn.ExecContext(t.Context(), `
-INSERT INTO query_logs (id, timestamp, client_ip, client_name, domain, query_type, response_type, reason, duration_ms)
-VALUES (?, 0, '', '', 'large-id.test', 'A', 'RESOLVED', '', 0)`, id)
+INSERT INTO query_logs (id, timestamp, client_id, domain_id, query_type_code, response_type_code, reason, duration_ms)
+VALUES (?, 0, 0, 0, 1, 1, '', 0)`, id)
 		require.NoError(t, err)
 	}
 	cursor := ""

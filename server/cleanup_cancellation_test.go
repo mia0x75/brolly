@@ -120,7 +120,7 @@ func TestHistoryCleanupReportsPartialProgress(t *testing.T) {
 	require.NoError(t, err)
 	defer conn.Close()
 	_, err = conn.ExecContext(t.Context(), `CREATE TRIGGER fail_rollups BEFORE INSERT ON metrics
-WHEN NEW.dimension = 'meta' BEGIN SELECT RAISE(ABORT, 'maintenance unavailable'); END`)
+WHEN NEW.kind_id IN (SELECT id FROM kinds WHERE dimension='meta') BEGIN SELECT RAISE(ABORT, 'maintenance unavailable'); END`)
 	require.NoError(t, err)
 	dashboardCache.mu.Lock()
 	generation := dashboardCache.generation

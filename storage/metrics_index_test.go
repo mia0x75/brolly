@@ -20,37 +20,34 @@ func TestMetricSeriesEntityIndex(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, conn.Close()) })
 			if upgrade {
-				for _, statement := range schemaStatements {
-					if strings.Contains(statement, "idx_metrics_entity") {
-						continue
-					}
-					_, err = conn.ExecContext(t.Context(), statement)
-					require.NoError(t, err)
-				}
+				_, err = conn.ExecContext(t.Context(), legacyLogSchema+legacyMetricSchema)
+				require.NoError(t, err)
 				_, err = conn.ExecContext(t.Context(), "PRAGMA user_version = 2")
 				require.NoError(t, err)
-			} else {
-				require.NoError(t, ensureSchema(conn))
 			}
-			_, err = conn.ExecContext(t.Context(), `INSERT INTO metrics
-				(granularity, dimension, bucket_start, entity, total) VALUES
-				('hour', 'client', 100, 'client-a', 1),
-				('hour', 'client', 200, 'client-a', 2),
-				('hour', 'client', 300, 'client-a', 3),
-				('hour', 'client', 100, 'client-b', 9),
-				('minute', 'client', 100, 'client-a', 8),
-				('hour', 'domain', 100, 'client-a', 7)`)
+			require.NoError(t, ensureSchema(conn))
+			tx, err := conn.BeginTx(t.Context(), nil)
 			require.NoError(t, err)
+			defer func() { _ = tx.Rollback() }()
+			require.NoError(t, UpsertMetrics(Batch{tx: tx}, []MetricInput{
+				{Granularity: "hour", Dimension: "client", BucketStart: 100, Entity: "client-b", Delta: MetricsDelta{Total: 9}},
+				{Granularity: "hour", Dimension: "client", BucketStart: 100, Entity: "client-a", Delta: MetricsDelta{Total: 1}},
+				{Granularity: "hour", Dimension: "client", BucketStart: 200, Entity: "client-a", Delta: MetricsDelta{Total: 2}},
+				{Granularity: "hour", Dimension: "client", BucketStart: 300, Entity: "client-a", Delta: MetricsDelta{Total: 3}},
+				{Granularity: "minute", Dimension: "client", BucketStart: 100, Entity: "client-a", Delta: MetricsDelta{Total: 8}},
+				{Granularity: "hour", Dimension: "domain", BucketStart: 100, Entity: "client-a", Delta: MetricsDelta{Total: 7}},
+			}))
+			require.NoError(t, tx.Commit())
 			require.NoError(t, ensureSchema(conn))
 			for _, entity := range []string{"client-a", ""} {
 				query, args := metricSeriesQuery(DimensionClient, GranularityHour, entity, 100, 200)
 				plan := metricSeriesPlan(t, conn, query, args)
 				if entity != "" {
-					require.Contains(t, plan, "entity=? AND bucket_start>?")
+					require.Contains(t, plan, "entity_id=? AND bucket_start>?")
+					require.NotContains(t, plan, "TEMP B-TREE")
 				} else {
 					require.Contains(t, plan, "USING PRIMARY KEY")
 				}
-				require.NotContains(t, plan, "TEMP B-TREE")
 				rows, err := conn.QueryContext(t.Context(), query, args...)
 				require.NoError(t, err)
 				result, err := scanMetricRows(rows)
@@ -69,7 +66,7 @@ func TestMetricSeriesEntityIndex(t *testing.T) {
 			}
 			var version int
 			require.NoError(t, conn.QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&version))
-			require.Equal(t, 3, version)
+			require.Equal(t, 4, version)
 		})
 	}
 }

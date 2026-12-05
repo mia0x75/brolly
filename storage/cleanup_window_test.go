@@ -58,14 +58,14 @@ func TestCleanupDeletesRawHistoryWhenRollupMaintenanceFails(t *testing.T) {
 	conn, err := getDB()
 	require.NoError(t, err)
 	_, err = conn.ExecContext(t.Context(), `CREATE TRIGGER fail_cleanup_rollup BEFORE INSERT ON metrics
-WHEN NEW.dimension = 'meta' BEGIN SELECT RAISE(ABORT, 'rollup unavailable'); END`)
+WHEN NEW.kind_id IN (SELECT id FROM kinds WHERE dimension='meta') BEGIN SELECT RAISE(ABORT, 'rollup unavailable'); END`)
 	require.NoError(t, err)
 	require.NoError(t, BatchInsertQueryLogs([]*QueryLogEntry{
 		{Timestamp: now.AddDate(0, -2, 0).UnixMilli(), Domain: "expired.test"},
 		{Timestamp: now.UnixMilli(), Domain: "recent.test"},
 		{Timestamp: now.UnixMilli(), Domain: "canary.test"},
 	}))
-	_, err = conn.ExecContext(t.Context(), "DELETE FROM query_logs WHERE domain = ?", "canary.test")
+	_, err = conn.ExecContext(t.Context(), "DELETE FROM query_logs WHERE domain_id = (SELECT id FROM entities WHERE value = ?)", "canary.test")
 	require.NoError(t, err)
 
 	result, err := CleanUpContext(t.Context(), 1)
@@ -112,7 +112,7 @@ func TestCleanupReportsCommittedRawDeletesWhenMetricCleanupFails(t *testing.T) {
 	conn, err := getDB()
 	require.NoError(t, err)
 	_, err = conn.ExecContext(t.Context(), `CREATE TRIGGER fail_metric_cleanup BEFORE DELETE ON metrics
-WHEN OLD.granularity = 'minute' AND OLD.dimension = 'domain'
+WHEN OLD.kind_id = (SELECT id FROM kinds WHERE granularity = 'minute' AND dimension = 'domain')
 BEGIN SELECT RAISE(ABORT, 'metric cleanup unavailable'); END`)
 	require.NoError(t, err)
 

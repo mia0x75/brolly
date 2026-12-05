@@ -58,10 +58,17 @@ type CleanupResult struct {
 	MetricsDeleted   int
 }
 
+// Keep bounded statements below SQLite's conservative 999-parameter limit.
+const writeBatchSize = 64
+
+const queryLogColumns = 9
+
+const queryLogValues = `(?, ?, ?, ?, ?, ?, ?, ?, ?)`
+
 const insertQueryLogSQL = `
-INSERT INTO query_logs (timestamp, client_ip, client_name, domain, query_type,
-                        response_type, reason, duration_ms)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+INSERT INTO query_logs (timestamp, client_id, domain_id, query_type_code, query_type,
+                        response_type_code, response_type, reason, duration_ms)
+VALUES ` + queryLogValues
 
 // BatchInsertQueryLogs bulk-inserts all provided entries into the query_logs
 // table. When a batch is provided the insert is staged into it and not
@@ -77,20 +84,33 @@ func BatchInsertQueryLogsContext(ctx context.Context, entries []*QueryLogEntry, 
 		return nil
 	}
 
-	insert := func(tx *sql.Tx) error {
-		stmt, err := tx.PrepareContext(ctx, insertQueryLogSQL)
-		if err != nil {
-			return fmt.Errorf("can't prepare %s insert: %w", TableQueryLogs, err)
-		}
-
-		defer stmt.Close()
-
+	insert := func(batch Batch) error {
+		tx, refs := batch.tx, batch.references()
+		clients := make([]referenceKey, 0, len(entries))
+		domains := make([]referenceKey, 0, len(entries))
 		for _, entry := range entries {
-			_, err := stmt.ExecContext(
-				ctx,
-				entry.Timestamp, entry.ClientIP, entry.ClientName, entry.Domain,
-				entry.QueryType, entry.ResponseType, entry.Reason, entry.DurationMs,
-			)
+			clients = append(clients, referenceKey{entry.ClientIP, entry.ClientName})
+			domains = append(domains, referenceKey{first: entry.Domain})
+		}
+		if err := resolveReferences(ctx, tx, clientTable, clients, refs.clients); err != nil {
+			return err
+		}
+		if err := resolveReferences(ctx, tx, entityTable, domains, refs.entities); err != nil {
+			return err
+		}
+		for start := 0; start < len(entries); start += writeBatchSize {
+			chunk := entries[start:min(start+writeBatchSize, len(entries))]
+			args := make([]any, 0, len(chunk)*queryLogColumns)
+			for _, entry := range chunk {
+				qcode, rcode := queryTypeCode(entry.QueryType), responseTypeCode(entry.ResponseType)
+				args = append(args, entry.Timestamp, refs.clients[referenceKey{entry.ClientIP, entry.ClientName}],
+					refs.entities[referenceKey{first: entry.Domain}],
+					qcode, typeFallback(qcode, entry.QueryType), rcode, typeFallback(rcode, entry.ResponseType),
+					entry.Reason, entry.DurationMs)
+			}
+			values := strings.TrimSuffix(strings.Repeat(queryLogValues+",", len(chunk)), ",")
+			query := strings.Replace(insertQueryLogSQL, queryLogValues, values, 1)
+			_, err := tx.ExecContext(ctx, query, args...)
 			if err != nil {
 				return fmt.Errorf("can't insert into %s: %w", TableQueryLogs, err)
 			}
@@ -100,10 +120,19 @@ func BatchInsertQueryLogsContext(ctx context.Context, entries []*QueryLogEntry, 
 	}
 
 	if len(batchs) > 0 && batchs[0].tx != nil {
-		return insert(batchs[0].tx)
+		return insert(batchs[0])
 	}
 
-	return withTxContext(ctx, insert)
+	batch, err := NewBatchContext(ctx)
+	if err != nil {
+		return err
+	}
+	defer RollbackBatch(batch)
+	if err := insert(batch); err != nil {
+		return err
+	}
+
+	return CommitBatch(batch)
 }
 
 // queryLogFilter holds the optional filters for GetQueryLogsPage.
@@ -123,8 +152,10 @@ func queryLogsPageQuery(cursor string, limit int, filter queryLogFilter) (string
 	)
 
 	builder.WriteString(`
-SELECT id, timestamp, client_ip, client_name, domain, query_type, response_type, reason, duration_ms
-FROM query_logs
+SELECT l.id, timestamp, c.ip, c.name, d.value, query_type_code, query_type,
+       response_type_code, response_type, reason, duration_ms
+FROM (SELECT id, timestamp, client_id, domain_id, query_type_code, query_type,
+             response_type_code, response_type, reason, duration_ms FROM query_logs l
 WHERE 1 = 1`)
 
 	if cursor != "" {
@@ -133,33 +164,39 @@ WHERE 1 = 1`)
 			return "", nil, err
 		}
 
-		builder.WriteString(" AND id < ?")
+		builder.WriteString(" AND l.id < ?")
 		args = append(args, pivotID)
 	}
 
 	if filter.search != "" {
-		builder.WriteString(` AND domain LIKE ? ESCAPE '\'`)
+		builder.WriteString(` AND domain_id IN (SELECT id FROM entities WHERE value LIKE ? ESCAPE '\')`)
 		args = append(args, likePattern(filter.search))
 	}
 
 	if filter.responseType != "" {
-		builder.WriteString(" AND response_type = ?")
-		args = append(args, filter.responseType)
+		builder.WriteString(" AND response_type_code = ? AND response_type = ?")
+		code := responseTypeCode(filter.responseType)
+		args = append(args, code, typeFallback(code, filter.responseType))
 	}
 
 	if filter.client != "" {
-		builder.WriteString(` AND (client_ip LIKE ? ESCAPE '\' OR client_name LIKE ? ESCAPE '\')`)
+		builder.WriteString(` AND client_id IN
+  (SELECT id FROM clients WHERE ip LIKE ? ESCAPE '\' OR name LIKE ? ESCAPE '\')`)
 		pattern := likePattern(filter.client)
 		args = append(args, pattern, pattern)
 	}
 
 	if filter.questionType != "" {
-		builder.WriteString(" AND query_type = ?")
-		args = append(args, filter.questionType)
+		builder.WriteString(" AND query_type_code = ? AND query_type = ?")
+		code := queryTypeCode(filter.questionType)
+		args = append(args, code, typeFallback(code, filter.questionType))
 	}
 
-	builder.WriteString(" ORDER BY id DESC LIMIT ?")
+	builder.WriteString(" ORDER BY l.id DESC LIMIT ?")
 	args = append(args, limit+1)
+	// Apply the page bound before decoding immutable dictionary references.
+	builder.WriteString(`) l JOIN clients c ON c.id=l.client_id
+JOIN entities d ON d.id=l.domain_id ORDER BY l.id DESC`)
 
 	return builder.String(), args, nil
 }
@@ -224,18 +261,21 @@ func scanQueryLogRows(rows *sql.Rows) ([]*QueryLogReadEntry, error) {
 
 	for rows.Next() {
 		var (
-			entry      QueryLogReadEntry
-			durationMs int64
+			entry        QueryLogReadEntry
+			durationMs   int64
+			qcode, rcode int
 		)
 
 		err := rows.Scan(
 			&entry.ID, &entry.Timestamp, &entry.ClientIP, &entry.ClientName, &entry.Domain,
-			&entry.QueryType, &entry.ResponseType, &entry.Reason, &durationMs,
+			&qcode, &entry.QueryType, &rcode, &entry.ResponseType, &entry.Reason, &durationMs,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("can't read %s: %w", TableQueryLogs, err)
 		}
 
+		entry.QueryType = queryTypeName(qcode, entry.QueryType)
+		entry.ResponseType = responseTypeName(rcode, entry.ResponseType)
 		entry.DurationMs = uint16(min(durationMs, int64(^uint16(0)))) //nolint:gosec // clamped above
 
 		collected = append(collected, &entry)
@@ -294,6 +334,9 @@ func cleanUpContext(ctx context.Context, months int, now time.Time) (CleanupResu
 		return result, err
 	}
 	result.MetricsDeleted, err = cleanupMetrics(ctx, cutoff, now)
+	if err == nil {
+		err = cleanupReferences(ctx)
+	}
 
 	return result, err
 }
@@ -417,8 +460,7 @@ func cleanupMetrics(ctx context.Context, cutoff, now time.Time) (int, error) {
 
 	total := 0
 
-	// Delete one dimension at a time so every statement is a contiguous
-	// primary-key range scan (granularity, dimension, bucket_start).
+	// Resolve each granularity/dimension pair to one contiguous (kind_id, bucket_start) range.
 	for _, granularity := range []string{GranularityMinute, GranularityHour} {
 		for _, dimension := range cleanupDimensions {
 			deleted, err := cleanupMetricBuckets(ctx, granularity, dimension, cutoffSec, now)
@@ -458,7 +500,7 @@ var cleanupDimensions = []string{
 
 type metricCleanupCursor struct {
 	bucket int64
-	entity string
+	entity int64
 }
 
 func cleanupMetricBuckets(
@@ -471,7 +513,8 @@ func cleanupMetricBuckets(
 	// Bound the work even if a writer keeps adding expired metric keys ahead of the cursor.
 	var remaining int
 	err = conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM metrics
-WHERE granularity = ? AND dimension = ? AND bucket_start < ?`, granularity, dimension, cutoff).Scan(&remaining)
+WHERE kind_id = (SELECT id FROM kinds WHERE granularity = ? AND dimension = ?) AND bucket_start < ?`,
+		granularity, dimension, cutoff).Scan(&remaining)
 	if err != nil {
 		return 0, fmt.Errorf("can't snapshot expired %s metrics: %w", granularity, err)
 	}
@@ -511,14 +554,16 @@ func deleteMetricBuckets(
 	ctx context.Context, tx *sql.Tx, granularity, dimension string, cutoff int64, limit int, cursor *metricCleanupCursor,
 ) (int, error) {
 	var next metricCleanupCursor
-	err := tx.QueryRowContext(ctx, `SELECT bucket_start, entity FROM metrics
-WHERE granularity = ? AND dimension = ? AND bucket_start < ? AND (bucket_start, entity) >= (?, ?)
-ORDER BY bucket_start, entity LIMIT 1 OFFSET ?`,
+	err := tx.QueryRowContext(ctx, `SELECT bucket_start, entity_id FROM metrics
+WHERE kind_id = (SELECT id FROM kinds WHERE granularity = ? AND dimension = ?)
+  AND bucket_start < ? AND (bucket_start, entity_id) >= (?, ?)
+ORDER BY bucket_start, entity_id LIMIT 1 OFFSET ?`,
 		granularity, dimension, cutoff, cursor.bucket, cursor.entity, limit-1).Scan(&next.bucket, &next.entity)
 	if errors.Is(err, sql.ErrNoRows) {
-		err = tx.QueryRowContext(ctx, `SELECT bucket_start, entity FROM metrics
-WHERE granularity = ? AND dimension = ? AND bucket_start < ? AND (bucket_start, entity) >= (?, ?)
-ORDER BY bucket_start DESC, entity DESC LIMIT 1`,
+		err = tx.QueryRowContext(ctx, `SELECT bucket_start, entity_id FROM metrics
+WHERE kind_id = (SELECT id FROM kinds WHERE granularity = ? AND dimension = ?)
+  AND bucket_start < ? AND (bucket_start, entity_id) >= (?, ?)
+ORDER BY bucket_start DESC, entity_id DESC LIMIT 1`,
 			granularity, dimension, cutoff, cursor.bucket, cursor.entity).Scan(&next.bucket, &next.entity)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
@@ -528,7 +573,8 @@ ORDER BY bucket_start DESC, entity DESC LIMIT 1`,
 		return 0, fmt.Errorf("can't read %s cleanup boundary: %w", granularity, err)
 	}
 	result, err := tx.ExecContext(ctx, `DELETE FROM metrics
-WHERE granularity = ? AND dimension = ? AND (bucket_start, entity) >= (?, ?) AND (bucket_start, entity) <= (?, ?)`,
+WHERE kind_id = (SELECT id FROM kinds WHERE granularity = ? AND dimension = ?)
+  AND (bucket_start, entity_id) >= (?, ?) AND (bucket_start, entity_id) <= (?, ?)`,
 		granularity, dimension, cursor.bucket, cursor.entity, next.bucket, next.entity)
 	if err != nil {
 		return 0, fmt.Errorf("can't delete expired %s metrics: %w", granularity, err)

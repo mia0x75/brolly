@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"testing"
 
@@ -26,9 +27,10 @@ func TestEntitySuggestions(t *testing.T) {
 		{"10.0.0.5", "", 1, 2},
 		{"10.0.0.6", "MÜNCHEN", 1, 3},
 	} {
-		_, err := conn.ExecContext(t.Context(), `
-INSERT INTO metrics (granularity, dimension, bucket_start, entity, entity_label, total)
-VALUES ('day', 'client', ?, ?, ?, ?)`, row.bucket, row.entity, row.label, row.total)
+		err := withTxContext(t.Context(), func(tx *sql.Tx) error {
+			return UpsertMetrics(Batch{tx: tx}, []MetricInput{{Granularity: GranularityDay, Dimension: DimensionClient,
+				BucketStart: row.bucket, Entity: row.entity, EntityLabel: row.label, Delta: MetricsDelta{Total: uint64(row.total)}}})
+		})
 		require.NoError(t, err)
 	}
 

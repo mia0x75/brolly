@@ -132,17 +132,23 @@ func windowRollupsCurrent(ctx context.Context, now time.Time, requireComplete bo
 // rebuildRollupSQL folds the day buckets of the current window into one row per
 // domain and client. bucket_start is 0 for every rollup row.
 const rebuildRollupSQL = `
-INSERT INTO metrics (granularity, dimension, bucket_start, entity, entity_label,
+WITH target(granularity,updated_at,start,end) AS (VALUES(?,?,?,?)), day AS (
+  SELECT k.dimension,m.entity_id,MAX(l.value) AS label,
+         SUM(total) AS total,SUM(blocked) AS blocked,SUM(cached) AS cached,SUM(forwarded) AS forwarded,
+         SUM(filtered) AS filtered,SUM(local) AS local,SUM(other) AS other,SUM(dropped) AS dropped,
+         SUM(errors) AS errors,SUM(total_latency_ms) AS total_latency_ms
+  FROM metrics m JOIN kinds k ON k.id=m.kind_id JOIN entities l ON l.id=m.entity_label_id
+  WHERE k.granularity='day' AND k.dimension IN ('domain','client')
+    AND bucket_start >= (SELECT start FROM target) AND bucket_start <= (SELECT end FROM target)
+  GROUP BY k.dimension,m.entity_id
+)
+INSERT INTO metrics (kind_id, bucket_start, entity_id, entity_label_id,
                      total, blocked, cached, forwarded, filtered, local, other,
                      dropped, errors, total_latency_ms, updated_at)
-SELECT ?, dimension, 0, entity, MAX(entity_label),
-       SUM(total), SUM(blocked), SUM(cached), SUM(forwarded), SUM(filtered),
-       SUM(local), SUM(other), SUM(dropped), SUM(errors), SUM(total_latency_ms), ?
-FROM metrics
-WHERE granularity = 'day'
-  AND dimension IN ('domain', 'client')
-  AND bucket_start >= ? AND bucket_start <= ?
-GROUP BY dimension, entity`
+SELECT k.id,0,d.entity_id,l.id,d.total,d.blocked,d.cached,d.forwarded,d.filtered,
+       d.local,d.other,d.dropped,d.errors,d.total_latency_ms,(SELECT updated_at FROM target)
+FROM day d JOIN kinds k ON k.granularity=(SELECT granularity FROM target) AND k.dimension=d.dimension
+JOIN entities l ON l.value=d.label`
 
 // Timestamp ranges avoid advancing through local midnights that may not exist during DST changes.
 const subtractRollupSQL = `
@@ -159,23 +165,24 @@ SET total            = MAX(w.total - d.total, 0),
     total_latency_ms = MAX(w.total_latency_ms - d.total_latency_ms, 0),
     updated_at       = ?
 FROM (
-	SELECT entity,
+	SELECT entity_id,
 	       SUM(total) AS total, SUM(blocked) AS blocked, SUM(cached) AS cached,
 	       SUM(forwarded) AS forwarded, SUM(filtered) AS filtered, SUM(local) AS local,
 	       SUM(other) AS other, SUM(dropped) AS dropped, SUM(errors) AS errors,
 	       SUM(total_latency_ms) AS total_latency_ms
 	FROM metrics
-	WHERE granularity = 'day' AND dimension = ?
-	  AND bucket_start >= ? AND bucket_start < ? AND entity <> ''
-	GROUP BY entity
+	WHERE kind_id = (SELECT id FROM kinds WHERE granularity = 'day' AND dimension = ?)
+	  AND bucket_start >= ? AND bucket_start < ? AND entity_id <> 0
+	GROUP BY entity_id
 ) AS d
-WHERE w.granularity = ? AND w.dimension = ? AND w.bucket_start = 0 AND w.entity = d.entity`
+WHERE w.kind_id = (SELECT id FROM kinds WHERE granularity = ? AND dimension = ?)
+  AND w.bucket_start = 0 AND w.entity_id = d.entity_id`
 
 // deleteZeroRollupSQL drops rollup rows that no longer carry any counter, so
 // entities that left the window do not linger.
 const deleteZeroRollupSQL = `
 DELETE FROM metrics
-WHERE granularity = ?
+WHERE kind_id IN (SELECT id FROM kinds WHERE granularity = ?)
   AND total = 0 AND blocked = 0 AND cached = 0 AND forwarded = 0 AND filtered = 0
   AND local = 0 AND other = 0 AND dropped = 0 AND errors = 0 AND total_latency_ms = 0`
 
@@ -214,7 +221,8 @@ func maintainWindowRollups(ctx context.Context, now time.Time) error {
 			return nil
 		}
 		// Commit invalidation first so interrupted maintenance is rebuilt after a restart.
-		_, err = tx.ExecContext(ctx, `UPDATE metrics SET other = 0 WHERE granularity = ? AND dimension = ?`,
+		_, err = tx.ExecContext(ctx, `UPDATE metrics SET other = 0
+WHERE kind_id = (SELECT id FROM kinds WHERE granularity = ? AND dimension = ?)`,
 			granularityWindowState, dimensionMeta)
 		if err != nil {
 			return fmt.Errorf("can't invalidate window rollups: %w", err)
@@ -300,7 +308,8 @@ func (p *rollupPlan) apply(ctx context.Context, tx *sql.Tx, now time.Time) error
 		}
 		// Keep the furthest covered day so a rollback cannot permanently exclude its data.
 		if _, err := tx.ExecContext(ctx, `UPDATE metrics SET blocked = ?, cached = ?, other = 1
-WHERE granularity = ? AND dimension = ? AND entity = ?`, DayBucket(now), max(DayBucket(now), p.ends[i]),
+WHERE kind_id = (SELECT id FROM kinds WHERE granularity = ? AND dimension = ?)
+  AND entity_id = (SELECT id FROM entities WHERE value = ?)`, DayBucket(now), max(DayBucket(now), p.ends[i]),
 			granularityWindowState, dimensionMeta, spec.Granularity); err != nil {
 			return fmt.Errorf("can't store %s coverage: %w", spec.Granularity, err)
 		}
@@ -331,7 +340,8 @@ func readWindowStateContext(ctx context.Context, q rowQuerier, granularity strin
 
 	err := q.QueryRowContext(ctx, `
 SELECT total, blocked, cached, other FROM metrics
-WHERE granularity = ? AND dimension = ? AND bucket_start = 0 AND entity = ?`,
+WHERE kind_id = (SELECT id FROM kinds WHERE granularity = ? AND dimension = ?)
+  AND bucket_start = 0 AND entity_id = (SELECT id FROM entities WHERE value = ?)`,
 		granularityWindowState, dimensionMeta, granularity).Scan(&state.start, &state.end, &state.latest, &state.complete)
 	if errors.Is(err, sql.ErrNoRows) {
 		return state, false, nil
@@ -359,7 +369,8 @@ func invalidateIncompleteWindowRollups(ctx context.Context, tx *sql.Tx, inputs m
 		}
 		// Source buckets and their invalidation must commit or roll back together.
 		if _, err := tx.ExecContext(ctx, `UPDATE metrics SET other = 0, cached = ?
-WHERE granularity = ? AND dimension = ? AND bucket_start = 0 AND entity = ?`,
+WHERE kind_id = (SELECT id FROM kinds WHERE granularity = ? AND dimension = ?)
+  AND bucket_start = 0 AND entity_id = (SELECT id FROM entities WHERE value = ?)`,
 			latest, granularityWindowState, dimensionMeta, spec.Granularity); err != nil {
 			return fmt.Errorf("can't invalidate %s coverage: %w", spec.Granularity, err)
 		}
@@ -438,11 +449,18 @@ func writeWindowStartTx(ctx context.Context, tx *sql.Tx, granularity string, sta
 // watermark was lost.
 func rebuildWindowRollup(ctx context.Context, tx *sql.Tx, spec WindowSpec, start, end int64) error {
 	_, err := tx.ExecContext(ctx,
-		`DELETE FROM metrics WHERE granularity = ?`, spec.Granularity)
+		`DELETE FROM metrics WHERE kind_id IN (SELECT id FROM kinds WHERE granularity = ?)`, spec.Granularity)
 	if err != nil {
 		return fmt.Errorf("can't clear %s metrics: %w", spec.Granularity, err)
 	}
 
+	refs := newReferences()
+	if err := refs.resolveMetrics(ctx, tx, []MetricInput{
+		{Granularity: spec.Granularity, Dimension: DimensionDomain},
+		{Granularity: spec.Granularity, Dimension: DimensionClient},
+	}); err != nil {
+		return err
+	}
 	_, err = tx.ExecContext(ctx, rebuildRollupSQL,
 		spec.Granularity, updatedAt(), start, end)
 	if err != nil {

@@ -125,7 +125,7 @@ func testDashboardFailedMaintenance(t *testing.T, dbPath string) {
 	require.NoError(t, err)
 	defer conn.Close()
 	_, err = conn.ExecContext(t.Context(), `CREATE TRIGGER fail_rollup_maintenance BEFORE INSERT ON metrics
-WHEN NEW.dimension = 'meta' BEGIN SELECT RAISE(ABORT, 'maintenance failed'); END`)
+WHEN NEW.kind_id IN (SELECT id FROM kinds WHERE dimension='meta') BEGIN SELECT RAISE(ABORT, 'maintenance failed'); END`)
 	require.NoError(t, err)
 	defer func() {
 		_, err := conn.ExecContext(t.Context(), `DROP TRIGGER fail_rollup_maintenance`)

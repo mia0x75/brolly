@@ -49,11 +49,11 @@ const (
 // evaluates the whole statement inside the surrounding transaction, so the
 // previous read-modify-write round trip disappears.
 const upsertMetricSQL = `
-INSERT INTO metrics (granularity, dimension, bucket_start, entity, entity_label,
+INSERT INTO metrics (kind_id, bucket_start, entity_id, entity_label_id,
                      total, blocked, cached, forwarded, filtered, local, other,
                      dropped, errors, total_latency_ms, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT (granularity, dimension, bucket_start, entity) DO UPDATE SET
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (kind_id, bucket_start, entity_id) DO UPDATE SET
 	total            = total + excluded.total,
 	blocked          = blocked + excluded.blocked,
 	cached           = cached + excluded.cached,
@@ -64,19 +64,19 @@ ON CONFLICT (granularity, dimension, bucket_start, entity) DO UPDATE SET
 	dropped          = dropped + excluded.dropped,
 	errors           = errors + excluded.errors,
 	total_latency_ms = total_latency_ms + excluded.total_latency_ms,
-	entity_label     = CASE WHEN excluded.entity_label <> '' THEN excluded.entity_label
-	                        ELSE entity_label END,
+	entity_label_id  = CASE WHEN excluded.entity_label_id <> 0 THEN excluded.entity_label_id
+	                        ELSE entity_label_id END,
 	updated_at       = excluded.updated_at`
 
 // putMetricSQL writes a row with absolute values. Rollup rebuilds and fixtures
 // use it instead of the delta upsert.
 const putMetricSQL = `
-INSERT INTO metrics (granularity, dimension, bucket_start, entity, entity_label,
+INSERT INTO metrics (kind_id, bucket_start, entity_id, entity_label_id,
                      total, blocked, cached, forwarded, filtered, local, other,
                      dropped, errors, total_latency_ms, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT (granularity, dimension, bucket_start, entity) DO UPDATE SET
-	entity_label     = excluded.entity_label,
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (kind_id, bucket_start, entity_id) DO UPDATE SET
+	entity_label_id  = excluded.entity_label_id,
 	total            = excluded.total,
 	blocked          = excluded.blocked,
 	cached           = excluded.cached,
@@ -271,6 +271,10 @@ func UpsertMetricsContext(ctx context.Context, batch Batch, inputs []MetricInput
 	if err != nil {
 		return err
 	}
+	refs := batch.references()
+	if err := refs.resolveMetrics(ctx, batch.tx, inputs); err != nil {
+		return err
+	}
 
 	stmt, err := batch.tx.PrepareContext(ctx, upsertMetricSQL)
 	if err != nil {
@@ -286,7 +290,8 @@ func UpsertMetricsContext(ctx context.Context, batch Batch, inputs []MetricInput
 
 		_, err := stmt.ExecContext(
 			ctx,
-			input.Granularity, input.Dimension, input.BucketStart, input.Entity, input.EntityLabel,
+			refs.kinds[referenceKey{input.Granularity, input.Dimension}], input.BucketStart,
+			refs.entities[referenceKey{first: input.Entity}], refs.entities[referenceKey{first: input.EntityLabel}],
 			input.Delta.Total, input.Delta.Blocked, input.Delta.Cached, input.Delta.Forwarded,
 			input.Delta.Filtered, input.Delta.Local, input.Delta.Other, input.Delta.Dropped,
 			input.Delta.Errors, input.Delta.TotalLatencyMs, now,
@@ -332,19 +337,30 @@ func mergeMetricInputs(inputs []MetricInput) (map[string]*MetricInput, []string,
 	return merged, order, nil
 }
 
-// putMetricRow writes one row with absolute values inside tx.
-func putMetricRow(tx *sql.Tx, row *MetricRow) error {
-	return putMetricRowContext(context.Background(), tx, row)
+func putMetricRowContext(ctx context.Context, tx *sql.Tx, row *MetricRow) error {
+	return putMetricRowsContext(ctx, tx, []*MetricRow{row})
 }
 
-func putMetricRowContext(ctx context.Context, tx *sql.Tx, row *MetricRow) error {
-	_, err := tx.ExecContext(ctx, putMetricSQL,
-		row.Granularity, row.Dimension, row.BucketStart, row.Entity, row.EntityLabel,
-		row.Total, row.Blocked, row.Cached, row.Forwarded, row.Filtered, row.Local,
-		row.Other, row.Dropped, row.Errors, row.TotalLatency, row.UpdatedAt,
-	)
-	if err != nil {
-		return fmt.Errorf("can't write %s metric %s: %w", TableMetrics, row.ID, err)
+func putMetricRowsContext(ctx context.Context, tx *sql.Tx, rows []*MetricRow) error {
+	refs := newReferences()
+	inputs := make([]MetricInput, 0, len(rows))
+	for _, row := range rows {
+		inputs = append(inputs, MetricInput{Granularity: row.Granularity, Dimension: row.Dimension,
+			Entity: row.Entity, EntityLabel: row.EntityLabel})
+	}
+	if err := refs.resolveMetrics(ctx, tx, inputs); err != nil {
+		return err
+	}
+	for _, row := range rows {
+		_, err := tx.ExecContext(ctx, putMetricSQL,
+			refs.kinds[referenceKey{row.Granularity, row.Dimension}], row.BucketStart,
+			refs.entities[referenceKey{first: row.Entity}], refs.entities[referenceKey{first: row.EntityLabel}],
+			row.Total, row.Blocked, row.Cached, row.Forwarded, row.Filtered, row.Local,
+			row.Other, row.Dropped, row.Errors, row.TotalLatency, row.UpdatedAt,
+		)
+		if err != nil {
+			return fmt.Errorf("can't write %s metric %s: %w", TableMetrics, row.ID, err)
+		}
 	}
 
 	return nil
@@ -356,10 +372,13 @@ func metricID(dimension, granularity string, bucketStart int64, entity string) s
 }
 
 const metricSelect = `
-SELECT granularity, dimension, bucket_start, entity, entity_label,
-       total, blocked, cached, forwarded, filtered, local, other, dropped, errors,
-       total_latency_ms, updated_at
-FROM metrics`
+SELECT k.granularity, k.dimension, m.bucket_start, e.value, l.value,
+       m.total, m.blocked, m.cached, m.forwarded, m.filtered, m.local, m.other, m.dropped, m.errors,
+       m.total_latency_ms, m.updated_at
+FROM metrics m`
+
+const metricJoins = ` JOIN kinds k ON k.id=m.kind_id
+JOIN entities e ON e.id=m.entity_id JOIN entities l ON l.id=m.entity_label_id `
 
 // scanMetricRows decodes every row of a metrics query.
 func scanMetricRows(rows *sql.Rows) ([]*MetricRow, error) {
@@ -474,16 +493,22 @@ func metricSeriesQuery(dimension, granularity, entity string, start, end int64) 
 		// Without ANALYZE, SQLite otherwise prefers scanning every entity in the bucket range.
 		builder.WriteString(" INDEXED BY idx_metrics_entity")
 	}
+	builder.WriteString(metricJoins)
 	builder.WriteString(`
-WHERE granularity = ? AND dimension = ? AND bucket_start >= ? AND bucket_start <= ?`)
+WHERE m.kind_id = (SELECT id FROM kinds WHERE granularity = ? AND dimension = ?)
+  AND bucket_start >= ? AND bucket_start <= ?`)
 	args = append(args, granularity, dimension, start, end)
 
 	if entity != "" {
-		builder.WriteString(" AND entity = ?")
+		builder.WriteString(" AND m.entity_id = (SELECT id FROM entities WHERE value = ?)")
 		args = append(args, entity)
 	}
 
-	builder.WriteString(" ORDER BY bucket_start, entity")
+	if entity == "" {
+		builder.WriteString(" ORDER BY bucket_start, e.value")
+	} else {
+		builder.WriteString(" ORDER BY bucket_start")
+	}
 
 	return builder.String(), args
 }
@@ -540,14 +565,14 @@ func GetTopEntitiesContext(
 	}
 
 	rows, err := conn.QueryContext(ctx, `
-SELECT entity, MAX(entity_label), SUM(total), SUM(blocked)
-FROM metrics
-WHERE granularity = ? AND dimension = ?
+SELECT e.value, MAX(l.value), SUM(total), SUM(blocked)
+FROM metrics m JOIN entities e ON e.id=m.entity_id JOIN entities l ON l.id=m.entity_label_id
+WHERE kind_id = (SELECT id FROM kinds WHERE granularity = ? AND dimension = ?)
   AND bucket_start >= ? AND bucket_start <= ?
-  AND entity <> ''
-GROUP BY entity
+  AND entity_id <> 0
+GROUP BY entity_id
 HAVING SUM(total) > 0 OR SUM(blocked) > 0
-ORDER BY SUM(total) DESC, entity ASC`,
+ORDER BY SUM(total) DESC, e.value ASC`,
 		granularity, dimension, start, end)
 	if err != nil {
 		return nil, fmt.Errorf("can't aggregate %s metrics: %w", TableMetrics, err)
@@ -569,8 +594,8 @@ const metricSourceCTE = `
 WITH ready(ok) AS (
   SELECT EXISTS (
     SELECT 1 FROM metrics
-    WHERE granularity = 'window_state' AND dimension = 'meta'
-      AND bucket_start = 0 AND entity = ? AND entity <> ''
+    WHERE kind_id = (SELECT id FROM kinds WHERE granularity = 'window_state' AND dimension = 'meta')
+      AND bucket_start = 0 AND entity_id = (SELECT id FROM entities WHERE value = ? AND value <> '')
       AND total = ? AND blocked = ? AND other = 1
   )
 ), source(granularity, start, end) AS (
@@ -582,7 +607,7 @@ WITH ready(ok) AS (
 `
 
 const metricSourceWhere = `
-WHERE granularity = (SELECT granularity FROM source) AND dimension = ?
+WHERE kind_id = (SELECT id FROM kinds WHERE granularity = (SELECT granularity FROM source) AND dimension = ?)
   AND bucket_start >= (SELECT start FROM source)
   AND bucket_start <= (SELECT end FROM source)`
 
@@ -600,12 +625,14 @@ func GetTopEntitiesWithTotals(
 	}
 	args := append(entities.sourceArgs(), dimension, totals.Granularity, DimensionGlobal, totals.Start, totals.End)
 	rows, err := conn.QueryContext(ctx, metricSourceCTE+`
-SELECT entity, MAX(entity_label), SUM(total), SUM(blocked) FROM metrics
-`+metricSourceWhere+` AND entity <> ''
-GROUP BY entity HAVING SUM(total) > 0 OR SUM(blocked) > 0
+SELECT e.value, MAX(l.value), SUM(total), SUM(blocked)
+FROM metrics m JOIN entities e ON e.id=m.entity_id JOIN entities l ON l.id=m.entity_label_id
+`+metricSourceWhere+` AND entity_id <> 0
+GROUP BY entity_id HAVING SUM(total) > 0 OR SUM(blocked) > 0
 UNION ALL
 SELECT '', '', COALESCE(SUM(total), 0), COALESCE(SUM(blocked), 0) FROM metrics
-WHERE granularity = ? AND dimension = ? AND bucket_start >= ? AND bucket_start <= ?`, args...)
+WHERE kind_id = (SELECT id FROM kinds WHERE granularity = ? AND dimension = ?)
+  AND bucket_start >= ? AND bucket_start <= ?`, args...)
 	if err != nil {
 		return nil, GlobalStats{}, fmt.Errorf("can't read top metrics snapshot: %w", err)
 	}
@@ -643,12 +670,12 @@ func GetEntitySuggestions(
 	rows, err := conn.QueryContext(ctx, metricSourceCTE+`
 SELECT entity, name, total, blocked
 FROM (
-  SELECT entity,
-    CASE WHEN ? = ? THEN COALESCE(NULLIF(MAX(entity_label), ''), entity) ELSE entity END AS name,
+  SELECT e.value AS entity,
+    CASE WHEN ? = ? THEN COALESCE(NULLIF(MAX(l.value), ''), e.value) ELSE e.value END AS name,
     SUM(total) AS total, SUM(blocked) AS blocked
-  FROM metrics
-`+metricSourceWhere+` AND entity <> ''
-  GROUP BY entity
+  FROM metrics m JOIN entities e ON e.id=m.entity_id JOIN entities l ON l.id=m.entity_label_id
+`+metricSourceWhere+` AND entity_id <> 0
+  GROUP BY entity_id
   HAVING SUM(total) > 0 OR SUM(blocked) > 0
 )
 WHERE instr(unicode_lower(entity), ?) > 0 OR instr(unicode_lower(name), ?) > 0

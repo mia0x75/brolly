@@ -1,9 +1,8 @@
 // Package storage provides an embedded SQLite-backed store for brolly's query
 // logs and dashboard metrics.
 //
-// The database keeps exactly two business tables: query_logs for the detail
-// view and metrics for every aggregated counter, including the trailing window
-// rollups. The SQLite amalgamation is compiled into the binary by the CGO
+// Query logs and metrics share immutable client and entity dictionaries.
+// The SQLite amalgamation is compiled into the binary by the CGO
 // driver, so no external database service or system library is required.
 package storage
 
@@ -23,8 +22,7 @@ import (
 	"github.com/mattn/go-sqlite3"
 )
 
-// Table names. The dashboard deliberately keeps only two business tables:
-// query_logs for the detail view and metrics for every aggregated counter.
+// Fact table names used by the dashboard.
 const (
 	TableQueryLogs = "query_logs"
 	TableMetrics   = "metrics"
@@ -38,7 +36,7 @@ const (
 
 	// schemaVersion is stored in PRAGMA user_version. A database created by a
 	// newer version of brolly is refused instead of being silently used.
-	schemaVersion = 3
+	schemaVersion = 4
 
 	// writeConnections bounds the pool. SQLite allows one writer at a time and
 	// any number of readers under WAL, so a small pool is enough.
@@ -56,8 +54,8 @@ var (
 	sqliteDriverOnce sync.Once
 )
 
-// Schema. The metrics primary key is ordered granularity → dimension →
-// bucket_start → entity, which supports primary-key range scans:
+// A kind identifies a granularity/dimension pair. The metrics primary key
+// keeps bucket ranges contiguous; the secondary index supports entity series.
 //
 //   - series:      granularity + dimension + bucket range
 //   - top lists:   granularity + dimension (window rollups only have bucket 0)
@@ -69,24 +67,37 @@ var (
 //
 //nolint:gochecknoglobals // immutable schema definition
 var schemaStatements = []string{
+	`CREATE TABLE IF NOT EXISTS clients (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		ip TEXT NOT NULL, name TEXT NOT NULL,
+		revision INTEGER NOT NULL DEFAULT 1 CHECK(typeof(revision)='integer' AND revision>0),
+		UNIQUE(ip,name))`,
+	`CREATE TABLE IF NOT EXISTS entities (
+		id INTEGER PRIMARY KEY AUTOINCREMENT, value TEXT NOT NULL UNIQUE,
+		revision INTEGER NOT NULL DEFAULT 1 CHECK(typeof(revision)='integer' AND revision>0))`,
+	`CREATE TABLE IF NOT EXISTS kinds (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		granularity TEXT NOT NULL, dimension TEXT NOT NULL, UNIQUE(granularity,dimension))`,
+	`INSERT OR IGNORE INTO clients(id,ip,name) VALUES(0,'','')`,
+	`INSERT OR IGNORE INTO entities(id,value) VALUES(0,'')`,
 	`CREATE TABLE IF NOT EXISTS query_logs (
 		id            INTEGER PRIMARY KEY AUTOINCREMENT,
 		timestamp     INTEGER NOT NULL,
-		client_ip     TEXT    NOT NULL,
-		client_name   TEXT    NOT NULL,
-		domain        TEXT    NOT NULL,
-		query_type    TEXT    NOT NULL,
-		response_type TEXT    NOT NULL,
+		client_id     INTEGER NOT NULL,
+		domain_id     INTEGER NOT NULL,
+		query_type_code INTEGER NOT NULL DEFAULT 0,
+		query_type    TEXT    NOT NULL DEFAULT '',
+		response_type_code INTEGER NOT NULL DEFAULT 0,
+		response_type TEXT    NOT NULL DEFAULT '',
 		reason        TEXT    NOT NULL,
 		duration_ms   INTEGER NOT NULL
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_query_logs_timestamp ON query_logs (timestamp)`,
 	`CREATE TABLE IF NOT EXISTS metrics (
-		granularity      TEXT    NOT NULL,
-		dimension        TEXT    NOT NULL,
+		kind_id          INTEGER NOT NULL,
 		bucket_start     INTEGER NOT NULL,
-		entity           TEXT    NOT NULL,
-		entity_label     TEXT    NOT NULL DEFAULT '',
+		entity_id        INTEGER NOT NULL,
+		entity_label_id  INTEGER NOT NULL DEFAULT 0,
 		total            INTEGER NOT NULL DEFAULT 0,
 		blocked          INTEGER NOT NULL DEFAULT 0,
 		cached           INTEGER NOT NULL DEFAULT 0,
@@ -98,10 +109,10 @@ var schemaStatements = []string{
 		errors           INTEGER NOT NULL DEFAULT 0,
 		total_latency_ms INTEGER NOT NULL DEFAULT 0,
 		updated_at       INTEGER NOT NULL DEFAULT 0,
-		PRIMARY KEY (granularity, dimension, bucket_start, entity)
+		PRIMARY KEY (kind_id, bucket_start, entity_id)
 	) WITHOUT ROWID`,
 	`CREATE INDEX IF NOT EXISTS idx_metrics_entity
-		ON metrics (granularity, dimension, entity, bucket_start)`,
+		ON metrics (kind_id, entity_id, bucket_start)`,
 }
 
 // InitDB opens (or reuses) the local SQLite database and creates the schema if
@@ -312,8 +323,8 @@ func ensureSchema(conn *sql.DB) error {
 			version, schemaVersion)
 	}
 
-	if version < 2 {
-		if err := migrateQueryLogIDs(ctx, tx); err != nil {
+	if version < schemaVersion {
+		if err := migrateStorage(ctx, tx); err != nil {
 			return err
 		}
 	}
@@ -342,7 +353,8 @@ func ensureSchema(conn *sql.DB) error {
 // cycle atomic. An uncommitted SQLite transaction keeps the write lock, so
 // every error path must call RollbackBatch.
 type Batch struct {
-	tx *sql.Tx
+	tx   *sql.Tx
+	refs *references
 }
 
 // NewBatch starts a write transaction.
@@ -362,7 +374,7 @@ func NewBatchContext(ctx context.Context) (Batch, error) {
 	for {
 		tx, err := conn.BeginTx(ctx, nil)
 		if err == nil {
-			return Batch{tx: tx}, nil
+			return Batch{tx: tx, refs: newReferences()}, nil
 		}
 		var sqliteErr sqlite3.Error
 		if !errors.As(err, &sqliteErr) || sqliteErr.Code != sqlite3.ErrBusy {

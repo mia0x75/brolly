@@ -44,12 +44,12 @@ func TestTopSourceSelectionDoesNotWaitForWindowMaintenance(t *testing.T) {
 		maintenance <- storage.WithWindowRollupUpdateContext(t.Context(), func() error {
 			close(locked)
 			<-release
-			_, updateErr := db.ExecContext(t.Context(), "UPDATE metrics SET total = ? WHERE granularity = ? AND dimension = ?",
+			_, updateErr := db.ExecContext(t.Context(), "UPDATE metrics SET total = ? WHERE kind_id = (SELECT id FROM kinds WHERE granularity = ? AND dimension = ?)",
 				10, storage.GranularityWindow7d, storage.DimensionDomain)
 			if updateErr != nil {
 				return updateErr
 			}
-			_, updateErr = db.ExecContext(t.Context(), "UPDATE metrics SET total = ? WHERE granularity = ? AND dimension = ? AND entity = ?",
+			_, updateErr = db.ExecContext(t.Context(), "UPDATE metrics SET total = ? WHERE kind_id = (SELECT id FROM kinds WHERE granularity = ? AND dimension = ?) AND entity_id = (SELECT id FROM entities WHERE value = ?)",
 				storage.WindowStart(now.Add(2*time.Second), 7), "window_state", "meta", storage.GranularityWindow7d)
 
 			return updateErr

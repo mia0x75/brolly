@@ -66,12 +66,11 @@ BEGIN SELECT cleanup_test_hook(); END`)
 				writerFinished <- WithWindowRollupUpdateContext(&writerCtx, func() error {
 					return withTxContext(t.Context(), func(tx *sql.Tx) error {
 						var remaining int
-						if err := tx.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM query_logs WHERE domain = ?", "expired.test").Scan(&remaining); err != nil {
+						if err := tx.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM query_logs WHERE domain_id = (SELECT id FROM entities WHERE value = ?)", "expired.test").Scan(&remaining); err != nil {
 							return err
 						}
 						remainingAtWrite <- remaining
-						_, err := tx.ExecContext(t.Context(), insertQueryLogSQL,
-							now.AddDate(0, -3, 0).UnixMilli(), "", "", "new-backdated.test", "", "", "", 0)
+						err := BatchInsertQueryLogs([]*QueryLogEntry{{Timestamp: now.AddDate(0, -3, 0).UnixMilli(), Domain: "new-backdated.test"}}, Batch{tx: tx})
 						if cancelCleanup {
 							cancel()
 						}
@@ -154,13 +153,13 @@ func TestCleanupCancellationReportsCommittedMetricBatches(t *testing.T) {
 		return 0
 	})
 	_, err = conn.ExecContext(t.Context(), `CREATE TRIGGER cancel_metric_cleanup BEFORE DELETE ON metrics
-WHEN OLD.granularity = 'minute' BEGIN SELECT cleanup_test_hook(); END`)
+WHEN OLD.kind_id IN (SELECT id FROM kinds WHERE granularity='minute') BEGIN SELECT cleanup_test_hook(); END`)
 	require.NoError(t, err)
 
 	result, err := CleanUpContext(ctx, 1)
 	require.ErrorIs(t, err, context.Canceled)
 	var remaining int
-	require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM metrics WHERE granularity = 'minute'`).Scan(&remaining))
+	require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM metrics WHERE kind_id IN (SELECT id FROM kinds WHERE granularity = 'minute')`).Scan(&remaining))
 	require.Positive(t, result.MetricsDeleted)
 	require.Positive(t, remaining)
 	require.Equal(t, expiredCount-remaining, result.MetricsDeleted)
@@ -200,7 +199,7 @@ func TestCleanupYieldsToWriterBetweenMetricBatches(t *testing.T) {
 		return 0
 	})
 	_, err = conn.ExecContext(t.Context(), `CREATE TRIGGER pause_metric_cleanup BEFORE DELETE ON metrics
-WHEN OLD.granularity = 'minute' BEGIN SELECT cleanup_test_hook(); END`)
+WHEN OLD.kind_id IN (SELECT id FROM kinds WHERE granularity='minute') BEGIN SELECT cleanup_test_hook(); END`)
 	require.NoError(t, err)
 	type outcome struct {
 		result CleanupResult
@@ -224,11 +223,11 @@ WHEN OLD.granularity = 'minute' BEGIN SELECT cleanup_test_hook(); END`)
 		writerFinished <- WithWindowRollupUpdateContext(&writerCtx, func() error {
 			return withTxContext(t.Context(), func(tx *sql.Tx) error {
 				var remaining int
-				if err := tx.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM metrics WHERE granularity = 'minute'`).Scan(&remaining); err != nil {
+				if err := tx.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM metrics WHERE kind_id IN (SELECT id FROM kinds WHERE granularity = 'minute')`).Scan(&remaining); err != nil {
 					return err
 				}
 				remainingAtWrite <- remaining
-				_, err := tx.ExecContext(t.Context(), insertQueryLogSQL, now.UnixMilli(), "", "", "writer.test", "", "", "", 0)
+				err := BatchInsertQueryLogs([]*QueryLogEntry{{Timestamp: now.UnixMilli(), Domain: "writer.test"}}, Batch{tx: tx})
 				cancel()
 
 				return err

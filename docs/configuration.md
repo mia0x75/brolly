@@ -1320,6 +1320,18 @@ needed. Right after an upgrade from an older database the rollups are rebuilt on
 that one-off rebuild finishes the Top lists fall back to the daily buckets, which is slower but returns the same
 numbers. The rollup rows are never removed by the retention cleanup.
 
+Schema version 4 stores immutable client snapshots in `clients`, shared domain and metric labels in `entities`,
+and metric granularity/dimension pairs in `kinds`. Query logs and metrics reference these rows by integer ID.
+Client renames preserve the name recorded with each historical query. Known query and response types use fixed
+numeric codes; unfamiliar strings and dynamic response reasons retain their exact text. Retention also collects
+dictionary rows after their last log or metric reference expires.
+
+The first start with a version 1, 2, or 3 database upgrades it in one transaction, preserving query cursor IDs,
+counter values, and rollup coverage. Back up the database before upgrading and allow for startup time and extra
+free disk space while the old tables, replacement tables, and WAL coexist. Older binaries cannot open the upgraded
+schema. Migration and retention free pages for reuse inside the database; they do not automatically reduce the
+file's size on disk, and startup does not run `VACUUM`.
+
 ### Query log fields
 
 You can choose which information from processed DNS request and response should be logged in the target system. You can define one or more of following fields:

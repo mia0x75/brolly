@@ -39,13 +39,13 @@ func TestAsyncLogWriterPreservesLogsDuringRollupFailure(t *testing.T) {
 			if failure == "initialization" {
 				require.NoError(t, storage.CloseDB())
 				// A clean restart reuses its rollups, so recovery needs an invalid watermark.
-				_, err = conn.ExecContext(t.Context(), `UPDATE metrics SET total = 0 WHERE granularity = 'window_state'`)
+				_, err = conn.ExecContext(t.Context(), `UPDATE metrics SET total = 0 WHERE kind_id IN (SELECT id FROM kinds WHERE granularity = 'window_state')`)
 				require.NoError(t, err)
 			} else {
 				w = newWriter()
 			}
 			_, err = conn.ExecContext(t.Context(), `CREATE TRIGGER fail_rollup BEFORE INSERT ON metrics
-WHEN NEW.dimension = 'meta' AND NEW.entity = 'window_30d'
+WHEN NEW.kind_id IN (SELECT id FROM kinds WHERE dimension = 'meta') AND NEW.entity_id = (SELECT id FROM entities WHERE value = 'window_30d')
 BEGIN SELECT RAISE(ABORT, 'rollup unavailable'); END`)
 			require.NoError(t, err)
 			if failure == "initialization" {
@@ -115,7 +115,7 @@ func TestAsyncLogWriterReusesCompleteRollupsAfterRestart(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })
 	_, err = conn.ExecContext(t.Context(), `CREATE TRIGGER reject_rebuild BEFORE DELETE ON metrics
-WHEN OLD.granularity IN ('window_7d', 'window_30d')
+WHEN OLD.kind_id IN (SELECT id FROM kinds WHERE granularity IN ('window_7d','window_30d'))
 BEGIN SELECT RAISE(ABORT, 'unexpected full rebuild'); END`)
 	require.NoError(t, err)
 	require.NoError(t, storage.CloseDB())
@@ -144,7 +144,7 @@ func TestRollupOutagePreservesBaseWriteErrors(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, conn.Close()) })
 			_, err = conn.ExecContext(t.Context(), `CREATE TRIGGER fail_rollup BEFORE INSERT ON metrics
-WHEN NEW.dimension = 'meta' BEGIN SELECT RAISE(ABORT, 'rollup unavailable'); END`)
+WHEN NEW.kind_id IN (SELECT id FROM kinds WHERE dimension='meta') BEGIN SELECT RAISE(ABORT, 'rollup unavailable'); END`)
 			require.NoError(t, err)
 			_, err = conn.ExecContext(t.Context(), "CREATE TRIGGER fail_base BEFORE INSERT ON "+table+
 				" BEGIN SELECT RAISE(ABORT, 'base unavailable'); END")

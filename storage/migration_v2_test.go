@@ -105,7 +105,7 @@ func TestQueryLogIDMigration(t *testing.T) {
 }
 
 func TestQueryLogIDMigrationRollback(t *testing.T) {
-	for _, stage := range []string{"index", "commit"} {
+	for _, stage := range []string{"copy", "index", "swap", "version", "commit"} {
 		t.Run(stage, func(t *testing.T) {
 			conn := openLegacyQueryLogs(t, filepath.Join(t.TempDir(), "rollback.db"))
 			_, err := conn.ExecContext(t.Context(), `INSERT INTO query_logs
@@ -124,7 +124,7 @@ func TestQueryLogIDMigrationRollback(t *testing.T) {
 			require.NoError(t, conn.QueryRowContext(t.Context(), "SELECT id FROM query_logs").Scan(&id))
 			require.Equal(t, 42, id)
 			require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT count(*) FROM sqlite_schema
-				WHERE name IN ('query_logs_v2', 'sqlite_sequence', 'metrics')`).Scan(&count))
+				WHERE name IN ('query_logs_legacy', 'sqlite_sequence', 'metrics', 'clients', 'entities', 'kinds')`).Scan(&count))
 			require.Zero(t, count)
 			require.NoError(t, ensureSchema(conn))
 			assertQueryLogsVersionAndIndex(t, conn, schemaVersion)
@@ -180,7 +180,7 @@ func TestQueryLogIDMigrationPreservesMaxInt64(t *testing.T) {
 	require.NoError(t, conn.QueryRowContext(t.Context(), "SELECT id FROM query_logs").Scan(&id))
 	require.Equal(t, int64(math.MaxInt64), id)
 	assertQueryLogsVersionAndIndex(t, conn, schemaVersion)
-	_, err = conn.ExecContext(t.Context(), insertQueryLogSQL, 0, "", "", "exhausted.test", "A", "RESOLVED", "", 0)
+	_, err = conn.ExecContext(t.Context(), insertQueryLogSQL, 0, 0, 0, 1, "", 1, "", "", 0)
 	var sqliteErr sqlite3.Error
 	require.ErrorAs(t, err, &sqliteErr)
 	require.Equal(t, sqlite3.ErrFull, sqliteErr.Code)
@@ -220,8 +220,17 @@ func setMigrationFailure(t *testing.T, conn *sql.DB, stage string) {
 	require.NoError(t, raw.Raw(func(driverConn any) error {
 		sqlite, ok := driverConn.(*sqlite3.SQLiteConn)
 		require.True(t, ok)
-		sqlite.RegisterAuthorizer(func(op int, _, _, _ string) int {
+		sqlite.RegisterAuthorizer(func(op int, first, second, _ string) int {
 			if stage == "index" && op == sqlite3.SQLITE_CREATE_INDEX {
+				return sqlite3.SQLITE_DENY
+			}
+			if stage == "copy" && op == sqlite3.SQLITE_INSERT && first == "query_logs" {
+				return sqlite3.SQLITE_DENY
+			}
+			if stage == "swap" && op == sqlite3.SQLITE_DROP_TABLE && first == "query_logs_legacy" {
+				return sqlite3.SQLITE_DENY
+			}
+			if stage == "version" && op == sqlite3.SQLITE_PRAGMA && first == "user_version" && second != "" {
 				return sqlite3.SQLITE_DENY
 			}
 

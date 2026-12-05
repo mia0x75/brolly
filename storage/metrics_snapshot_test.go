@@ -50,7 +50,7 @@ func TestMetricSnapshotRequiresCompleteCoverage(t *testing.T) {
 				db, err := getDB()
 				require.NoError(t, err)
 				_, err = db.ExecContext(t.Context(), `UPDATE metrics SET total = 99, blocked = 99
-WHERE granularity = ? AND dimension = ? AND entity = ?`, source.Rollup, dimension, "only.example")
+WHERE kind_id = (SELECT id FROM kinds WHERE granularity = ? AND dimension = ?) AND entity_id = (SELECT id FROM entities WHERE value = ?)`, source.Rollup, dimension, "only.example")
 				require.NoError(t, err)
 				for _, state := range []struct {
 					name       string
@@ -63,7 +63,7 @@ WHERE granularity = ? AND dimension = ? AND entity = ?`, source.Rollup, dimensio
 					{"incomplete", source.Start, source.End, 0, 15}} {
 					t.Run(state.name, func(t *testing.T) {
 						_, err := db.ExecContext(t.Context(), `UPDATE metrics SET total = ?, blocked = ?, other = ?
-WHERE granularity = ? AND dimension = ? AND entity = ?`, state.start, state.end, state.complete,
+WHERE kind_id = (SELECT id FROM kinds WHERE granularity = ? AND dimension = ?) AND entity_id = (SELECT id FROM entities WHERE value = ?)`, state.start, state.end, state.complete,
 							granularityWindowState, dimensionMeta, source.Rollup)
 						require.NoError(t, err)
 						entities, global, err := GetTopEntitiesWithTotals(t.Context(), dimension, source, source)

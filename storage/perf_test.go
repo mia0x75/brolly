@@ -303,8 +303,8 @@ func BenchmarkMetricScan(b *testing.B) {
 				b.Fatal(err)
 			}
 
-			const scanSQL = `SELECT entity, total, blocked FROM metrics
-WHERE granularity = ? AND dimension = ? AND bucket_start >= ? AND bucket_start <= ?`
+			const scanSQL = `SELECT e.value, total, blocked FROM metrics m JOIN entities e ON e.id=m.entity_id
+WHERE kind_id = (SELECT id FROM kinds WHERE granularity = ? AND dimension = ?) AND bucket_start >= ? AND bucket_start <= ?`
 
 			b.ReportAllocs()
 			b.ResetTimer()
@@ -667,12 +667,14 @@ func insertPerfRows(rows []MetricRow) error {
 		return err
 	}
 
+	values := make([]*MetricRow, len(rows))
 	for i := range rows {
-		if err := putMetricRow(batch.tx, &rows[i]); err != nil {
-			RollbackBatch(batch)
+		values[i] = &rows[i]
+	}
+	if err := putMetricRowsContext(context.Background(), batch.tx, values); err != nil {
+		RollbackBatch(batch)
 
-			return fmt.Errorf("insert metric %s: %w", rows[i].ID, err)
-		}
+		return fmt.Errorf("insert metrics: %w", err)
 	}
 
 	return CommitBatch(batch)

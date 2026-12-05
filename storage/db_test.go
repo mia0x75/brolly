@@ -960,7 +960,7 @@ func testWindowRollupExpiry(t *testing.T, _ storageFixture) {
 		t.Fatal(err)
 	}
 	_, err = conn.ExecContext(t.Context(), `CREATE TRIGGER fail_window_watermark BEFORE INSERT ON metrics
-WHEN NEW.dimension = 'meta' BEGIN SELECT RAISE(ABORT, 'watermark unavailable'); END`)
+WHEN NEW.kind_id IN (SELECT id FROM kinds WHERE dimension='meta') BEGIN SELECT RAISE(ABORT, 'watermark unavailable'); END`)
 	if err != nil {
 		t.Fatal(err)
 	}

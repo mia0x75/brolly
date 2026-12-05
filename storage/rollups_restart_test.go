@@ -24,7 +24,7 @@ func TestWindowRollupsReuseCompleteStateAfterRestart(t *testing.T) {
 			conn, err := getDB()
 			require.NoError(t, err)
 			_, err = conn.ExecContext(t.Context(), `CREATE TRIGGER reject_rebuild BEFORE DELETE ON metrics
-WHEN OLD.granularity IN ('window_7d', 'window_30d')
+WHEN OLD.kind_id IN (SELECT id FROM kinds WHERE granularity IN ('window_7d','window_30d'))
 BEGIN SELECT RAISE(ABORT, 'unexpected full rebuild'); END`)
 			require.NoError(t, err)
 			require.NoError(t, CloseDB())
@@ -87,7 +87,7 @@ func TestWindowRollupsPersistMaintenanceFailureAcrossRestart(t *testing.T) {
 	conn, err := getDB()
 	require.NoError(t, err)
 	_, err = conn.ExecContext(t.Context(), `CREATE TRIGGER fail_expiry BEFORE UPDATE ON metrics
-WHEN OLD.granularity = 'window_7d' BEGIN SELECT RAISE(ABORT, 'expiry unavailable'); END`)
+WHEN OLD.kind_id IN (SELECT id FROM kinds WHERE granularity='window_7d') BEGIN SELECT RAISE(ABORT, 'expiry unavailable'); END`)
 	require.NoError(t, err)
 	// An expiring source row makes the failing UPDATE observable.
 	writeRollupSource(t, now.AddDate(0, 0, -6), 2, true)
@@ -96,7 +96,7 @@ WHEN OLD.granularity = 'window_7d' BEGIN SELECT RAISE(ABORT, 'expiry unavailable
 	_, err = conn.ExecContext(t.Context(), `DROP TRIGGER fail_expiry`)
 	require.NoError(t, err)
 	_, err = conn.ExecContext(t.Context(), `CREATE TRIGGER reject_rebuild BEFORE DELETE ON metrics
-WHEN OLD.granularity IN ('window_7d', 'window_30d') BEGIN SELECT RAISE(ABORT, 'rebuilding failed state'); END`)
+WHEN OLD.kind_id IN (SELECT id FROM kinds WHERE granularity IN ('window_7d','window_30d')) BEGIN SELECT RAISE(ABORT, 'rebuilding failed state'); END`)
 	require.NoError(t, err)
 	require.NoError(t, CloseDB())
 	require.NoError(t, InitDB(path))
@@ -113,7 +113,7 @@ func TestWindowRollupDirtyMarkerRollsBackWithSourceWrites(t *testing.T) {
 	conn, err := getDB()
 	require.NoError(t, err)
 	_, err = conn.ExecContext(t.Context(), `CREATE TRIGGER reject_dirty_marker BEFORE UPDATE ON metrics
-WHEN OLD.granularity = 'window_state' AND NEW.other = 0 BEGIN SELECT RAISE(ABORT, 'marker unavailable'); END`)
+WHEN OLD.kind_id IN (SELECT id FROM kinds WHERE granularity='window_state') AND NEW.other = 0 BEGIN SELECT RAISE(ABORT, 'marker unavailable'); END`)
 	require.NoError(t, err)
 	batch, err := NewBatch()
 	require.NoError(t, err)

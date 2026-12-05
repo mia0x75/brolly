@@ -101,9 +101,9 @@ func TestWindowRollupExpiryRollback(t *testing.T) {
 		trigger string
 	}{
 		{"client_update", `BEFORE UPDATE ON metrics
-WHEN OLD.granularity = 'window_7d' AND OLD.dimension = 'client'`},
+WHEN OLD.kind_id = (SELECT id FROM kinds WHERE granularity='window_7d' AND dimension='client')`},
 		{"watermark", `BEFORE INSERT ON metrics
-WHEN NEW.dimension = 'meta' AND NEW.entity = 'window_30d'`},
+WHEN NEW.kind_id IN (SELECT id FROM kinds WHERE dimension='meta') AND NEW.entity_id = (SELECT id FROM entities WHERE value='window_30d')`},
 	} {
 		t.Run(failure.name, func(t *testing.T) {
 			resetStorageState()
@@ -161,7 +161,7 @@ func assertRollupCounters(t *testing.T, want MetricsDelta) {
 			var got MetricsDelta
 			err := conn.QueryRowContext(t.Context(), `SELECT total, blocked, cached, forwarded,
 filtered, local, other, dropped, errors, total_latency_ms FROM metrics
-WHERE granularity = ? AND dimension = ? AND bucket_start = 0 AND entity = ?`,
+WHERE kind_id = (SELECT id FROM kinds WHERE granularity = ? AND dimension = ?) AND bucket_start = 0 AND entity_id = (SELECT id FROM entities WHERE value = ?)`,
 				spec.Granularity, dimension, spec.Granularity).Scan(
 				&got.Total, &got.Blocked, &got.Cached, &got.Forwarded, &got.Filtered,
 				&got.Local, &got.Other, &got.Dropped, &got.Errors, &got.TotalLatencyMs)
@@ -209,7 +209,7 @@ func TestWindowRollupsRecoverAfterPartialFailure(t *testing.T) {
 	conn, err := getDB()
 	require.NoError(t, err)
 	_, err = conn.ExecContext(t.Context(), `CREATE TRIGGER fail_second_window BEFORE INSERT ON metrics
-WHEN NEW.dimension = 'meta' AND NEW.entity = 'window_30d'
+WHEN NEW.kind_id IN (SELECT id FROM kinds WHERE dimension='meta') AND NEW.entity_id = (SELECT id FROM entities WHERE value='window_30d')
 BEGIN SELECT RAISE(ABORT, 'second window failed'); END`)
 	require.NoError(t, err)
 	require.ErrorContains(t, MaintainWindowRollups(now), "second window failed")

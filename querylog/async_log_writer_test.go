@@ -610,7 +610,7 @@ var _ = Describe("AsyncLogWriter", func() {
 			count := func(domain string) int {
 				var n int
 				if err := conn.QueryRow(
-					`SELECT COUNT(*) FROM query_logs WHERE domain = ?`, domain).Scan(&n); err != nil {
+					`SELECT COUNT(*) FROM query_logs WHERE domain_id = (SELECT id FROM entities WHERE value = ?)`, domain).Scan(&n); err != nil {
 					return -1
 				}
 

@@ -193,7 +193,7 @@ func blockingDashboardMetrics(t *testing.T) (*sql.DB, <-chan struct{}, func()) {
 	_, err = db.ExecContext(t.Context(), "ALTER TABLE metrics RENAME TO metrics_source")
 	require.NoError(t, err)
 	_, err = db.ExecContext(t.Context(), `CREATE VIEW metrics AS SELECT
-		granularity, dimension, bucket_start, entity, entity_label, dashboard_block(total) AS total,
+		kind_id, bucket_start, entity_id, entity_label_id, dashboard_block(total) AS total,
 		blocked, cached, forwarded, filtered, local, other, dropped, errors, total_latency_ms, updated_at
 		FROM metrics_source`)
 	require.NoError(t, err)
@@ -208,9 +208,11 @@ func blockingDashboardMetrics(t *testing.T) (*sql.DB, <-chan struct{}, func()) {
 		{storage.GranularityMinute, storage.DimensionDomain, time.Now().Truncate(time.Minute).Unix(), "example.test"},
 		{storage.GranularityMinute, storage.DimensionClient, time.Now().Truncate(time.Minute).Unix(), "MOCK_CLIENT"},
 	} {
-		_, err = db.ExecContext(t.Context(), `INSERT INTO metrics_source
-			(granularity, dimension, bucket_start, entity, total) VALUES (?, ?, ?, ?, ?)`,
-			row.granularity, row.dimension, row.bucket, row.entity, 1)
+		_, err = db.ExecContext(t.Context(), `INSERT OR IGNORE INTO kinds(granularity,dimension) VALUES(?,?);
+			INSERT OR IGNORE INTO entities(value) VALUES(?);
+			INSERT INTO metrics_source(kind_id,bucket_start,entity_id,total)
+			VALUES((SELECT id FROM kinds WHERE granularity=? AND dimension=?),?,(SELECT id FROM entities WHERE value=?),1)`,
+			row.granularity, row.dimension, row.entity, row.granularity, row.dimension, row.bucket, row.entity)
 		require.NoError(t, err)
 	}
 
