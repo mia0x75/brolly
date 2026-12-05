@@ -2,6 +2,7 @@ package resolver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -117,6 +118,7 @@ func (r *DNS64Resolver) Resolve(ctx context.Context, request *model.Request) (*m
 	// Pass query to next resolver
 	response, err := r.next.Resolve(ctx, request)
 	if err != nil || response.Res.Truncated || response.Res.Rcode == dns.RcodeNameError ||
+		response.Res.Rcode == dns.RcodeServerFailure ||
 		response.RType == model.ResponseTypeBLOCKED || response.RType == model.ResponseTypeBOGUS {
 		return response, err
 	}
@@ -124,7 +126,7 @@ func (r *DNS64Resolver) Resolve(ctx context.Context, request *model.Request) (*m
 		return nil, err
 	}
 
-	// RFC 6147 §5.1.2 treats ordinary AAAA errors as empty answers, ignoring their records.
+	// Other AAAA errors count as empty answers; SERVFAIL may be an upstream validation failure.
 	// Go errors remain terminal because the DNSSEC resolver has not validated those replies.
 	if response.Res.Rcode == dns.RcodeSuccess {
 		filtered, hasAAAA := r.filterAAAARecords(response)
@@ -210,6 +212,11 @@ func (r *DNS64Resolver) synthesizeFromA(
 
 	// Send A query through next resolver
 	aResponse, err := r.next.Resolve(ctx, &aRequest)
+	// A typed failure may belong to a bootstrap lookup rather than this A query.
+	if reply := replyTo(aReq, err); reply != nil {
+		aResponse = &model.Response{Res: reply.Msg, RType: model.ResponseTypeRESOLVED, Reason: reply.Error()}
+		err = nil
+	}
 	if err != nil {
 		if logger.Enabled(ctx, slog.LevelDebug) {
 			logger.DebugContext(ctx, fmt.Sprintf("A query failed: %v", err))
@@ -323,6 +330,25 @@ func (r *DNS64Resolver) synthesizeFromA(
 		RType:  model.ResponseTypeSYNTHESIZED,
 		Reason: "DNS64",
 	}, nil
+}
+
+// replyTo searches wrapped and joined errors for a reply bound to this transaction.
+func replyTo(query *dns.Msg, err error) *UpstreamServerError {
+	if reply, ok := errors.AsType[*UpstreamServerError](err); ok && reply != nil && reply.Msg != nil &&
+		reply.Msg.Id == query.Id && responseMatchesRequest(query, reply.Msg) {
+		return reply
+	}
+	if wrapped, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, member := range wrapped.Unwrap() {
+			if reply := replyTo(query, member); reply != nil {
+				return reply
+			}
+		}
+	} else if wrapped := errors.Unwrap(err); wrapped != nil {
+		return replyTo(query, wrapped)
+	}
+
+	return nil
 }
 
 // calculateMinimumTTL calculates the minimum TTL across all records in the resolution chain

@@ -86,6 +86,7 @@ func TestDNS64PreservesAErrorReplies(t *testing.T) {
 func TestDNS64PropagatesAErrors(t *testing.T) {
 	t.Parallel()
 	query := new(dns.Msg).SetQuestion("host.example.", dns.TypeA)
+	query.Id = 1234
 	failure := new(dns.Msg).SetRcode(query, dns.RcodeServerFailure)
 	failure.SetEdns0(1232, false)
 	util.SetEdns0Option(failure, &dns.EDNS0_EDE{InfoCode: dns.ExtendedErrorCodeNetworkError, ExtraText: "MOCK_FAILURE"})
@@ -113,6 +114,7 @@ func TestDNS64PropagatesAErrors(t *testing.T) {
 				return &model.Response{Res: message}, nil
 			}).Twice()
 			request := &model.Request{Req: new(dns.Msg).SetQuestion("host.example.", dns.TypeAAAA)}
+			request.Req.Id = 5678
 			response, err := Chain(NewDNS64Resolver(config.DNS64{Enable: true}), upstream).Resolve(t.Context(), request)
 			require.ErrorIs(t, err, tc.err)
 			require.Nil(t, response, "an A failure must not return successful AAAA NODATA")

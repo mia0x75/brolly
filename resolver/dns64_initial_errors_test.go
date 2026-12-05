@@ -24,7 +24,6 @@ func TestDNS64SynthesizesAfterAAAAError(t *testing.T) {
 		{"REFUSED", dns.RcodeRefused},
 		{"FORMERR", dns.RcodeFormatError},
 		{"NOTIMP", dns.RcodeNotImplemented},
-		{"SERVFAIL reply", dns.RcodeServerFailure},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -74,6 +73,7 @@ func TestDNS64PreservesInitialTerminalReplies(t *testing.T) {
 		truncated bool
 	}{
 		{"NXDOMAIN", dns.RcodeNameError, model.ResponseTypeRESOLVED, false},
+		{"upstream SERVFAIL", dns.RcodeServerFailure, model.ResponseTypeRESOLVED, false},
 		{"blocked refusal", dns.RcodeRefused, model.ResponseTypeBLOCKED, false},
 		{"blocked sink", dns.RcodeSuccess, model.ResponseTypeBLOCKED, false},
 		{"validation failure", dns.RcodeServerFailure, model.ResponseTypeBOGUS, false},
