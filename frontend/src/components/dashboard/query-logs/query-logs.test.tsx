@@ -184,7 +184,7 @@ test("DNS log errors and paging", { timeout: 15_000 }, async () => {
     await waitFor(() => cursors.includes("page-three"));
     assert.ok(container.textContent?.includes("Page 3"));
     assert.deepEqual(cursors, [null, null, "page-two", "page-three"]);
-    const input = container.querySelector("#query-log-filter");
+    const input = container.querySelector('input[role="combobox"]');
     assert.ok(input instanceof browser.HTMLInputElement);
     for (const type of ["domain", "client"]) {
       await act(async () => {

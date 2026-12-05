@@ -5,7 +5,7 @@ import { act, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { type QueryLogFilter } from "~/components/dashboard/query-logs/query-log-filter-combobox";
 
-test("filter preserves modified shortcuts and IME while plain typing replaces it", async () => {
+test("filter preserves input behavior and exposes keyboard suggestions", async () => {
   const browser = new Window({ url: "https://localhost/" });
   const globals = {
     window: browser,
@@ -18,6 +18,7 @@ test("filter preserves modified shortcuts and IME while plain typing replaces it
     NodeFilter: browser.NodeFilter,
     CustomEvent: browser.CustomEvent,
     KeyboardEvent: browser.KeyboardEvent,
+    Event: browser.Event,
     Element: browser.Element,
     Node: browser.Node,
     MutationObserver: browser.MutationObserver,
@@ -36,8 +37,16 @@ test("filter preserves modified shortcuts and IME while plain typing replaces it
   const { QueryLogFilterCombobox } =
     await import("~/components/dashboard/query-logs/query-log-filter-combobox");
   const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
+  client.setQueryData(
+    ["filter-suggestions", "domains", "24h"],
+    [
+      { domain: "first.example", count: 2 },
+      { domain: "second.example", count: 1 },
+    ],
+  );
+  client.setQueryData(["filter-suggestions", "clients", "24h"], []);
   const container = browser.document.createElement("div");
   browser.document.body.append(container);
   const root = createRoot(
@@ -69,6 +78,8 @@ test("filter preserves modified shortcuts and IME while plain typing replaces it
     );
     const input = container.querySelector("input");
     assert.ok(input);
+    assert.equal(input.getAttribute("role"), "combobox");
+    assert.equal(input.getAttribute("aria-expanded"), "false");
     for (const init of [
       { key: "a", ctrlKey: true },
       { key: "c", metaKey: true },
@@ -124,6 +135,76 @@ test("filter preserves modified shortcuts and IME while plain typing replaces it
     });
     assert.deepEqual(changes, [null]);
     assert.equal(selectedInput.value, "new.example.test");
+    await act(async () => {
+      setter.call(selectedInput, "");
+      selectedInput.dispatchEvent(
+        new browser.Event("input", { bubbles: true }),
+      );
+      selectedInput.focus();
+    });
+    await act(async () => {
+      selectedInput.dispatchEvent(
+        new browser.KeyboardEvent("keydown", {
+          key: "ArrowDown",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    assert.equal(browser.document.activeElement, selectedInput);
+    assert.equal(selectedInput.getAttribute("aria-expanded"), "true");
+    const listId = selectedInput.getAttribute("aria-controls");
+    assert.ok(listId);
+    const list = browser.document.getElementById(listId);
+    assert.equal(list?.getAttribute("role"), "listbox");
+    const activeId = selectedInput.getAttribute("aria-activedescendant");
+    assert.ok(activeId);
+    const option = browser.document.getElementById(activeId);
+    assert.ok(option && list?.contains(option));
+    assert.equal(option.getAttribute("aria-selected"), "true");
+    await act(async () =>
+      selectedInput.dispatchEvent(
+        new browser.KeyboardEvent("keydown", {
+          key: "Enter",
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+    );
+    assert.deepEqual(changes.at(-1), {
+      type: "domain",
+      value: "second.example",
+    });
+    assert.equal(selectedInput.getAttribute("aria-expanded"), "false");
+    const clear = container.querySelector('button[aria-label="Clear filter"]');
+    assert.ok(clear instanceof browser.HTMLButtonElement);
+    await act(async () => clear.focus());
+    const clearEnter = new browser.KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => clear.dispatchEvent(clearEnter));
+    assert.equal(
+      clearEnter.defaultPrevented,
+      false,
+      "Enter must retain native clear-button activation",
+    );
+    await act(async () => clear.click());
+    assert.equal(changes.at(-1), null);
+    assert.equal(browser.document.activeElement, selectedInput);
+    assert.equal(selectedInput.getAttribute("aria-expanded"), "true");
+    await act(async () =>
+      selectedInput.dispatchEvent(
+        new browser.KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+    );
+    assert.equal(selectedInput.getAttribute("aria-expanded"), "false");
+    assert.equal(browser.document.activeElement, selectedInput);
   } finally {
     await act(async () => root.unmount());
     client.clear();
