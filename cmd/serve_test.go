@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mia0x75/brolly/helpertest"
+	"github.com/mia0x75/brolly/log"
 	"github.com/mia0x75/brolly/resolver"
 	"github.com/mia0x75/brolly/storage"
 	"github.com/miekg/dns"
@@ -37,6 +38,45 @@ var _ = Describe("Serve command", func() {
 	})
 
 	When("Serve command is called with valid config", func() {
+		DescribeTable("stops query writer startup retries on a signal", func(sig os.Signal) {
+			Expect(storage.CloseDB()).Should(Succeed())
+			DeferCleanup(storage.CloseDB)
+			upstream := resolver.NewMockUDPUpstreamServer().
+				WithAnswerRR("example.com. 60 IN A 192.0.2.1").
+				Start()
+			blockedParent := filepath.Join(GinkgoT().TempDir(), "blocked")
+			Expect(os.WriteFile(blockedParent, nil, 0o600)).Should(Succeed())
+			cfgFile := tmpDir.CreateStringFile("config.yaml",
+				"upstreams:", "  groups:", "    default:", "      - "+upstream.String(),
+				"ports:", "  dns: []",
+				"queryLog:", "  type: sqlite", "  target: "+filepath.Join(blockedParent, "queries.db"),
+				"  creationAttempts: 0", "  creationCooldown: 100ms")
+			GinkgoT().Setenv(configFileEnvVar, cfgFile.Path)
+			recorder, detach := log.Capture(log.Log())
+			DeferCleanup(detach)
+			stopped := make(chan error, 1)
+			finished := false
+			go func() { stopped <- startServer(newServeCommand(), nil) }()
+			DeferCleanup(func() {
+				if !finished {
+					Expect(os.Remove(blockedParent)).Should(Succeed())
+					Expect(os.Mkdir(blockedParent, 0o700)).Should(Succeed())
+					select {
+					case signals <- syscall.SIGINT:
+					default:
+					}
+					Eventually(stopped, "5s").Should(Receive())
+				}
+			})
+			Eventually(recorder.Messages, "5s").Should(ContainElement(ContainSubstring("query writer creation")))
+			signals <- sig
+			Eventually(stopped, "2s").Should(Receive(BeNil()))
+			finished = true
+		},
+			Entry("SIGINT", syscall.SIGINT),
+			Entry("SIGTERM", syscall.SIGTERM),
+		)
+
 		It("finishes and flushes an in-flight query before cancelling on a signal", func() {
 			upstreamConn, err := net.ListenPacket("udp", "127.0.0.1:0")
 			Expect(err).Should(Succeed())

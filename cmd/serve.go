@@ -135,28 +135,47 @@ func startServer(_ *cobra.Command, _ []string) error {
 	ctx, cancelFn := context.WithCancel(context.Background())
 	defer cancelFn()
 
+	startupDone := make(chan struct{})
+	startupSignalDone := make(chan struct{})
+	go func() {
+		defer close(startupSignalDone)
+		select {
+		case <-signals:
+			cancelFn()
+		case <-startupDone:
+		}
+	}()
+
 	srv, err := server.NewServer(ctx, cfg)
+	close(startupDone)
+	// Join before serving so startup cancellation cannot interrupt request draining.
+	<-startupSignalDone
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+
 		return fmt.Errorf("can't start server: %w", err)
 	}
 
-	const errChanSize = 10
-	errChan := make(chan error, errChanSize)
-
-	srv.Start(ctx, errChan)
-
 	var terminationErr error
+	if ctx.Err() == nil {
+		const errChanSize = 10
+		errChan := make(chan error, errChanSize)
 
-	evt.Bus().Publish(evt.ApplicationStarted, util.Version, util.BuildTime)
-	select {
-	case <-signals:
-		log.Log().InfoContext(ctx, "Terminating...")
-	case err := <-errChan:
-		terminationErr = err
+		srv.Start(ctx, errChan)
+
+		evt.Bus().Publish(evt.ApplicationStarted, util.Version, util.BuildTime)
+		select {
+		case <-signals:
+			log.Log().InfoContext(ctx, "Terminating...")
+		case err := <-errChan:
+			terminationErr = err
+		}
 	}
 
 	// Drain requests and flush writers before cancelling their background context.
-	stopCtx, stopCancel := context.WithTimeout(ctx, shutdownTimeout)
+	stopCtx, stopCancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer stopCancel()
 
 	return errors.Join(terminationErr, srv.Stop(stopCtx))
