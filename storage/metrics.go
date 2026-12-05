@@ -470,6 +470,10 @@ func metricSeriesQuery(dimension, granularity, entity string, start, end int64) 
 	)
 
 	builder.WriteString(metricSelect)
+	if entity != "" {
+		// Without ANALYZE, SQLite otherwise prefers scanning every entity in the bucket range.
+		builder.WriteString(" INDEXED BY idx_metrics_entity")
+	}
 	builder.WriteString(`
 WHERE granularity = ? AND dimension = ? AND bucket_start >= ? AND bucket_start <= ?`)
 	args = append(args, granularity, dimension, start, end)

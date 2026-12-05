@@ -2,7 +2,6 @@ package storage
 
 import (
 	"database/sql"
-	"fmt"
 	"math"
 	"path/filepath"
 	"testing"
@@ -116,7 +115,7 @@ func TestQueryLogIDMigrationRollback(t *testing.T) {
 			setMigrationFailure(t, conn, stage)
 			require.Error(t, ensureSchema(conn))
 			setMigrationFailure(t, conn, "")
-			assertQueryLogsVersionAndIndex(t, conn, schemaVersion-1)
+			assertQueryLogsVersionAndIndex(t, conn, 1)
 			var schema string
 			require.NoError(t, conn.QueryRowContext(t.Context(),
 				"SELECT sql FROM sqlite_schema WHERE name = 'query_logs'").Scan(&schema))
@@ -197,7 +196,7 @@ func openLegacyQueryLogs(t *testing.T, path string) *sql.DB {
 	require.NoError(t, err)
 	_, err = conn.ExecContext(t.Context(), "CREATE INDEX idx_query_logs_timestamp ON query_logs (timestamp)")
 	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", schemaVersion-1))
+	_, err = conn.ExecContext(t.Context(), "PRAGMA user_version = 1")
 	require.NoError(t, err)
 
 	return conn

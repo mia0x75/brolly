@@ -1,0 +1,92 @@
+package storage
+
+import (
+	"database/sql"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestMetricSeriesEntityIndex(t *testing.T) {
+	for _, upgrade := range []bool{false, true} {
+		name := "fresh"
+		if upgrade {
+			name = "version_2"
+		}
+		t.Run(name, func(t *testing.T) {
+			conn, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "metrics.db"))
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, conn.Close()) })
+			if upgrade {
+				for _, statement := range schemaStatements {
+					if strings.Contains(statement, "idx_metrics_entity") {
+						continue
+					}
+					_, err = conn.ExecContext(t.Context(), statement)
+					require.NoError(t, err)
+				}
+				_, err = conn.ExecContext(t.Context(), "PRAGMA user_version = 2")
+				require.NoError(t, err)
+			} else {
+				require.NoError(t, ensureSchema(conn))
+			}
+			_, err = conn.ExecContext(t.Context(), `INSERT INTO metrics
+				(granularity, dimension, bucket_start, entity, total) VALUES
+				('hour', 'client', 100, 'client-a', 1),
+				('hour', 'client', 200, 'client-a', 2),
+				('hour', 'client', 300, 'client-a', 3),
+				('hour', 'client', 100, 'client-b', 9),
+				('minute', 'client', 100, 'client-a', 8),
+				('hour', 'domain', 100, 'client-a', 7)`)
+			require.NoError(t, err)
+			require.NoError(t, ensureSchema(conn))
+			for _, entity := range []string{"client-a", ""} {
+				query, args := metricSeriesQuery(DimensionClient, GranularityHour, entity, 100, 200)
+				plan := metricSeriesPlan(t, conn, query, args)
+				if entity != "" {
+					require.Contains(t, plan, "entity=? AND bucket_start>?")
+				} else {
+					require.Contains(t, plan, "USING PRIMARY KEY")
+				}
+				require.NotContains(t, plan, "TEMP B-TREE")
+				rows, err := conn.QueryContext(t.Context(), query, args...)
+				require.NoError(t, err)
+				result, err := scanMetricRows(rows)
+				require.NoError(t, err)
+				if entity != "" {
+					require.Len(t, result, 2)
+					require.Equal(t, "client-a", result[0].Entity)
+					require.Equal(t, uint64(1), result[0].Total)
+					require.Equal(t, int64(200), result[1].BucketStart)
+					require.Equal(t, uint64(2), result[1].Total)
+				} else {
+					require.Len(t, result, 3)
+					require.Equal(t, "client-b", result[1].Entity)
+					require.Equal(t, uint64(9), result[1].Total)
+				}
+			}
+			var version int
+			require.NoError(t, conn.QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&version))
+			require.Equal(t, 3, version)
+		})
+	}
+}
+
+func metricSeriesPlan(t *testing.T, conn *sql.DB, query string, args []any) string {
+	t.Helper()
+	rows, err := conn.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
+	require.NoError(t, err)
+	defer rows.Close()
+	var plan strings.Builder
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		require.NoError(t, rows.Scan(&id, &parent, &unused, &detail))
+		plan.WriteString(detail)
+	}
+	require.NoError(t, rows.Err())
+
+	return plan.String()
+}

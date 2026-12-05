@@ -38,7 +38,7 @@ const (
 
 	// schemaVersion is stored in PRAGMA user_version. A database created by a
 	// newer version of brolly is refused instead of being silently used.
-	schemaVersion = 2
+	schemaVersion = 3
 
 	// writeConnections bounds the pool. SQLite allows one writer at a time and
 	// any number of readers under WAL, so a small pool is enough.
@@ -57,15 +57,15 @@ var (
 )
 
 // Schema. The metrics primary key is ordered granularity → dimension →
-// bucket_start → entity, which makes every hot read a contiguous primary-key
-// range scan:
+// bucket_start → entity, which supports primary-key range scans:
 //
 //   - series:      granularity + dimension + bucket range
 //   - top lists:   granularity + dimension (window rollups only have bucket 0)
 //   - retention:   granularity + bucket range
 //
 // Because the table is WITHOUT ROWID, scanning that range reads the full rows
-// from the B-tree without a second lookup.
+// from the B-tree without a second lookup. Entity-filtered series use a
+// secondary index with entity before the bucket range.
 //
 //nolint:gochecknoglobals // immutable schema definition
 var schemaStatements = []string{
@@ -100,6 +100,8 @@ var schemaStatements = []string{
 		updated_at       INTEGER NOT NULL DEFAULT 0,
 		PRIMARY KEY (granularity, dimension, bucket_start, entity)
 	) WITHOUT ROWID`,
+	`CREATE INDEX IF NOT EXISTS idx_metrics_entity
+		ON metrics (granularity, dimension, entity, bucket_start)`,
 }
 
 // InitDB opens (or reuses) the local SQLite database and creates the schema if
