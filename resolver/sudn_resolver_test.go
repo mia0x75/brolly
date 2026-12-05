@@ -194,7 +194,7 @@ var _ = Describe("SudnResolver", Label("sudnResolver"), func() {
 		})
 
 		It("should forward home.arpa. IN DS", func() {
-			Expect(sut.Resolve(ctx, newRequest("something.home.arpa.", DS))).
+			Expect(sut.Resolve(ctx, newRequest("home.arpa.", DS))).
 				Should(
 					SatisfyAll(
 						// setup code doesn't care about the question

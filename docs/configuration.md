@@ -1540,6 +1540,11 @@ Some RFCs have optional recommendations, which are configurable as described bel
 However, you can completely deactivate the blocking of SUDN by setting enable to false.
 Warning! You should only disable this if your upstream DNS server is local, as it shouldn't be disabled for remote upstreams.
 
+`home.arpa.` and `service.arpa.` are locally served empty zones. Queries at the zone apex return NODATA;
+names below it return NXDOMAIN. Only an exact-apex DS query is forwarded for the parent's delegation proof.
+Custom DNS and conditional upstreams take priority. To use DNS-SD under `default.service.arpa`, configure
+custom zone records or a conditional upstream for that domain pointing to your local service-discovery DNS server.
+
 This also covers [RFC 9462 (Discovery of Designated Resolvers)](https://www.rfc-editor.org/rfc/rfc9462): queries
 for any name in `resolver.arpa.` (e.g. `_dns.resolver.arpa.`) are answered locally with NODATA and never
 forwarded upstream. Without this, stub resolvers (notably recent iOS/Android) can pick up a DDR answer from the

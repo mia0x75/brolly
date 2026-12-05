@@ -155,7 +155,10 @@ var (
 		// https://www.rfc-editor.org/rfc/rfc8375
 		//
 		// Section 4
-		"home.arpa.": sudnHomeArpa,
+		"home.arpa.": sudnLocallyServed("home.arpa."),
+
+		// RFC 9665: local service discovery must not leak to public upstreams.
+		"service.arpa.": sudnLocallyServed("service.arpa."),
 
 		// RFC 9462 (Discovery of Designated Resolvers)
 		// https://www.rfc-editor.org/rfc/rfc9462
@@ -246,11 +249,18 @@ func sudnRFC6762AppendixG(request *model.Request, cfg *config.SUDN) *model.Respo
 	return sudnNXDomain(request, cfg)
 }
 
-func sudnHomeArpa(request *model.Request, cfg *config.SUDN) *model.Response {
-	if request.Req.Question[0].Qtype == dns.TypeDS {
-		// DS queries must be forwarded
-		return nil
-	}
+func sudnLocallyServed(zone string) sudnHandler {
+	return func(request *model.Request, cfg *config.SUDN) *model.Response {
+		question := request.Req.Question[0]
+		if strings.EqualFold(question.Name, zone) {
+			if question.Qtype == dns.TypeDS {
+				// Only the parent's proof for the zone's unsigned delegation is forwarded.
+				return nil
+			}
 
-	return sudnNXDomain(request, cfg)
+			return sudnNoData(request, cfg)
+		}
+
+		return sudnNXDomain(request, cfg)
+	}
 }
