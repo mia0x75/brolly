@@ -4,7 +4,7 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-test("DNS log filtering and paging", { timeout: 15_000 }, async () => {
+test("DNS log errors and paging", { timeout: 15_000 }, async () => {
   const browser = new Window({ url: "https://localhost/" });
   const values = {
     window: browser,
@@ -46,6 +46,7 @@ test("DNS log filtering and paging", { timeout: 15_000 }, async () => {
   const cursors: Array<string | null> = [];
   const filters: URLSearchParams[] = [];
   const pending = Promise.withResolvers<Response>();
+  let failLogs = true;
   const items = [
     ["", "A"],
     [null, "HTTPS"],
@@ -64,11 +65,12 @@ test("DNS log filtering and paging", { timeout: 15_000 }, async () => {
   globalThis.fetch = async (input) => {
     const url = new URL(String(input), "https://localhost/");
     if (url.pathname !== "/api/logs/query") return Response.json([]);
+    if (failLogs) return new Response("unavailable", { status: 503 });
     const cursor = url.searchParams.get("cursor");
     filters.push(url.searchParams);
     cursors.push(cursor);
     return cursor
-      ? pending.promise
+      ? pending.promise.then((response) => response.clone())
       : Response.json({ items, nextCursor: "page-two", hasMore: true });
   };
   const client = new QueryClient({
@@ -84,6 +86,16 @@ test("DNS log filtering and paging", { timeout: 15_000 }, async () => {
     assert.ok(button instanceof browser.HTMLButtonElement);
     return button;
   };
+  const refresh = async () => {
+    const button = container.querySelector('button[aria-label="Refresh"]');
+    assert.ok(button instanceof browser.HTMLButtonElement);
+    await act(async () => button.click());
+  };
+  const logsFailed = () =>
+    client
+      .getQueryCache()
+      .findAll({ queryKey: ["query-logs"] })
+      .some((query) => query.state.status === "error");
   const waitFor = async (
     check: () => boolean,
     message = "Timed out waiting for pagination",
@@ -104,12 +116,52 @@ test("DNS log filtering and paging", { timeout: 15_000 }, async () => {
         </QueryClientProvider>,
       );
     });
+    await waitFor(logsFailed, "The initial request should fail");
+    assert.match(
+      container.querySelector('[role="alert"]')?.textContent ?? "",
+      /Failed to fetch query logs/,
+    );
+    assert.doesNotMatch(container.textContent ?? "", /No results found/);
+    failLogs = false;
+    await refresh();
     await waitFor(() => !next().disabled);
+    assert.equal(container.querySelector('[role="alert"]'), null);
     assert.match(container.textContent ?? "", /192\.0\.2\.1/);
     assert.match(container.textContent ?? "", /192\.0\.2\.2/);
     assert.match(container.textContent ?? "", /known-client/);
     assert.match(container.textContent ?? "", /HTTPS/);
     assert.match(container.textContent ?? "", /PTR/);
+    failLogs = true;
+    await refresh();
+    await waitFor(logsFailed, "The background request should fail");
+    assert.match(
+      container.querySelector('[role="alert"]')?.textContent ?? "",
+      /Failed to fetch query logs/,
+    );
+    assert.match(container.textContent ?? "", /known-client/);
+    failLogs = false;
+    await refresh();
+    await waitFor(() => !logsFailed() && !next().disabled);
+    assert.equal(container.querySelector('[role="alert"]'), null);
+    failLogs = true;
+    await act(async () => next().click());
+    await waitFor(logsFailed, "The next page request should fail");
+    assert.match(
+      container.querySelector('[role="alert"]')?.textContent ?? "",
+      /Failed to fetch query logs/,
+    );
+    assert.doesNotMatch(container.textContent ?? "", /No results found/);
+    const returnToFirst = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent === "Return to first page",
+    );
+    assert.ok(returnToFirst instanceof browser.HTMLButtonElement);
+    await act(async () => returnToFirst.click());
+    await waitFor(
+      () => container.textContent?.includes("known-client") ?? false,
+    );
+    assert.equal(container.querySelector('[role="alert"]'), null);
+    assert.match(container.textContent ?? "", /Page 1/);
+    failLogs = false;
     await act(async () => {
       next().click();
     });
@@ -120,17 +172,18 @@ test("DNS log filtering and paging", { timeout: 15_000 }, async () => {
       next().click();
     });
     assert.ok(container.textContent?.includes("Page 2"));
-    assert.deepEqual(cursors, [null, "page-two"]);
+    assert.deepEqual(cursors, [null, null, "page-two"]);
     pending.resolve(
       Response.json({ items: [], nextCursor: "page-three", hasMore: true }),
     );
     await waitFor(() => !next().disabled);
+    assert.match(container.textContent ?? "", /No results found/);
     await act(async () => {
       next().click();
     });
     await waitFor(() => cursors.includes("page-three"));
     assert.ok(container.textContent?.includes("Page 3"));
-    assert.deepEqual(cursors, [null, "page-two", "page-three"]);
+    assert.deepEqual(cursors, [null, null, "page-two", "page-three"]);
     const input = container.querySelector("#query-log-filter");
     assert.ok(input instanceof browser.HTMLInputElement);
     for (const type of ["domain", "client"]) {

@@ -273,18 +273,31 @@ export function QueryLogs() {
         </div>
       </CardHeader>
       <CardContent>
-        <DataTable
-          columns={columns}
-          data={queryLogsData?.items ?? []}
-          pageIndex={pageIndex}
-          haveNext={haveNext}
-          onFirst={goFirst}
-          onPrev={goPrev}
-          onNext={goNext}
-          pageSize={pageSize}
-          onPageSizeChange={handlePageSizeChange}
-          isLoading={showLogsLoading}
-        />
+        {error && (
+          <p role="alert" className="text-destructive mb-4 text-sm">
+            Failed to fetch query logs. Use Refresh to try again.
+            {queryLogsData && " Previously loaded results are shown below."}
+          </p>
+        )}
+        {error && !queryLogsData && pageIndex > 0 && (
+          <Button type="button" variant="outline" size="sm" onClick={goFirst}>
+            Return to first page
+          </Button>
+        )}
+        {(!error || queryLogsData) && (
+          <DataTable
+            columns={columns}
+            data={queryLogsData?.items ?? []}
+            pageIndex={pageIndex}
+            haveNext={haveNext}
+            onFirst={goFirst}
+            onPrev={goPrev}
+            onNext={goNext}
+            pageSize={pageSize}
+            onPageSizeChange={handlePageSizeChange}
+            isLoading={showLogsLoading}
+          />
+        )}
       </CardContent>
     </Card>
   );
