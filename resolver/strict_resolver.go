@@ -70,6 +70,7 @@ func (r *StrictResolver) String() string {
 // Resolve sends the query request in a strict order to the upstream resolvers
 func (r *StrictResolver) Resolve(ctx context.Context, request *model.Request) (*model.Response, error) {
 	ctx, logger := r.log(ctx)
+	var failures []error
 
 	// start with first resolver
 	for _, resolver := range *r.resolvers.Load() {
@@ -79,6 +80,7 @@ func (r *StrictResolver) Resolve(ctx context.Context, request *model.Request) (*
 
 		resp, err := resolver.resolve(ctx, request)
 		if err != nil {
+			failures = append(failures, err)
 			// log error and try next upstream
 			if logger.Enabled(ctx, slog.LevelDebug) {
 				logger.LogAttrs(
@@ -105,5 +107,6 @@ func (r *StrictResolver) Resolve(ctx context.Context, request *model.Request) (*
 		return resp, nil
 	}
 
-	return nil, errors.New("resolution was not successful, no resolver returned an answer in time")
+	return nil, errors.Join(append(failures,
+		errors.New("resolution was not successful, no resolver returned an answer in time"))...)
 }
