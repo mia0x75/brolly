@@ -95,13 +95,15 @@ export function Operations() {
   const refreshListsMutation = useMutation({
     mutationFn: refreshLists,
     onSuccess: () => {
-      void invalidateStatistics();
       toast.success("Lists have been refreshed");
     },
     onError: (error: Error) => {
       toast.error("Failed to refresh lists", {
         description: error.message,
       });
+    },
+    onSettled: () => {
+      void invalidateStatistics();
     },
   });
 

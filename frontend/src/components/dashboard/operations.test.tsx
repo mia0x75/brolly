@@ -416,12 +416,14 @@ for (const scenario of [
   { operation: "reload lists", cached: false },
   { operation: "reload lists", cached: true },
   { operation: "failed clear cache", cached: false },
+  { operation: "failed reload lists", cached: false },
   { operation: "failed reload lists", cached: true },
 ] as const) {
-  test(`${scenario.operation} ${scenario.operation.startsWith("failed") ? "keeps" : "replaces"} an in-flight ${scenario.cached ? "cached" : "first"} statistics response`, async () => {
+  test(`${scenario.operation} ${scenario.operation === "failed clear cache" ? "keeps" : "replaces"} an in-flight ${scenario.cached ? "cached" : "first"} statistics response`, async () => {
     const failed = scenario.operation.startsWith("failed");
     const clearsCache = scenario.operation.includes("cache");
     const reloadsLists = scenario.operation.includes("lists");
+    const replacesStatistics = !failed || reloadsLists;
     const window = new Window({ url: "https://localhost/" });
     const globals = {
       window,
@@ -489,6 +491,7 @@ for (const scenario of [
       cacheEntries: 0,
     };
     const listed = { denylistGroups: 0, listedDomains: 0, allowlistDomains: 0 };
+    let allowlistDomains = 0;
     let totalQueries = 42;
     let summaryRequests = 0;
     let mutationRequests = 0;
@@ -530,7 +533,8 @@ for (const scenario of [
           forwarded: totalQueries,
         });
       }
-      if (url === "/api/stats/lists") return Response.json(listed);
+      if (url === "/api/stats/lists")
+        return Response.json({ ...listed, allowlistDomains });
       assert.equal(options?.method, "POST");
       assert.equal(
         url,
@@ -544,6 +548,7 @@ for (const scenario of [
       );
       mutationRequests++;
       if (!failed) totalQueries = 200;
+      if (reloadsLists) allowlistDomains = 200;
       return Response.json(
         { months: 1, queryLogsDeleted: 1, metricsDeleted: 0 },
         {
@@ -607,15 +612,37 @@ for (const scenario of [
         failed ? 42 : 200,
       );
       assert.match(container.textContent ?? "", failed ? /42/ : /200/);
-      assert.doesNotMatch(container.textContent ?? "", failed ? /200/ : /42/);
-      assert.equal(summaryRequests, failed ? 1 : 2);
+      if (!failed || !reloadsLists) {
+        assert.doesNotMatch(container.textContent ?? "", failed ? /200/ : /42/);
+      }
+      assert.equal(summaryRequests, replacesStatistics ? 2 : 1);
+      if (reloadsLists) {
+        assert.equal(
+          client.getQueryData<{ lists: { allowlistDomains: number } }>([
+            "stats-snapshot",
+          ])?.lists.allowlistDomains,
+          200,
+          "A partial list reload must publish its updated allowlist count",
+        );
+        assert.match(container.textContent ?? "", /200 allowlisted/);
+      }
+      if (failed && reloadsLists) {
+        assert.ok(
+          toast
+            .getHistory()
+            .some(
+              (item) =>
+                "title" in item && item.title === "Failed to refresh lists",
+            ),
+        );
+      }
       assert.equal(mutationRequests, 1, "maintenance mutations must not retry");
       for (const query of relatedQueries) {
         assert.equal(client.getQueryData(query.queryKey), failed ? 42 : 200);
-        assert.equal(query.signal()?.aborted, !failed);
+        assert.equal(query.signal()?.aborted, replacesStatistics);
         assert.equal(
           client.getQueryState([query.queryKey[0], "inactive"])?.isInvalidated,
-          !failed,
+          replacesStatistics,
         );
       }
       if (scenario.operation === "refresh" && !scenario.cached) {
