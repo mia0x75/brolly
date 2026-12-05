@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1095,7 +1096,11 @@ func (s *Server) resolve(ctx context.Context, request *model.Request) (response 
 		response, err = s.queryResolver.Resolve(ctx, request)
 		if err != nil {
 			if upstreamErr, ok := errors.AsType[*resolver.UpstreamServerError](err); ok {
-				response = &model.Response{Res: upstreamErr.Msg, RType: model.ResponseTypeRESOLVED, Reason: upstreamErr.Error()}
+				// Internal rewrites and CNAME lookups may have used a different question.
+				reply := upstreamErr.Msg.Copy()
+				reply.Id = request.Req.Id
+				reply.Question = slices.Clone(request.Req.Question)
+				response = &model.Response{Res: reply, RType: model.ResponseTypeRESOLVED, Reason: upstreamErr.Error()}
 			} else {
 				return nil, fmt.Errorf("query resolution failed: %w", err)
 			}
