@@ -207,7 +207,11 @@ func (r *DNS64Resolver) synthesizeFromA(
 			logger.DebugContext(ctx, fmt.Sprintf("A query failed: %v", err))
 		}
 
-		return aaaaResponse, nil // Return original AAAA response
+		return nil, err
+	}
+
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 
 	if aResponse.Res.Truncated {
@@ -219,19 +223,13 @@ func (r *DNS64Resolver) synthesizeFromA(
 		return &truncated, nil
 	}
 
-	// A block is a policy decision; never translate its sink address into a reachable IPv6 address.
-	if aResponse.RType == model.ResponseTypeBLOCKED {
-		return model.NewResponseWithRcode(originalRequest, aResponse.Res.Rcode,
-			aResponse.RType, aResponse.Reason), nil
-	}
-
-	// Preserve denial responses, including any alias chain to the nonexistent name. Only the
-	// message ID and question belong to the original AAAA transaction.
-	if aResponse.Res.Rcode == dns.RcodeServerFailure || aResponse.Res.Rcode == dns.RcodeNameError {
+	// RFC 6147 §5.1.6 uses A-side errors as the final answer, preserving their metadata.
+	// Only the message ID and question belong to the original AAAA transaction.
+	if aResponse.Res.Rcode != dns.RcodeSuccess {
 		failure := *aResponse
 		failure.Res = aResponse.Res.Copy()
 		failure.Res.Id = originalRequest.Req.Id
-		failure.Res.Question = originalRequest.Req.Question
+		failure.Res.Question = slices.Clone(originalRequest.Req.Question)
 		if failure.Res.Rcode == dns.RcodeNameError && failure.Reason == "" {
 			failure.Reason = "NXDOMAIN"
 		}
@@ -245,9 +243,10 @@ func (r *DNS64Resolver) synthesizeFromA(
 		return &failure, nil
 	}
 
-	// Other RCODEs: treat as empty response (RFC 6147 §5.1.2), never synthesize from a refusal.
-	if aResponse.Res.Rcode != dns.RcodeSuccess {
-		return aaaaResponse, nil
+	// A block is a policy decision; never translate its sink address into a reachable IPv6 address.
+	if aResponse.RType == model.ResponseTypeBLOCKED {
+		return model.NewResponseWithRcode(originalRequest, aResponse.Res.Rcode,
+			aResponse.RType, aResponse.Reason), nil
 	}
 
 	// Extract A records from response

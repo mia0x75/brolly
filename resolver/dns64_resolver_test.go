@@ -766,8 +766,11 @@ var _ = Describe("DNS64Resolver", func() {
 			resp, err := sut.Resolve(ctx, &model.Request{Req: request})
 
 			Expect(err).Should(Succeed())
-			Expect(resp.Res.Rcode).Should(Equal(dns.RcodeSuccess))
-			Expect(resp.Res.Answer).Should(BeEmpty())
+			Expect(resp.Res.Rcode).Should(Equal(dns.RcodeRefused))
+			Expect(resp.Res.Question).Should(Equal(request.Question))
+			Expect(resp.Res.Id).Should(Equal(request.Id))
+			Expect(resp.Res.Answer).Should(Equal(aResponse.Answer))
+			Expect(resp.RType).ShouldNot(Equal(model.ResponseTypeSYNTHESIZED))
 		})
 	})
 
