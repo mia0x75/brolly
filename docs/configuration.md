@@ -1996,7 +1996,7 @@ DNS64 adds overhead to DNS resolution:
 
 - **Additional A query**: Every AAAA query that requires synthesis triggers an additional A query
 - **Caching is critical**: Enable caching to minimize upstream query load
-- **Cache hit rate**: With caching, a repeated query gets its AAAA and A responses from the cache; the synthesis itself is done for every query. The exception is a query with the CD bit set: the responses to it carry that bit (RFC 4035 §3.2.2), and the cache stores no NOERROR response that does
+- **Cache hit rate**: With caching, a repeated query gets its AAAA and A responses from the cache; the synthesis itself is done for every query. A query with the CD bit set may read a safe cached response, but cannot fill the shared cache with either NOERROR or NXDOMAIN, even when the upstream clears the response's CD bit
 
 !!! warning "Enable Caching for DNS64"
     DNS64 without caching will **double** upstream query load (one AAAA + one A per query). Brolly will log a warning if DNS64 is enabled without caching.

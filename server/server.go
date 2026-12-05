@@ -1083,11 +1083,11 @@ func (s *Server) resolve(ctx context.Context, request *model.Request) (response 
 	util.RemoveEdns0OptionKeepRecord[*dns.EDNS0_COOKIE](request.Req)
 
 	switch {
-	case len(request.Req.Question) == 0:
+	case len(request.Req.Question) != 1:
 		m := new(dns.Msg)
 		m.SetRcode(request.Req, dns.RcodeFormatError)
 
-		log.FromCtx(ctx).ErrorContext(ctx, "query has no questions")
+		log.FromCtx(ctx).ErrorContext(ctx, "query must have exactly one question")
 
 		response = &model.Response{Res: m, RType: model.ResponseTypeCUSTOMDNS, Reason: "CUSTOM DNS"}
 	default:

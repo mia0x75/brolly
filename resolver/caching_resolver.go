@@ -101,7 +101,8 @@ func (r *CachingResolver) reloadCacheEntry(ctx context.Context, cacheKey string)
 	// only refresh entries the normal put path would cache: upstream-derived,
 	// successful, not truncated and without the CD flag (mirrors putInCache).
 	if !isCacheableResponseType(response.RType) ||
-		response.Res.Rcode != dns.RcodeSuccess || !isResponseCacheable(response.Res) {
+		response.Res.Rcode != dns.RcodeSuccess || !isResponseCacheable(response.Res) ||
+		!responseMatchesRequest(req.Req, response.Res) {
 		return nil, 0
 	}
 
@@ -179,6 +180,10 @@ func (r *CachingResolver) LogConfig(logger *slog.Logger) {
 // the cache and returns it or delegates to the next resolver
 func (r *CachingResolver) Resolve(ctx context.Context, request *model.Request) (response *model.Response, err error) {
 	ctx, logger := r.log(ctx)
+
+	if len(request.Req.Question) != 1 {
+		return &model.Response{Res: new(dns.Msg).SetRcode(request.Req, dns.RcodeFormatError)}, nil
+	}
 
 	if !r.IsEnabled() || !r.isRequestCacheable(request) {
 		logger.DebugContext(ctx, "skip cache")
@@ -345,7 +350,7 @@ func (r *CachingResolver) resolveUncached(
 	owned := *response
 	owned.Res = response.Res.Copy()
 	response = &owned
-	r.putInCache(ctx, logger, cacheKey, response)
+	r.putInCache(ctx, logger, cacheKey, request, response)
 
 	return response, nil
 }
@@ -412,7 +417,7 @@ func (r *CachingResolver) setTTLInCachedResponse(resp *dns.Msg, ttl time.Duratio
 // isRequestCacheable returns true if the request should be cached
 func (r *CachingResolver) isRequestCacheable(request *model.Request) bool {
 	// Non-recursive replies may be referrals, not complete recursive answers.
-	if !request.Req.RecursionDesired {
+	if request.Req.Opcode != dns.OpcodeQuery || !request.Req.RecursionDesired {
 		return false
 	}
 
@@ -504,9 +509,11 @@ func (r *CachingResolver) putInCache(
 	ctx context.Context,
 	logger *slog.Logger,
 	cacheKey string,
+	request *model.Request,
 	response *model.Response,
 ) {
-	if !isCacheableResponseType(response.RType) || !isResponseCacheable(response.Res) {
+	if request.Req.CheckingDisabled || !isCacheableResponseType(response.RType) ||
+		!isResponseCacheable(response.Res) || !responseMatchesRequest(request.Req, response.Res) {
 		return
 	}
 

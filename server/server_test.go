@@ -490,6 +490,8 @@ var _ = Describe("Running DNS server", func() {
 		DescribeTable("rejects invalid DoH bodies at the correct boundary",
 			func(method string, size, status int) {
 				raw := bytes.Repeat([]byte{'t'}, size)
+				// Keep the header valid so malformed question data reaches body parsing.
+				copy(raw, []byte{0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0})
 				target := queryURL
 				if method == http.MethodGet {
 					target += "?dns=" + base64.RawURLEncoding.EncodeToString(raw)

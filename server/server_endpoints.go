@@ -1,8 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -153,14 +155,40 @@ func (s *Server) dohPostRequestHandler(rw http.ResponseWriter, req *http.Request
 }
 
 func (s *Server) processDohMessage(rawMsg []byte, rw http.ResponseWriter, httpReq *http.Request) {
-	msg := new(dns.Msg)
-	if err := msg.Unpack(rawMsg); err != nil {
-		logger().ErrorContext(httpReq.Context(), fmt.Sprint("can't deserialize message: ", err))
+	var header dns.Header
+	if err := binary.Read(bytes.NewReader(rawMsg), binary.BigEndian, &header); err != nil {
 		http.Error(rw, err.Error(), http.StatusBadRequest)
 
 		return
 	}
 
+	// Match the native listeners' header refusal before parsing untrusted sections.
+	action := dns.DefaultMsgAcceptFunc(header)
+	msg := new(dns.Msg)
+	unpackErr := msg.Unpack(rawMsg)
+	switch action {
+	case dns.MsgAccept:
+		if unpackErr != nil {
+			logger().ErrorContext(httpReq.Context(), fmt.Sprint("can't deserialize message: ", unpackErr))
+			http.Error(rw, unpackErr.Error(), http.StatusBadRequest)
+
+			return
+		}
+	case dns.MsgIgnore:
+		http.Error(rw, "message is not a query", http.StatusBadRequest)
+
+		return
+	case dns.MsgReject, dns.MsgRejectNotImplemented:
+		reply := &dns.Msg{MsgHdr: msg.MsgHdr}
+		reply.SetRcodeFormatError(msg)
+		reply.Zero = false
+		if action == dns.MsgRejectNotImplemented {
+			reply.Opcode, reply.Rcode = msg.Opcode, dns.RcodeNotImplemented
+		}
+		util.LogOnError(httpReq.Context(), "can't write message: ", httpMsgWriter{rw}.WriteMsg(reply))
+
+		return
+	}
 	if msg.Response || msg.Opcode != dns.OpcodeQuery || len(msg.Question) != 1 {
 		http.Error(rw, "expected a DNS query with exactly one question", http.StatusBadRequest)
 

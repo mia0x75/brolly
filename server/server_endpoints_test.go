@@ -124,7 +124,11 @@ func TestDoHRejectsNonQueries(t *testing.T) {
 					} else {
 						srv.dohPostRequestHandler(recorder, request)
 					}
-					require.Equal(t, http.StatusBadRequest, recorder.Code)
+					want := http.StatusOK
+					if tc.name == "response" || tc.name == "notify" {
+						want = http.StatusBadRequest
+					}
+					require.Equal(t, want, recorder.Code)
 				})
 			}
 			upstream.AssertNotCalled(t, "Resolve", mock.Anything, mock.Anything)

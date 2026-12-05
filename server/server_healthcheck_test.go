@@ -94,7 +94,15 @@ func TestDoHHealthcheckStillRejectsInvalidQueries(t *testing.T) {
 			request.Header.Set(contentTypeHeader, dnsContentType)
 			response := httptest.NewRecorder()
 			srv.dohPostRequestHandler(response, request)
-			require.Equal(t, http.StatusBadRequest, response.Code)
+			if tc.name == "multiple questions" {
+				require.Equal(t, http.StatusOK, response.Code)
+				reply := new(dns.Msg)
+				require.NoError(t, reply.Unpack(response.Body.Bytes()))
+				require.Equal(t, dns.RcodeFormatError, reply.Rcode)
+				require.Empty(t, reply.Question)
+			} else {
+				require.Equal(t, http.StatusBadRequest, response.Code)
+			}
 		})
 	}
 }
