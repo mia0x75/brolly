@@ -84,7 +84,7 @@ export function StatisticsOverview() {
             value={overview ? `${formatPercent(overview.cacheHitRate)}%` : "0%"}
             icon={Database}
             isLoading={isLoading}
-            tooltip="Share of lookups served from the cache since the last start"
+            tooltip="Share of cached and forwarded lookups served from the cache. The all-time counters survive a history cleanup and a restart."
             detail={
               overview
                 ? `${formatCount(overview.cacheEntries)} cached entries`
