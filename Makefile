@@ -183,6 +183,7 @@ test-clean: ## Verify clean path guards without deleting files
 
 test-release-gating: ## Verify release workflow promotion gates
 	python3 scripts/test-release-gating.py
+	python3 scripts/test-smoke-login.py
 
 fuzz: check-go ## run each fuzz target for FUZZ_TIME (default 30s); e.g. make fuzz FUZZ_TIME=2m
 	@set -e; \

@@ -33,6 +33,9 @@ on:
           - 6
           - 7
 
+permissions:
+  contents: read
+
 jobs:
   build:
     # macOS binaries need the macOS system libraries and are therefore built
@@ -44,17 +47,20 @@ jobs:
           if [[ "${{ inputs.goos }}" == "windows" && "${{ inputs.goarch }}" == "arm" ]] || \
             [[ "${{ inputs.goos }}" == "windows" && "${{ inputs.goarch }}" == "arm64" ]] || \
             [[ "${{ inputs.goos }}" == "darwin" && "${{ inputs.goarch }}" == "arm" ]]; then
-            echo "## Unsupported input" >> $GITHUB_STEP_SUMMARY
-            echo "" >> $GITHUB_STEP_SUMMARY
-            echo "Combination not supported: ">> $GITHUB_STEP_SUMMARY
-            echo " - goos=${{ inputs.goos }}" >> $GITHUB_STEP_SUMMARY
-            echo " - goarch=${{ inputs.goarch }}" >> $GITHUB_STEP_SUMMARY
+            {
+              echo "## Unsupported input"
+              echo ""
+              echo "Combination not supported: "
+              echo " - goos=${{ inputs.goos }}"
+              echo " - goarch=${{ inputs.goarch }}"
+            } >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
 
       - name: Check out code into the Go module directory
         uses: actions/checkout@v7
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Setup Golang
@@ -88,13 +94,17 @@ jobs:
             git remote add upstream https://github.com/mia0x75/brolly.git
             git fetch upstream
           fi
-          echo "version=$(git describe --always --tags)" >> $GITHUB_OUTPUT
+          echo "version=$(git describe --always --tags)" >> "$GITHUB_OUTPUT"
           if [[ "${{ inputs.goarch }}" == "arm" ]]; then
-            echo "arch=${{ inputs.goarch }}${{ inputs.goarm }}" >> $GITHUB_OUTPUT
-            echo "arm=${{ inputs.goarm }}" >> $GITHUB_OUTPUT
+            {
+              echo "arch=${{ inputs.goarch }}${{ inputs.goarm }}"
+              echo "arm=${{ inputs.goarm }}"
+            } >> "$GITHUB_OUTPUT"
           else
-            echo "arch=${{ inputs.goarch }}" >> $GITHUB_OUTPUT
-            echo "arm=" >> $GITHUB_OUTPUT
+            {
+              echo "arch=${{ inputs.goarch }}"
+              echo "arm="
+            } >> "$GITHUB_OUTPUT"
           fi
 
       - name: Build

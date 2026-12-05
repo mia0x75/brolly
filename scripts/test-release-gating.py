@@ -20,6 +20,65 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 
 
+class WorkflowSecurityTest(unittest.TestCase):
+    def setUp(self):
+        self.workflows = {
+            path.name: yaml.load(path.read_text(), Loader=yaml.BaseLoader)
+            for path in (ROOT / ".github/workflows").glob("*.y*ml")
+        }
+
+    def test_checkouts_do_not_persist_credentials(self):
+        for name, workflow in self.workflows.items():
+            for job in workflow["jobs"].values():
+                for step in job.get("steps", []):
+                    if step.get("uses", "").startswith("actions/checkout@"):
+                        with self.subTest(workflow=name):
+                            self.assertEqual(step.get("with", {}).get("persist-credentials"), "false")
+
+    def test_effective_permissions(self):
+        expected = {
+            "build-bin.yml": {"build": {"contents": "read"}},
+            "pr-title.yml": {"pr-title": {"pull-requests": "read"}},
+            "makefile.yml": {"make": {"contents": "read"}},
+            "development-docker.yml": {
+                "check": {},
+                "docker": {"contents": "read", "packages": "write"},
+                "repo-scan": {"contents": "read", "actions": "read", "security-events": "write"},
+                "image-scan": {"contents": "read", "actions": "read", "security-events": "write", "packages": "read"},
+                "image-test": {"packages": "read"},
+            },
+        }
+        for name, jobs in expected.items():
+            workflow = self.workflows[name]
+            for name_job, scopes in jobs.items():
+                with self.subTest(workflow=name, job=name_job):
+                    self.assertEqual(workflow["jobs"][name_job].get("permissions", workflow.get("permissions")), scopes)
+
+    def test_existing_privilege_boundaries(self):
+        expected = {
+            "release.yml": {"contents": "read"},
+            "docs.yml": {"contents": "read", "pages": "write", "id-token": "write"},
+            "codeql-analysis.yml": {"contents": "read", "actions": "read", "security-events": "write"},
+            "close_stale.yml": {"issues": "write", "pull-requests": "write"},
+            "dependabot-auto-merge.yml": {"contents": "write", "pull-requests": "write"},
+        }
+        for name, scopes in expected.items():
+            workflow = self.workflows[name]
+            for name_job, job in workflow["jobs"].items():
+                want = scopes
+                if name == "release.yml" and name_job in {"build", "finalize"}:
+                    want = {"contents": "write"}
+                with self.subTest(workflow=name, job=name_job):
+                    self.assertEqual(job.get("permissions", workflow.get("permissions")), want)
+
+    def test_metadata_migration_retains_channel_gate(self):
+        job = self.workflows["release.yml"]["jobs"]["docker"]
+        meta = next(step for step in job["steps"] if step.get("id") == "docker_meta")
+        self.assertEqual(meta["uses"].split("@")[0], "docker/metadata-action")
+        self.assertEqual(meta["with"]["flavor"], "latest=false")
+        self.assertEqual(job["outputs"]["tags"], "${{ steps.docker_meta.outputs.tags }}")
+
+
 class ReleaseGatingTest(unittest.TestCase):
     def setUp(self):
         self.jobs = yaml.safe_load(
@@ -166,17 +225,13 @@ class DevelopmentDockerTagTest(unittest.TestCase):
             if step.get("id") == "get_vars"
         )
 
-    def run_vars(self, branch):
+    def run_vars(self, branch, ref_prefix="refs/heads/"):
         ref = subprocess.run(
             ["git", "check-ref-format", "--branch", branch],
             capture_output=True, text=True, check=False,
         )
         self.assertEqual(ref.returncode, 0, ref.stderr)
         self.assertNotIn("/", branch)
-        self.assertTrue(any(
-            fnmatchcase(branch, pattern)
-            for pattern in self.workflow["on"]["push"]["branches"]
-        ))
         with tempfile.TemporaryDirectory() as workdir:
             output = Path(workdir) / "outputs"
             result = subprocess.run(
@@ -184,7 +239,7 @@ class DevelopmentDockerTagTest(unittest.TestCase):
 git() { printf '%s\\n' v0.0.0; }
 ''' + self.step["run"].replace("${{ github.repository }}", "example/brolly")],
                 cwd=workdir,
-                env={**os.environ, "GITHUB_REF": "refs/heads/" + branch,
+                env={**os.environ, "GITHUB_REF": ref_prefix + branch,
                      "GITHUB_OUTPUT": str(output)},
                 capture_output=True, text=True, check=False,
             )
@@ -218,31 +273,42 @@ git() { printf '%s\\n' v0.0.0; }
             "ghcr.io/example/brolly:main , ghcr.io/example/brolly:development",
         )
 
+    def test_version_tag_build_does_not_publish_release_or_main_channels(self):
+        values = self.run_vars("v0.38.0", ref_prefix="refs/tags/")
+        self.assertRegex(
+            values["tags"],
+            r"\Aghcr.io/example/brolly:refs-tags-v0\.38\.0-[a-f0-9]{12}\Z",
+        )
+
 
 class MakefileGatingTest(unittest.TestCase):
-    def test_embedded_input_changes_trigger_push_checks(self):
-        workflow = yaml.load(
-            (ROOT / ".github/workflows/makefile.yml").read_text(),
-            Loader=yaml.BaseLoader,
-        )
-        events = workflow["on"]
-        self.assertIn("pull_request", events)
-        paths = events["push"]["paths"]
-        self.assertIn(".github/workflows/development-docker.yml", paths)
-        for path in (
-            "web/index.html",
-            "web/robots.txt",
-            "web/static/rapidoc.html",
-            "web/static/assets/example.js",
-            "web/dashboard/assets/example.js",
-            "docs/api/openapi.yaml",
-            "docs/config.schema.json",
-        ):
-            with self.subTest(path=path):
-                self.assertTrue(any(fnmatchcase(path, pattern) for pattern in paths))
-        self.assertFalse(
-            any(fnmatchcase("docs/configuration.md", pattern) for pattern in paths)
-        )
+    def test_main_and_version_tags_trigger_push_checks(self):
+        for filename in ("makefile.yml", "codeql-analysis.yml", "development-docker.yml"):
+            workflow = yaml.load(
+                (ROOT / ".github/workflows" / filename).read_text(),
+                Loader=yaml.BaseLoader,
+            )
+            events = workflow["on"]
+            if filename != "development-docker.yml":
+                self.assertIn("pull_request", events)
+            push = events["push"]
+            for kind, ref, expected in (
+                ("branches", "main", True),
+                ("branches", "feature/checks", False),
+                ("branches", "fb-checks", False),
+                ("branches", "main-preview", False),
+                ("tags", "v0.38.0", True),
+                ("tags", "v0.39.0-rc.1", True),
+                ("tags", "release-0.38.0", False),
+            ):
+                with self.subTest(workflow=filename, kind=kind, ref=ref):
+                    self.assertEqual(
+                        any(fnmatchcase(ref, pattern) for pattern in push.get(kind, [])),
+                        expected,
+                    )
+            with self.subTest(workflow=filename):
+                for filter_name in ("paths", "paths-ignore", "branches-ignore", "tags-ignore"):
+                    self.assertNotIn(filter_name, push)
 
 
 class SmokeProcessTest(unittest.TestCase):

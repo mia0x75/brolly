@@ -2,27 +2,13 @@ name: Makefile
 
 on:
   push:
-    paths:
-      - .github/workflows/makefile.yml
-      - .github/workflows/release.yml
-      - .github/workflows/development-docker.yml
-      - Dockerfile
-      - Makefile
-      - "**.go"
-      - "go.*"
-      - "frontend/**"
-      - "helpertest/data/**"
-      - "web/**"
-      - docs/api/openapi.yaml
-      - docs/config.schema.json
-      - scripts/test-release-gating.py
-      - scripts/test-make-clean.py
-      - scripts/requirements-test.txt
+    branches:
+      - main
+    tags:
+      - v*
   pull_request:
 
 permissions:
-  security-events: write
-  actions: read
   contents: read
 
 env:
@@ -42,6 +28,8 @@ jobs:
     steps:
       - name: Check out code into the Go module directory
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install release test dependencies
         if: matrix.make == 'test-release-gating'
