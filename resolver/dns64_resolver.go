@@ -116,16 +116,24 @@ func (r *DNS64Resolver) Resolve(ctx context.Context, request *model.Request) (*m
 
 	// Pass query to next resolver
 	response, err := r.next.Resolve(ctx, request)
-	if err != nil || response.Res.Truncated || response.Res.Rcode != dns.RcodeSuccess ||
-		response.RType == model.ResponseTypeBLOCKED {
+	if err != nil || response.Res.Truncated || response.Res.Rcode == dns.RcodeNameError ||
+		response.RType == model.ResponseTypeBLOCKED || response.RType == model.ResponseTypeBOGUS {
 		return response, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
-	response, hasAAAA := r.filterAAAARecords(response)
-	if hasAAAA {
-		logger.DebugContext(ctx, "existing valid AAAA found, skipping synthesis")
+	// RFC 6147 §5.1.2 treats ordinary AAAA errors as empty answers, ignoring their records.
+	// Go errors remain terminal because the DNSSEC resolver has not validated those replies.
+	if response.Res.Rcode == dns.RcodeSuccess {
+		filtered, hasAAAA := r.filterAAAARecords(response)
+		response = filtered
+		if hasAAAA {
+			logger.DebugContext(ctx, "existing valid AAAA found, skipping synthesis")
 
-		return response, nil
+			return response, nil
+		}
 	}
 
 	// No valid AAAA records, query for A records and synthesize
