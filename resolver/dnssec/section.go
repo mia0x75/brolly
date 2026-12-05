@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/mia0x75/brolly/util"
 	"github.com/miekg/dns"
 )
 
@@ -296,15 +297,15 @@ func (ks chainKeys) logUnverified(ctx context.Context, r *rrsetResult, sigs int,
 	case insecure:
 		logger.DebugContext(ctx,
 			fmt.Sprintf("RRSIG verified for %s but chain of trust is insecure (no DS in parent) - treating as Insecure",
-				r.owner))
+				util.Obfuscate(r.owner)))
 	case r.status == ValidationResultIndeterminate:
 		// No trust anchor is above a signer (see classifyUndetermined)
 		logger.WarnContext(ctx, fmt.Sprintf("No chain of trust for %s (tried %d signatures), last error: %v - "+
-			"treating as Indeterminate", r.owner, sigs, r.err))
+			"treating as Indeterminate", util.Obfuscate(r.owner), sigs, util.Obfuscate(fmt.Sprint(r.err))))
 	default:
 		logger.WarnContext(ctx,
 			fmt.Sprintf("All RRSIG verification attempts failed for %s (tried %d signatures), last error: %v",
-				r.owner, sigs, r.err))
+				util.Obfuscate(r.owner), sigs, util.Obfuscate(fmt.Sprint(r.err))))
 	}
 }
 
@@ -326,15 +327,16 @@ func (v *Validator) maySign(ctx context.Context, sig *dns.RRSIG, r *rrsetResult)
 	switch {
 	case r.rrType == dns.TypeDNSKEY && signer != dns.CanonicalName(r.owner):
 		v.logger.DebugContext(ctx,
-			fmt.Sprintf("Skipping RRSIG: DNSKEY signer %s must equal owner %s (RFC 4035 §2.2)", sig.SignerName, r.owner))
+			fmt.Sprintf("Skipping RRSIG: DNSKEY signer %s must equal owner %s (RFC 4035 §2.2)",
+				util.Obfuscate(sig.SignerName), util.Obfuscate(r.owner)))
 	case !validateSignerName(signer, holder):
 		v.logger.DebugContext(ctx,
 			fmt.Sprintf("Skipping RRSIG: signer %s is not at or above %s, whose zone holds the RRset of %s "+
-				"(RFC 4035 §5.3.1)", sig.SignerName, holder, r.owner))
+				"(RFC 4035 §5.3.1)", util.Obfuscate(sig.SignerName), util.Obfuscate(holder), util.Obfuscate(r.owner)))
 	case v.hasTrustAnchorBelow(signer, holder):
 		v.logger.DebugContext(ctx,
 			fmt.Sprintf("Skipping RRSIG: a trust anchor below signer %s covers %s, and the closest one decides "+
-				"(RFC 6840 Appendix C.1)", sig.SignerName, holder))
+				"(RFC 6840 Appendix C.1)", util.Obfuscate(sig.SignerName), util.Obfuscate(holder)))
 	default:
 		return true
 	}
@@ -370,13 +372,13 @@ func (ks chainKeys) verifyWithSigner(ctx context.Context, r *rrsetResult, sig *d
 	if _, err := v.verifyRRset(ctx, r, []*dns.RRSIG{sig}, zone.keys); err != nil {
 		v.logger.DebugContext(ctx,
 			fmt.Sprintf("RRSIG verification failed for algorithm=%d, keytag=%d: %v (trying next RRSIG if available)",
-				sig.Algorithm, sig.KeyTag, err))
+				sig.Algorithm, sig.KeyTag, util.Obfuscate(err.Error())))
 
 		return ValidationResultBogus, err
 	}
 
 	v.logger.DebugContext(ctx, fmt.Sprintf("Successfully verified RRset for %s with algorithm=%d, keytag=%d",
-		r.owner, sig.Algorithm, sig.KeyTag))
+		util.Obfuscate(r.owner), sig.Algorithm, sig.KeyTag))
 
 	return ValidationResultSecure, nil
 }
@@ -412,7 +414,7 @@ func (v *Validator) proveExpansions(ctx context.Context, authority []rrsetResult
 				r.lifetime = min(r.lifetime, denial.lifetime)
 			case ValidationResultBogus, ValidationResultIndeterminate:
 				v.logger.WarnContext(ctx, fmt.Sprintf("No proof that the wildcard %s answers for %s - treating the RRset as Bogus",
-					wildcardAt(encloser), r.owner))
+					util.Obfuscate(wildcardAt(encloser)), util.Obfuscate(r.owner)))
 			}
 		}
 	}

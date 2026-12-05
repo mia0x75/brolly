@@ -105,7 +105,7 @@ func (r *DNSSECResolver) answer(
 		validationCtx = dnssec.FirstAsk(validationCtx)
 	}
 	verdict := r.validator.Validate(validationCtx, response.Res, request.Req.Question[0])
-	logger.DebugContext(ctx, "DNSSEC validation result", "domain", request.Req.Question[0].Name,
+	logger.DebugContext(ctx, "DNSSEC validation result", "domain", util.Obfuscated(request.Req.Question[0].Name),
 		"result", verdict.Result.String())
 	switch verdict.Result {
 	case dnssec.ValidationResultBogus:
@@ -168,6 +168,7 @@ func (r *DNSSECResolver) upstreamGroup(ctx context.Context, logger *slog.Logger,
 
 func createServFailResponseDNSSEC(request *model.Request, code uint16, reason string) *model.Response {
 	response := model.NewResponseWithRcode(request, dns.RcodeServerFailure, model.ResponseTypeBOGUS, reason)
+	response.ReasonLabel = "DNSSEC validation failed"
 	response.Res.SetEdns0(ednsUDPSize, false)
 	util.SetEdns0Option(response.Res, &dns.EDNS0_EDE{
 		InfoCode: code, ExtraText: truncateText(reason, maxEDETextLength),

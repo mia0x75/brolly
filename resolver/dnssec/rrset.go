@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/mia0x75/brolly/util"
 	"github.com/miekg/dns"
 )
 
@@ -317,8 +318,8 @@ func (v *Validator) checkRRSIG(ctx context.Context, rrset []dns.RR, rrsig *dns.R
 	v.logger.DebugContext(ctx, fmt.Sprintf(
 		"verifyRRSIG: Using DNSKEY flags=%d, protocol=%d, algorithm=%d, "+
 			"Header.Name='%s' to verify RRSIG keytag=%d, algorithm=%d, SignerName='%s'",
-		key.Flags, key.Protocol, key.Algorithm, key.Header().Name,
-		rrsig.KeyTag, rrsig.Algorithm, rrsig.SignerName))
+		key.Flags, key.Protocol, key.Algorithm, util.Obfuscate(key.Header().Name),
+		rrsig.KeyTag, rrsig.Algorithm, util.Obfuscate(rrsig.SignerName)))
 
 	// RFC 4035 §5.3.1: the Labels field counts no more labels than the owner name has, as an RRSIG
 	// made for that name counts them (see isWildcardExpansion)
@@ -393,8 +394,8 @@ func (v *Validator) logFailedVerification(ctx context.Context, rrset []dns.RR, r
 	v.logger.DebugContext(ctx, fmt.Sprintf("Signature verification failed for RRset with %d records:", len(rrset)))
 
 	for i, rr := range rrset {
-		v.logger.DebugContext(ctx, fmt.Sprintf("  [%d] %s", i, rr.String()))
+		v.logger.DebugContext(ctx, fmt.Sprintf("  [%d] %s", i, util.Obfuscate(rr.String())))
 	}
 
-	v.logger.DebugContext(ctx, "  RRSIG: "+rrsig.String())
+	v.logger.DebugContext(ctx, "  RRSIG: "+util.Obfuscate(rrsig.String()))
 }

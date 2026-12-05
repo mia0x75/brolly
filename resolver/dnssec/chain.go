@@ -149,7 +149,8 @@ func (v *Validator) walk(ctx context.Context, domain string, mustBeZone bool) zo
 	// Check cache first. A name that is cached as part of its parent zone has the status of that
 	// zone, which the walk finds in the cache too.
 	if status := v.cachedZoneStatus(ctx, domain); status != nil && !status.noZoneCut {
-		v.logger.DebugContext(ctx, fmt.Sprintf("Using cached validation result for %s: %s", domain, status.result.String()))
+		v.logger.DebugContext(ctx, fmt.Sprintf("Using cached validation result for %s: %s",
+			util.Obfuscate(domain), status.result.String()))
 
 		return *status
 	}
@@ -171,7 +172,7 @@ func (v *Validator) walk(ctx context.Context, domain string, mustBeZone bool) zo
 	}
 
 	if start < 0 {
-		v.logger.DebugContext(ctx, "No trust anchor at or above "+domain)
+		v.logger.DebugContext(ctx, "No trust anchor at or above "+util.Obfuscate(domain))
 
 		return zoneStatus{result: ValidationResultIndeterminate}
 	}
@@ -203,7 +204,7 @@ func (v *Validator) walkDown(ctx context.Context, zone zoneStatus, names []strin
 		case !level.noZoneCut:
 			zone = level
 		case i == len(names)-1 && mustBeZone:
-			v.logger.WarnContext(ctx, name+" is not a zone, so it has no keys to sign with")
+			v.logger.WarnContext(ctx, util.Obfuscate(name)+" is not a zone, so it has no keys to sign with")
 
 			return zoneStatus{result: ValidationResultBogus}
 		}
@@ -248,7 +249,7 @@ func (v *Validator) walkLevel(ctx context.Context, name string, above *zoneStatu
 		if level.depth = above.depth + 1; level.depth > v.maxChainDepth {
 			v.logger.WarnContext(ctx,
 				fmt.Sprintf("Chain of trust to %s has more than the maximum chain depth of %d zones, rejecting",
-					name, v.maxChainDepth))
+					util.Obfuscate(name), v.maxChainDepth))
 
 			return zoneStatus{result: ValidationResultBogus}
 		}
@@ -271,13 +272,14 @@ func (v *Validator) walkLevel(ctx context.Context, name string, above *zoneStatu
 // The status has the lifetime of what proved it: the reply to the DS lookup and, for a Secure
 // zone, its DNSKEY RRset too.
 func (v *Validator) validateDelegation(ctx context.Context, domain string, parentZoneKeys []*dns.DNSKEY) zoneStatus {
-	v.logger.DebugContext(ctx, "Validating domain level: "+domain)
+	v.logger.DebugContext(ctx, "Validating domain level: "+util.Obfuscate(domain))
 
 	// Look up the DS records for the child domain from the parent zone
 	// Note: The DS query name is the child domain, but the response comes from parent's authority
 	dsResponse, err := v.lookup(ctx, domain, dns.TypeDS)
 	if err != nil {
-		v.logger.WarnContext(ctx, fmt.Sprintf("Failed to query DS for %s: %v", domain, err))
+		v.logger.WarnContext(ctx, fmt.Sprintf("Failed to query DS for %s: %v",
+			util.Obfuscate(domain), util.Obfuscate(err.Error())))
 
 		return zoneStatus{result: ValidationResultIndeterminate, err: err}
 	}
@@ -287,7 +289,7 @@ func (v *Validator) validateDelegation(ctx context.Context, domain string, paren
 	dsRecords, level := parent.dsRRset(ctx, domain, dsResponse)
 	switch {
 	case level.noZoneCut:
-		v.logger.DebugContext(ctx, domain+" is part of its parent zone, not a zone cut")
+		v.logger.DebugContext(ctx, util.Obfuscate(domain)+" is part of its parent zone, not a zone cut")
 
 		return level
 	case level.result != ValidationResultSecure:
@@ -319,18 +321,21 @@ func (v *Validator) validateZoneKeys(ctx context.Context, zone string, ks keySou
 	switch {
 	case err != nil:
 		// The lookup could not be completed: nothing to keep for the zone
-		v.logger.WarnContext(ctx, fmt.Sprintf("Failed to get DNSKEY for %s: %v", zone, err))
+		v.logger.WarnContext(ctx, fmt.Sprintf("Failed to get DNSKEY for %s: %v",
+			util.Obfuscate(zone), util.Obfuscate(err.Error())))
 
 		return zoneStatus{result: ValidationResultIndeterminate, err: err}
 	case r.status == ValidationResultSecure:
-		v.logger.DebugContext(ctx, fmt.Sprintf("Verified DNSKEY RRset of %s with the RRSIG of key %d", zone, r.sig.KeyTag))
+		v.logger.DebugContext(ctx, fmt.Sprintf("Verified DNSKEY RRset of %s with the RRSIG of key %d",
+			util.Obfuscate(zone), r.sig.KeyTag))
 
 		return zoneStatus{result: ValidationResultSecure, keys: dnskeysOf(r), lifetime: r.lifetime}
 	case r.status == ValidationResultInsecure:
 		v.logger.DebugContext(ctx,
-			"DS RRset of "+zone+" names only keys that cannot be verified with - treating zone as Insecure")
+			"DS RRset of "+util.Obfuscate(zone)+" names only keys that cannot be verified with - treating zone as Insecure")
 	default:
-		v.logger.WarnContext(ctx, fmt.Sprintf("Failed to verify DNSKEY RRset for %s: %v", zone, r.err))
+		v.logger.WarnContext(ctx, fmt.Sprintf("Failed to verify DNSKEY RRset for %s: %v",
+			util.Obfuscate(zone), util.Obfuscate(fmt.Sprint(r.err))))
 
 		return zoneStatus{result: r.status, err: r.err}
 	}
@@ -499,7 +504,7 @@ outer:
 
 				v.logger.WarnContext(ctx,
 					fmt.Sprintf("Exceeded KSK validation budget for domain %s, stopping with %d validated KSKs",
-						domain, len(validKSKs)))
+						util.Obfuscate(domain), len(validKSKs)))
 
 				break outer
 			}
@@ -511,7 +516,7 @@ outer:
 
 			if named[i] = true; !isKSK {
 				v.logger.DebugContext(ctx, fmt.Sprintf("Validated KSK for %s: flags=%d, algorithm=%d, keytag=%d",
-					domain, key.Flags, key.Algorithm, kskTag))
+					util.Obfuscate(domain), key.Flags, key.Algorithm, kskTag))
 
 				validKSKs, isKSK = append(validKSKs, key), true
 			}
@@ -596,7 +601,8 @@ func (ks parentKeys) dsRRset(
 		// No DS RRset of domain - check for authenticated denial of existence
 		return nil, ks.handleDSAbsence(ctx, domain, dsResponse)
 	case r.status != ValidationResultSecure:
-		ks.v.logger.WarnContext(ctx, fmt.Sprintf("DS RRset for %s is not signed by its parent zone: %v", domain, r.err))
+		ks.v.logger.WarnContext(ctx, fmt.Sprintf("DS RRset for %s is not signed by its parent zone: %v",
+			util.Obfuscate(domain), util.Obfuscate(fmt.Sprint(r.err))))
 
 		return nil, zoneStatus{result: ValidationResultBogus}
 	}
@@ -606,7 +612,8 @@ func (ks parentKeys) dsRRset(
 	})
 	if len(ds) == 0 {
 		ks.v.logger.DebugContext(ctx,
-			fmt.Sprintf("No DS record of %s has a supported algorithm and digest type - treating zone as Insecure", domain))
+			fmt.Sprintf("No DS record of %s has a supported algorithm and digest type - treating zone as Insecure",
+				util.Obfuscate(domain)))
 
 		return nil, zoneStatus{result: ValidationResultInsecure, lifetime: r.lifetime}
 	}
@@ -637,7 +644,7 @@ func (ks parentKeys) handleDSAbsence(ctx context.Context, domain string, dsRespo
 
 	// Check for NSEC/NSEC3 records proving DS doesn't exist
 	if !hasDenialRecords(dsResponse.Ns) {
-		v.logger.WarnContext(ctx, "No DS records for "+domain+" and no NSEC/NSEC3 proof - treating as Bogus")
+		v.logger.WarnContext(ctx, "No DS records for "+util.Obfuscate(domain)+" and no NSEC/NSEC3 proof - treating as Bogus")
 
 		return zoneStatus{result: ValidationResultBogus}
 	}
@@ -647,7 +654,8 @@ func (ks parentKeys) handleDSAbsence(ctx context.Context, domain string, dsRespo
 	denials, err := ks.verifyDenialSignatures(ctx, dsResponse.Ns)
 	if err != nil {
 		v.logger.WarnContext(ctx,
-			fmt.Sprintf("NSEC/NSEC3 proof of DS absence for %s is not signed by its parent zone: %v", domain, err))
+			fmt.Sprintf("NSEC/NSEC3 proof of DS absence for %s is not signed by its parent zone: %v",
+				util.Obfuscate(domain), util.Obfuscate(err.Error())))
 
 		return zoneStatus{result: ValidationResultBogus}
 	}
@@ -663,14 +671,14 @@ func (ks parentKeys) handleDSAbsence(ctx context.Context, domain string, dsRespo
 	if validationResult == ValidationResultSecure || validationResult == ValidationResultInsecure {
 		// Authenticated denial of existence OR NSEC3 opt-out - this is an unsigned delegation
 		v.logger.DebugContext(ctx,
-			"Validated NSEC/NSEC3 proof that DS doesn't exist for "+domain+" - insecure delegation")
+			"Validated NSEC/NSEC3 proof that DS doesn't exist for "+util.Obfuscate(domain)+" - insecure delegation")
 
 		return zoneStatus{result: ValidationResultInsecure, lifetime: denial.lifetime}
 	}
 
 	// NSEC/NSEC3 validation failed - could be an attack
 	v.logger.WarnContext(ctx,
-		"NSEC/NSEC3 records present but failed to prove DS absence for "+domain+" - treating as Bogus")
+		"NSEC/NSEC3 records present but failed to prove DS absence for "+util.Obfuscate(domain)+" - treating as Bogus")
 
 	return zoneStatus{result: ValidationResultBogus}
 }

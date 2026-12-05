@@ -92,7 +92,8 @@ func (r *CachingResolver) reloadCacheEntry(ctx context.Context, cacheKey string)
 
 	response, err := r.next.Resolve(ctx, req)
 	if err != nil {
-		logger.ErrorContext(ctx, fmt.Sprintf("can't prefetch '%s' %v", domainName, err))
+		logger.ErrorContext(ctx, "can't prefetch",
+			"domain", util.Obfuscated(domainName), "error", util.Obfuscated(err.Error()))
 
 		return nil, 0
 	}

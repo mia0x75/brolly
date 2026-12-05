@@ -145,7 +145,8 @@ func (d *denialSet) closestEncloser(name string) (encloser, next string) {
 		}
 
 		if hidesNamesBelow(rr.TypeBitMap) {
-			d.logger.Debug("NSEC3 record of " + candidate + " is that of a delegation or a DNAME - no closest encloser")
+			d.logger.Debug("NSEC3 record of " + util.Obfuscate(candidate) +
+				" is that of a delegation or a DNAME - no closest encloser")
 
 			break
 		}
@@ -177,14 +178,14 @@ func nextCloser(name, encloser string) string {
 // (see closestEncloser): next is empty then.
 func (d *denialSet) closestEncloserProof(encloser, next string) *encloserProof {
 	if next == "" {
-		d.logger.Debug("Could not find a closest encloser above " + d.name)
+		d.logger.Debug("Could not find a closest encloser above " + util.Obfuscate(d.name))
 
 		return nil
 	}
 
 	covered, optOut := d.cover(d.hash(next))
 	if !covered {
-		d.logger.Debug("Next closer name " + next + " not covered by any NSEC3")
+		d.logger.Debug("Next closer name " + util.Obfuscate(next) + " not covered by any NSEC3")
 
 		return nil
 	}
@@ -197,7 +198,8 @@ func (d *denialSet) closestEncloserProof(encloser, next string) *encloserProof {
 // (RFC 5155 §8.4)
 func (d *denialSet) nsec3NameError() ValidationResult {
 	if d.nsec3Err != nil {
-		d.logger.Warn(fmt.Sprintf("NSEC3 records for %s prove nothing: %v - treating as Bogus", d.name, d.nsec3Err))
+		d.logger.Warn(fmt.Sprintf("NSEC3 records for %s prove nothing: %v - treating as Bogus",
+			util.Obfuscate(d.name), util.Obfuscate(d.nsec3Err.Error())))
 
 		return ValidationResultBogus
 	}
@@ -209,12 +211,12 @@ func (d *denialSet) nsec3NameError() ValidationResult {
 
 	wildcard := wildcardAt(proof.encloser)
 	if covered, _ := d.cover(d.hash(wildcard)); !covered {
-		d.logger.Debug("Wildcard " + wildcard + " not covered by any NSEC3")
+		d.logger.Debug("Wildcard " + util.Obfuscate(wildcard) + " not covered by any NSEC3")
 
 		return ValidationResultBogus
 	}
 
-	d.logger.Debug("NSEC3 NXDOMAIN proof validated for " + d.name)
+	d.logger.Debug("NSEC3 NXDOMAIN proof validated for " + util.Obfuscate(d.name))
 
 	return proof.status()
 }
@@ -225,7 +227,8 @@ func (d *denialSet) nsec3NameError() ValidationResult {
 // one way (see lacksType).
 func (d *denialSet) nsec3NoData() ValidationResult {
 	if d.nsec3Err != nil {
-		d.logger.Warn(fmt.Sprintf("NSEC3 records for %s prove nothing: %v - treating as Bogus", d.name, d.nsec3Err))
+		d.logger.Warn(fmt.Sprintf("NSEC3 records for %s prove nothing: %v - treating as Bogus",
+			util.Obfuscate(d.name), util.Obfuscate(d.nsec3Err.Error())))
 
 		return ValidationResultBogus
 	}
@@ -241,12 +244,12 @@ func (d *denialSet) nsec3NoData() ValidationResult {
 // its type: Secure if it shows that the name has no RRset of it
 func (d *denialSet) nsec3MatchNoData(rr *dns.NSEC3) ValidationResult {
 	if !d.lacksType(d.name, rr.TypeBitMap) {
-		d.logger.Debug(fmt.Sprintf("NSEC3 record for %s does not deny type %d", d.name, d.qtype))
+		d.logger.Debug(fmt.Sprintf("NSEC3 record for %s does not deny type %d", util.Obfuscate(d.name), d.qtype))
 
 		return ValidationResultBogus
 	}
 
-	d.logger.Debug(fmt.Sprintf("NSEC3 NODATA proof validated for %s type %d", d.name, d.qtype))
+	d.logger.Debug(fmt.Sprintf("NSEC3 NODATA proof validated for %s type %d", util.Obfuscate(d.name), d.qtype))
 
 	return ValidationResultSecure
 }
@@ -270,16 +273,17 @@ func (d *denialSet) nsec3WildcardNoData() ValidationResult {
 	case rr == nil && d.qtype == dns.TypeDS:
 		return d.optOutNoDS(proof)
 	case rr == nil:
-		d.logger.Debug("No matching NSEC3 record found for " + d.name)
+		d.logger.Debug("No matching NSEC3 record found for " + util.Obfuscate(d.name))
 
 		return ValidationResultBogus
 	case !d.lacksType(wildcard, rr.TypeBitMap):
-		d.logger.Debug(fmt.Sprintf("NSEC3 record of the wildcard %s does not deny type %d for %s", wildcard, d.qtype, d.name))
+		d.logger.Debug(fmt.Sprintf("NSEC3 record of the wildcard %s does not deny type %d for %s",
+			util.Obfuscate(wildcard), d.qtype, util.Obfuscate(d.name)))
 
 		return ValidationResultBogus
 	}
 
-	d.logger.Debug(fmt.Sprintf("NSEC3 wildcard NODATA proof validated for %s type %d", d.name, d.qtype))
+	d.logger.Debug(fmt.Sprintf("NSEC3 wildcard NODATA proof validated for %s type %d", util.Obfuscate(d.name), d.qtype))
 
 	return proof.status()
 }
@@ -290,7 +294,8 @@ func (d *denialSet) nsec3WildcardNoData() ValidationResult {
 // optOutNoDS). The record of a wildcard is that of no delegation, whatever its type bitmap says.
 func (d *denialSet) nsec3NoDS() ValidationResult {
 	if d.nsec3Err != nil {
-		d.logger.Warn(fmt.Sprintf("NSEC3 records for %s prove nothing: %v - treating as Bogus", d.name, d.nsec3Err))
+		d.logger.Warn(fmt.Sprintf("NSEC3 records for %s prove nothing: %v - treating as Bogus",
+			util.Obfuscate(d.name), util.Obfuscate(d.nsec3Err.Error())))
 
 		return ValidationResultBogus
 	}
@@ -302,12 +307,12 @@ func (d *denialSet) nsec3NoDS() ValidationResult {
 		return d.optOutNoDS(d.closestEncloserProof(d.closestEncloser(d.name)))
 	case !assertsInsecureDelegation(rr.TypeBitMap):
 		d.logger.Warn(fmt.Sprintf("NSEC3 DS-absence proof for %s does not assert an insecure delegation "+
-			"(NS bit clear or SOA/DS bit set)", d.name))
+			"(NS bit clear or SOA/DS bit set)", util.Obfuscate(d.name)))
 
 		return ValidationResultBogus
 	}
 
-	d.logger.Debug("NSEC3 record for " + d.name + " is that of a delegation without DS RRset")
+	d.logger.Debug("NSEC3 record for " + util.Obfuscate(d.name) + " is that of a delegation without DS RRset")
 
 	return ValidationResultSecure
 }
@@ -318,12 +323,12 @@ func (d *denialSet) nsec3NoDS() ValidationResult {
 // flag (RFC 5155 §8.6). The proof is Insecure then.
 func (d *denialSet) optOutNoDS(proof *encloserProof) ValidationResult {
 	if proof == nil || !proof.optOut {
-		d.logger.Debug("No NSEC3 Opt-Out proof found for " + d.name)
+		d.logger.Debug("No NSEC3 Opt-Out proof found for " + util.Obfuscate(d.name))
 
 		return ValidationResultBogus
 	}
 
-	d.logger.Debug("DS query for " + d.name + " covered by NSEC3 Opt-Out - unsigned delegation")
+	d.logger.Debug("DS query for " + util.Obfuscate(d.name) + " covered by NSEC3 Opt-Out - unsigned delegation")
 
 	return proof.status()
 }

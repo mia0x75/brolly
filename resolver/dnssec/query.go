@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 
 	"github.com/mia0x75/brolly/model"
+	"github.com/mia0x75/brolly/util"
 	"github.com/miekg/dns"
 )
 
@@ -532,7 +533,8 @@ func (key lookupKey) incomplete(reply *dns.Msg, failed error) error {
 func (v *Validator) queryRecords(ctx context.Context, domain string, qtype uint16) (*dns.Msg, error) {
 	// Check query budget (DoS protection)
 	if err := v.consumeQueryBudget(ctx); err != nil {
-		v.logger.WarnContext(ctx, fmt.Sprintf("Query budget exhausted while querying %s (type %d): %v", domain, qtype, err))
+		v.logger.WarnContext(ctx, fmt.Sprintf("Query budget exhausted while querying %s (type %d): %v",
+			util.Obfuscate(domain), qtype, util.Obfuscate(err.Error())))
 
 		return nil, err
 	}

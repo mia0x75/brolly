@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/mia0x75/brolly/util"
 	"github.com/miekg/dns"
 )
 
@@ -74,7 +75,8 @@ func (d *denialSet) wildcardExpansion(encloser string) ValidationResult {
 		return nil
 	}, func() *encloserProof {
 		if d.nsec3Err != nil {
-			d.logger.Warn(fmt.Sprintf("NSEC3 records for %s prove nothing: %v", d.name, d.nsec3Err))
+			d.logger.Warn(fmt.Sprintf("NSEC3 records for %s prove nothing: %v",
+				util.Obfuscate(d.name), util.Obfuscate(d.nsec3Err.Error())))
 
 			return nil
 		}
@@ -82,12 +84,13 @@ func (d *denialSet) wildcardExpansion(encloser string) ValidationResult {
 		return d.closestEncloserProof(encloser, nextCloser(d.name, encloser))
 	})
 	if proof == nil {
-		d.logger.Debug(fmt.Sprintf("No proof that %s is the closest encloser of %s", encloser, d.name))
+		d.logger.Debug(fmt.Sprintf("No proof that %s is the closest encloser of %s",
+			util.Obfuscate(encloser), util.Obfuscate(d.name)))
 
 		return ValidationResultBogus
 	}
 
-	d.logger.Debug(fmt.Sprintf("Wildcard %s answers for %s", wildcardAt(encloser), d.name))
+	d.logger.Debug(fmt.Sprintf("Wildcard %s answers for %s", util.Obfuscate(wildcardAt(encloser)), util.Obfuscate(d.name)))
 
 	return proof.status()
 }

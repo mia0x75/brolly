@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"slices"
 
+	"github.com/mia0x75/brolly/util"
 	"github.com/miekg/dns"
 )
 
@@ -229,7 +230,7 @@ func (d *denialSet) noDS(nameError bool) ValidationResult {
 		// span (Insecure) may hold an unsigned delegation that the denial does not show (RFC 5155 §6).
 		result := d.nsec3NameError()
 		if result == ValidationResultSecure {
-			d.logger.Warn("NSEC3 proof shows that " + d.name + " does not exist - not an unsigned delegation")
+			d.logger.Warn("NSEC3 proof shows that " + util.Obfuscate(d.name) + " does not exist - not an unsigned delegation")
 
 			return ValidationResultBogus
 		}

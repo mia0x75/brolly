@@ -109,19 +109,20 @@ func (d *denialSet) nsecCovers(owner, next, name canonicalName) bool {
 func (d *denialSet) nsecNameError() ValidationResult {
 	proof := d.atName.absent
 	if proof == nil {
-		d.logger.Warn("No NSEC record shows that " + d.name + " does not exist")
+		d.logger.Warn("No NSEC record shows that " + util.Obfuscate(d.name) + " does not exist")
 
 		return ValidationResultBogus
 	}
 
 	if wildcard := wildcardAt(proof.encloser); d.nsecFind(wildcard).absent == nil {
 		d.logger.Warn(fmt.Sprintf("No NSEC record shows that the wildcard %s does not exist, which answers for %s if it does",
-			wildcard, d.name))
+			util.Obfuscate(wildcard), util.Obfuscate(d.name)))
 
 		return ValidationResultBogus
 	}
 
-	d.logger.Debug(fmt.Sprintf("NSEC records prove NXDOMAIN for %s below %s", d.name, proof.encloser))
+	d.logger.Debug(fmt.Sprintf("NSEC records prove NXDOMAIN for %s below %s",
+		util.Obfuscate(d.name), util.Obfuscate(proof.encloser)))
 
 	return proof.status()
 }
@@ -144,22 +145,23 @@ func (d *denialSet) nsecNoData() ValidationResult {
 	switch rr := found.record; {
 	case rr != nil && d.qtype == dns.TypeANY:
 		// An NSEC RRset is data at its owner name, so it cannot prove ANY NODATA there.
-		d.logger.Warn(fmt.Sprintf("NSEC at %s cannot prove ANY NODATA", rr.Hdr.Name))
+		d.logger.Warn(fmt.Sprintf("NSEC at %s cannot prove ANY NODATA", util.Obfuscate(rr.Hdr.Name)))
 
 		return ValidationResultBogus
 	case rr != nil && !d.lacksType(rr.Hdr.Name, rr.TypeBitMap):
 		d.logger.Warn(
 			fmt.Sprintf("NSEC at %s does not deny type %d: it lists the type or CNAME, or it is from the side of a "+
-				"zone cut that does not hold the type", rr.Hdr.Name, d.qtype))
+				"zone cut that does not hold the type", util.Obfuscate(rr.Hdr.Name), d.qtype))
 
 		return ValidationResultBogus
 	case rr == nil && !found.empty:
-		d.logger.Warn("No matching NSEC record found for NODATA proof: " + d.name)
+		d.logger.Warn("No matching NSEC record found for NODATA proof: " + util.Obfuscate(d.name))
 
 		return ValidationResultBogus
 	}
 
-	d.logger.Debug(fmt.Sprintf("NSEC proves NODATA for %s type %d: %s has no RRset of it", d.name, d.qtype, owner))
+	d.logger.Debug(fmt.Sprintf("NSEC proves NODATA for %s type %d: %s has no RRset of it",
+		util.Obfuscate(d.name), d.qtype, util.Obfuscate(owner)))
 
 	return ValidationResultSecure
 }
@@ -169,7 +171,7 @@ func (d *denialSet) nsecNoData() ValidationResult {
 func (d *denialSet) nsecNoDS() ValidationResult {
 	if rr := d.atName.record; rr == nil || !assertsInsecureDelegation(rr.TypeBitMap) {
 		d.logger.Warn(fmt.Sprintf("NSEC DS-absence proof for %s does not assert an insecure delegation "+
-			"(NS bit clear or SOA/DS bit set) - not an unsigned delegation", d.name))
+			"(NS bit clear or SOA/DS bit set) - not an unsigned delegation", util.Obfuscate(d.name)))
 
 		return ValidationResultBogus
 	}

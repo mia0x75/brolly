@@ -53,6 +53,7 @@ import (
 
 	"github.com/mia0x75/brolly/cache"
 	"github.com/mia0x75/brolly/model"
+	"github.com/mia0x75/brolly/util"
 	"github.com/miekg/dns"
 )
 
@@ -286,7 +287,7 @@ func (v *Validator) ValidateResponse(
 // verdict implements Validate and also returns the budget of the validation, which tells what it
 // cost
 func (v *Validator) verdict(ctx context.Context, response *dns.Msg, question dns.Question) (Verdict, *budget) {
-	v.logger.DebugContext(ctx, "DNSSEC validation requested for "+question.Name)
+	v.logger.DebugContext(ctx, "DNSSEC validation requested for "+util.Obfuscate(question.Name))
 
 	// Initialize query budget for this validation request (DoS protection); every sub-query of
 	// the validation draws from it
@@ -301,7 +302,7 @@ func (v *Validator) verdict(ctx context.Context, response *dns.Msg, question dns
 	if b.ranOut() {
 		v.logger.WarnContext(ctx,
 			fmt.Sprintf("Validation of %s needs more signature verifications or NSEC3 hashes than one reply gets - "+
-				"treating as Bogus", question.Name))
+				"treating as Bogus", util.Obfuscate(question.Name)))
 
 		verdict = newVerdict(ValidationResultBogus,
 			bogus("validation needs more signature verifications or NSEC3 hashes than one reply gets"))
@@ -371,11 +372,11 @@ func (v *Validator) responseStatus(ctx context.Context, response *dns.Msg, quest
 	case chain.stray:
 		v.logger.WarnContext(ctx,
 			fmt.Sprintf("Answer section holds an RRset that is no part of the answer for %s - treating as Bogus",
-				question.Name))
+				util.Obfuscate(question.Name)))
 
 		return newVerdict(ValidationResultBogus, bogus("the answer section holds an RRset that is no part of the answer"))
 	case chain.found && response.Rcode == dns.RcodeNameError:
-		v.logger.WarnContext(ctx, "Name error with the data asked for at "+chain.end+" - treating as Bogus")
+		v.logger.WarnContext(ctx, "Name error with the data asked for at "+util.Obfuscate(chain.end)+" - treating as Bogus")
 
 		return newVerdict(ValidationResultBogus, bogus("name error for %s, which has the data asked for", chain.end))
 	}
@@ -410,7 +411,7 @@ func (v *Validator) responseStatus(ctx context.Context, response *dns.Msg, quest
 		status == ValidationResultSecure && rest != ValidationResultSecure {
 		v.logger.WarnContext(ctx,
 			fmt.Sprintf("Reply for %s carries an RRset beside its answer that is %s - treating as Bogus",
-				question.Name, rest.String()))
+				util.Obfuscate(question.Name), rest.String()))
 
 		// A Bogus answer says why itself, and else the first Bogus RRset beside it does
 		if status != ValidationResultBogus {
@@ -422,7 +423,7 @@ func (v *Validator) responseStatus(ctx context.Context, response *dns.Msg, quest
 		return newVerdict(ValidationResultBogus, why)
 	}
 
-	v.logger.DebugContext(ctx, fmt.Sprintf("Reply for %s is %s", question.Name, status.String()))
+	v.logger.DebugContext(ctx, fmt.Sprintf("Reply for %s is %s", util.Obfuscate(question.Name), status.String()))
 
 	return newVerdict(status, why, results, authority)
 }
@@ -660,7 +661,8 @@ func (v *Validator) unansweredStatus(
 	}
 
 	if proof == ValidationResultBogus {
-		v.logger.DebugContext(ctx, fmt.Sprintf("No proof for %s, which has no data of type %d", chain.end, qtype))
+		v.logger.DebugContext(ctx, fmt.Sprintf("No proof for %s, which has no data of type %d",
+			util.Obfuscate(chain.end), qtype))
 
 		return v.unsignedDataStatus(ctx, &missing)
 	}
@@ -707,7 +709,7 @@ func (v *Validator) unsignedDataStatus(ctx context.Context, r *rrsetResult) (Val
 	switch zone.result {
 	case ValidationResultSecure:
 		v.logger.WarnContext(ctx,
-			"No RRSIG for "+r.owner+" but zone is secure - treating unsigned answer as bogus")
+			"No RRSIG for "+util.Obfuscate(r.owner)+" but zone is secure - treating unsigned answer as bogus")
 
 		if len(r.rrs) == 0 {
 			return ValidationResultBogus, bogus("no proof that %s has no %s RRset", r.owner, dns.Type(r.rrType))
@@ -721,7 +723,8 @@ func (v *Validator) unsignedDataStatus(ctx context.Context, r *rrsetResult) (Val
 		return v.classifyUndetermined(ctx, name, zone.err)
 	case ValidationResultInsecure, ValidationResultBogus:
 		// Below an insecure delegation, or in a zone that is Bogus itself
-		v.logger.DebugContext(ctx, fmt.Sprintf("No RRSIG for %s - zone status %s", r.owner, zone.result.String()))
+		v.logger.DebugContext(ctx, fmt.Sprintf("No RRSIG for %s - zone status %s",
+			util.Obfuscate(r.owner), zone.result.String()))
 	}
 
 	return zone.result, zone.err
@@ -830,14 +833,14 @@ func (v *Validator) classifyUndetermined(ctx context.Context, name string, why e
 	name = dns.Fqdn(name)
 
 	if !v.isUnderTrustAnchor(name) {
-		v.logger.DebugContext(ctx, "Zone of "+name+" indeterminate (no trust anchor in hierarchy)")
+		v.logger.DebugContext(ctx, "Zone of "+util.Obfuscate(name)+" indeterminate (no trust anchor in hierarchy)")
 
 		return ValidationResultIndeterminate, fmt.Errorf("no trust anchor at or above %s", name)
 	}
 
 	v.logger.DebugContext(ctx,
 		fmt.Sprintf("Chain of trust to %s could not be completed under a trust anchor - treating as Bogus: %v",
-			name, why))
+			util.Obfuscate(name), util.Obfuscate(fmt.Sprint(why))))
 
 	return ValidationResultBogus, errors.Join(why, bogus("the chain of trust to %s could not be completed", name))
 }

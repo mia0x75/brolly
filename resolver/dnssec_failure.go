@@ -114,7 +114,7 @@ func (r *DNSSECResolver) failed(
 		if err == nil {
 			return response, nil
 		}
-		logger.DebugContext(ctx, "no second DNSSEC reply", "error", err)
+		logger.DebugContext(ctx, "no second DNSSEC reply", "error", util.Obfuscated(err.Error()))
 	}
 	// Exhaustion describes this reply's cost, so it must not poison later queries.
 	if !verdict.RanOut {
@@ -123,8 +123,8 @@ func (r *DNSSECResolver) failed(
 			r.failureCache.Put(key, failure, failure.refused+failureMemory)
 		}
 	}
-	logger.WarnContext(ctx, "DNSSEC validation failed", "domain", request.Req.Question[0].Name,
-		"reason", verdict.Text)
+	logger.WarnContext(ctx, "DNSSEC validation failed", "domain", util.Obfuscated(request.Req.Question[0].Name),
+		"reason", util.Obfuscated(verdict.Text))
 
 	return failure.response(request), nil
 }
