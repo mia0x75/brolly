@@ -25,7 +25,7 @@ const (
 	windowMaintenanceInterval  = time.Hour
 )
 
-const maxDurationMs = ^uint16(0)
+const maxDurationMs = ^uint32(0)
 
 // AsyncLogWriter uses a bounded queue and batch-size/timer flushing to write
 // query logs and pre-aggregated metrics to SQLite together.
@@ -110,7 +110,7 @@ func (w *AsyncLogWriter) Write(entry *LogEntry) {
 		ResponseType: entry.ResponseType,
 		Outcome:      entry.Outcome,
 		Reason:       entry.ResponseReason,
-		DurationMs:   uint16(min(entry.DurationMs, int64(maxDurationMs))), //nolint:gosec // clamped
+		DurationMs:   uint32(max(0, min(entry.DurationMs, int64(maxDurationMs)))),
 	}
 
 	select {
@@ -445,7 +445,7 @@ func (a *aggregationMaps) addEntry(entry *storage.QueryLogEntry, now time.Time) 
 }
 
 func (a *aggregationMaps) add(
-	dimension, granularity string, bucketStart int64, entity, label, category string, durationMs uint16,
+	dimension, granularity string, bucketStart int64, entity, label, category string, durationMs uint32,
 ) {
 	delta := &storage.MetricsDelta{
 		Total:          1,

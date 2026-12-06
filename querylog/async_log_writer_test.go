@@ -25,6 +25,31 @@ type stalledLogOutput struct {
 	once    sync.Once
 }
 
+func TestAsyncLogWriterDurationRange(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input int64
+		want  uint64
+	}{
+		{"slow answer", 100_000, 100_000},
+		{"negative duration", -1, 0},
+		{"overflow", 1 << 40, 1<<32 - 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := &AsyncLogWriter{ch: make(chan *storage.QueryLogEntry, 1)}
+			now := time.Now()
+			w.Write(&LogEntry{Start: now, DurationMs: tc.input, ResponseType: "RESOLVED"})
+			entry := <-w.ch
+			require.Equal(t, tc.want, uint64(entry.DurationMs))
+			agg := newAggregationMaps()
+			agg.addEntry(entry, now)
+			delta := agg.globalDelta(storage.GranularityAllTime)
+			require.NotNil(t, delta)
+			require.Equal(t, tc.want, delta.TotalLatencyMs)
+		})
+	}
+}
+
 func (w *stalledLogOutput) Write(p []byte) (int, error) {
 	w.once.Do(func() { close(w.entered) })
 	<-w.release
@@ -181,7 +206,7 @@ var _ = Describe("AsyncLogWriter", func() {
 	})
 
 	DescribeTable("keeps latency and answered counts aligned across metric dimensions",
-		func(types []string, durations []uint16, wantErrors, wantLatency, wantAverage uint64) {
+		func(types []string, durations []uint32, wantErrors, wantLatency, wantAverage uint64) {
 			Expect(storage.InitDB(sharedDBPath)).Should(Succeed())
 			now := time.Now()
 			Expect(storage.MaintainWindowRollups(now)).Should(Succeed())
@@ -210,9 +235,9 @@ var _ = Describe("AsyncLogWriter", func() {
 			}
 			Expect(stats.AverageResponseMs()).Should(Equal(wantAverage))
 		},
-		Entry("mixed success and BOGUS", []string{"RESOLVED", "BOGUS"}, []uint16{10, 100}, uint64(1), uint64(10), uint64(10)),
-		Entry("only BOGUS", []string{"BOGUS", "BOGUS"}, []uint16{100, 200}, uint64(2), uint64(0), uint64(0)),
-		Entry("successful answers", []string{"RESOLVED", "CACHED"}, []uint16{10, 20}, uint64(0), uint64(30), uint64(15)),
+		Entry("mixed success and BOGUS", []string{"RESOLVED", "BOGUS"}, []uint32{10, 100}, uint64(1), uint64(10), uint64(10)),
+		Entry("only BOGUS", []string{"BOGUS", "BOGUS"}, []uint32{100, 200}, uint64(2), uint64(0), uint64(0)),
+		Entry("successful answers", []string{"RESOLVED", "CACHED"}, []uint32{10, 20}, uint64(0), uint64(30), uint64(15)),
 	)
 
 	Describe("Write and flush", func() {
@@ -256,7 +281,7 @@ var _ = Describe("AsyncLogWriter", func() {
 			page, err := storage.GetQueryLogsPage(context.Background(), "", 10, "bogus-latency.test", "BOGUS", "", "")
 			Expect(err).ShouldNot(HaveOccurred())
 			Expect(page.Entries).Should(HaveLen(1))
-			Expect(page.Entries[0].DurationMs).Should(Equal(uint16(100)))
+			Expect(page.Entries[0].DurationMs).Should(Equal(uint32(100)))
 		})
 
 		It("should write entries and flush them to the database", func() {

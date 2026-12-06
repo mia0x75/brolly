@@ -28,7 +28,7 @@ type QueryLogEntry struct {
 	ResponseType string
 	Outcome      string // Kept in memory so field selection cannot change metric categories.
 	Reason       string
-	DurationMs   uint16
+	DurationMs   uint32
 }
 
 // QueryLogReadEntry is a row from the query_logs table for read operations.
@@ -41,7 +41,7 @@ type QueryLogReadEntry struct {
 	QueryType    string
 	ResponseType string
 	Reason       string
-	DurationMs   uint16
+	DurationMs   uint32
 }
 
 // QueryLogPage is a single page of query log entries ordered newest first.
@@ -276,7 +276,7 @@ func scanQueryLogRows(rows *sql.Rows) ([]*QueryLogReadEntry, error) {
 
 		entry.QueryType = queryTypeName(qcode, entry.QueryType)
 		entry.ResponseType = responseTypeName(rcode, entry.ResponseType)
-		entry.DurationMs = uint16(min(durationMs, int64(^uint16(0)))) //nolint:gosec // clamped above
+		entry.DurationMs = uint32(max(0, min(durationMs, int64(^uint32(0)))))
 
 		collected = append(collected, &entry)
 	}

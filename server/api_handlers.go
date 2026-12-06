@@ -53,7 +53,7 @@ type TrendEntry struct {
 	Total          uint64 `json:"total"`
 	Blocked        uint64 `json:"blocked"`
 	Cached         uint64 `json:"cached"`
-	AverageLatency uint16 `json:"avgResponseMs"`
+	AverageLatency uint64 `json:"avgResponseMs"`
 }
 
 // TopDomainEntry is one item in the top domains list. Count is the ranking
@@ -89,7 +89,7 @@ type QueryLogItem struct {
 	RequestTs    string `json:"requestTs"`
 	ClientIP     string `json:"clientIp"`
 	ClientName   string `json:"clientName"`
-	DurationMs   uint16 `json:"durationMs"`
+	DurationMs   uint32 `json:"durationMs"`
 	Reason       string `json:"reason"`
 	QuestionName string `json:"questionName"`
 	ResponseType string `json:"responseType"`
@@ -348,7 +348,7 @@ func buildTrend(ctx context.Context, dimension, entity string, spec trendSpec) (
 			Total:          stats.Total,
 			Blocked:        stats.Blocked,
 			Cached:         stats.Cached,
-			AverageLatency: clampLatency(stats.AverageResponseMs()),
+			AverageLatency: stats.AverageResponseMs(),
 		})
 	}
 
@@ -365,17 +365,6 @@ func sourceGranularity(granularity string) time.Duration {
 	}
 
 	return time.Minute
-}
-
-// clampLatency clamps an average response time to the uint16 API field.
-func clampLatency(avgMs uint64) uint16 {
-	const maxUint16 = 65535
-
-	if avgMs > maxUint16 {
-		return maxUint16
-	}
-
-	return uint16(avgMs)
 }
 
 // topEntry is the shared shape of the top list response items.
