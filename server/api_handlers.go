@@ -448,6 +448,13 @@ func clampTopLimit(limit int) int {
 func handleQueryLogs(w http.ResponseWriter, r *http.Request) {
 	limit := queryInt(r, "limit", maxQueryLogLimit)
 	cursor := queryString(r, "cursor")
+	if cursor != "" {
+		if _, err := strconv.ParseInt(cursor, 10, 64); err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid query log cursor")
+
+			return
+		}
+	}
 	search := queryString(r, "search")
 	responseType := queryString(r, "responseType")
 	client := queryString(r, "client")

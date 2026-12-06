@@ -732,6 +732,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/api.QueryLogResponse'
+        '400':
+          description: Invalid query log cursor
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ error ]
+                properties:
+                  error:
+                    type: string
         '500':
           description: query_logs read error
           content:
