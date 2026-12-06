@@ -263,7 +263,7 @@ var _ = Describe("AsyncLogWriter", func() {
 					DurationMs: int64(entry.DurationMs),
 				})
 			}
-			Expect(w.flush(entries, newAggregationMaps())).Should(Succeed())
+			Expect(w.flushContext(ctx, entries, newAggregationMaps())).Should(Succeed())
 			after, err := allTimeStats()
 			Expect(err).ShouldNot(HaveOccurred())
 			stats := storage.GlobalStats{
@@ -364,7 +364,7 @@ var _ = Describe("AsyncLogWriter", func() {
 			}
 
 			for range 2 {
-				Expect(w.flush(entries, agg)).Should(HaveOccurred())
+				Expect(w.flushContext(ctx, entries, agg)).Should(HaveOccurred())
 				Expect(w.dropped.Load()).Should(Equal(uint64(3)))
 				Expect(w.failed.Load()).Should(Equal(uint64(2)))
 			}
@@ -382,8 +382,8 @@ var _ = Describe("AsyncLogWriter", func() {
 			Expect(err).ShouldNot(HaveOccurred())
 			Expect(unchanged).Should(Equal(before))
 
-			Expect(w.flush(entries, agg)).Should(Succeed())
-			Expect(w.flush(nil, agg)).Should(Succeed())
+			Expect(w.flushContext(ctx, entries, agg)).Should(Succeed())
+			Expect(w.flushContext(ctx, nil, agg)).Should(Succeed())
 			after, err := allTimeStats()
 			Expect(err).ShouldNot(HaveOccurred())
 			Expect(after.Total - before.Total).Should(Equal(uint64(6)))
@@ -536,7 +536,7 @@ var _ = Describe("AsyncLogWriter", func() {
 			Expect(storage.WithWindowRollupUpdate(func() error {
 				go func() {
 					close(started)
-					finished <- w.flush([]*storage.QueryLogEntry{{
+					finished <- w.flushContext(context.Background(), []*storage.QueryLogEntry{{
 						Timestamp: time.Now().UnixMilli(), Domain: "exclusive-flush.test",
 						ResponseType: "RESOLVED",
 					}}, newAggregationMaps())

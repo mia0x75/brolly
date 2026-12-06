@@ -297,14 +297,10 @@ func (a *aggregationMaps) reset() {
 	clear(a.metrics)
 }
 
-// flush pre-aggregates the buffer in memory and writes all rows and metrics
+// flushContext pre-aggregates the buffer in memory and writes all rows and metrics
 // for the flush cycle into one storage batch, committing once so the cycle is
 // atomic. Entries dropped because the channel was full and resolver failures
 // recorded since the last flush are folded into the current bucket.
-func (w *AsyncLogWriter) flush(buf []*storage.QueryLogEntry, agg *aggregationMaps) (err error) {
-	return w.flushContext(context.Background(), buf, agg)
-}
-
 func (w *AsyncLogWriter) flushContext(
 	ctx context.Context, buf []*storage.QueryLogEntry, agg *aggregationMaps,
 ) (err error) {

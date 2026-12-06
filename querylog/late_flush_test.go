@@ -38,7 +38,7 @@ func TestLateFlushPreservesCurrentWindowMetrics(t *testing.T) {
 					ClientName: "late.test", ResponseType: "BLOCKED", DurationMs: 2})
 			}
 			w := &AsyncLogWriter{}
-			require.NoError(t, w.flush(entries, newAggregationMaps()))
+			require.NoError(t, w.flushContext(t.Context(), entries, newAggregationMaps()))
 			require.NoError(t, storage.MaintainWindowRollups(now))
 			for _, spec := range storage.WindowSpecs() {
 				want := uint64(5)
