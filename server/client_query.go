@@ -31,6 +31,9 @@ type clientQuery struct {
 	// recursionDesired is the state of the RD bit in the query.
 	recursionDesired bool
 
+	// checkingDisabled is the client's CD bit, echoed per RFC 4035 §3.2.2.
+	checkingDisabled bool
+
 	// qType is the QTYPE of the query, which drives the "explicitly requested" exception when
 	// DNSSEC records are stripped. Zero when the query carries no question at all.
 	qType uint16
@@ -52,6 +55,7 @@ func newClientQuery(request *model.Request) clientQuery {
 		wantsDNSSEC:      do,
 		wantsAD:          do || request.Req.AuthenticatedData,
 		recursionDesired: request.Req.RecursionDesired,
+		checkingDisabled: request.Req.CheckingDisabled,
 		qType:            qType,
 	}
 }
@@ -60,6 +64,7 @@ func newClientQuery(request *model.Request) clientQuery {
 // the response goes on the wire.
 func (q clientQuery) normalizeResponse(res *dns.Msg) {
 	res.RecursionAvailable = q.recursionDesired
+	res.CheckingDisabled = q.checkingDisabled
 
 	if !q.wantsAD {
 		// RFC 6840 §5.8: only report authenticated data to a client that asked for it by setting
