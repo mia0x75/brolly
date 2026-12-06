@@ -314,6 +314,11 @@ func (r *DNS64Resolver) synthesizeFromA(
 		syntheticResponse.Answer = append(syntheticResponse.Answer, aaaa)
 	}
 
+	// RFC 6147 §5.4 retains A-side authority; final normalization needs private records.
+	for _, record := range aResponse.Res.Ns {
+		syntheticResponse.Ns = append(syntheticResponse.Ns, dns.Copy(record))
+	}
+
 	// Copy additional section unchanged (RFC 6147 Section 5.3.2)
 	syntheticResponse.Extra = aResponse.Res.Extra
 

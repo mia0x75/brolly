@@ -17,6 +17,58 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestDNS64PreservesSynthesisAuthority(t *testing.T) {
+	for _, qtype := range []uint16{dns.TypeA, dns.TypeAAAA} {
+		t.Run(dns.TypeToString[qtype], func(t *testing.T) {
+			var aReply *dns.Msg
+			upstream := NewMockChainedResolver(t)
+			upstream.EXPECT().Resolve(mock.Anything, mock.Anything).RunAndReturn(
+				func(_ context.Context, req *model.Request) (*model.Response, error) {
+					reply := new(dns.Msg).SetReply(req.Req)
+					if req.Req.Question[0].Qtype == dns.TypeAAAA {
+						reply.Ns = []dns.RR{&dns.SOA{
+							Hdr:    dns.RR_Header{Name: "example.", Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: 60},
+							Minttl: 60,
+						}}
+					} else {
+						reply.Answer = []dns.RR{&dns.A{
+							Hdr: dns.RR_Header{Name: "host.example.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60},
+							A:   net.IPv4(192, 0, 2, 10),
+						}}
+						reply.Ns = []dns.RR{&dns.NS{
+							Hdr: dns.RR_Header{Name: "example.", Rrtype: dns.TypeNS, Class: dns.ClassINET, Ttl: 120},
+							Ns:  "ns.example.",
+						}}
+						reply.Extra = []dns.RR{&dns.A{
+							Hdr: dns.RR_Header{Name: "ns.example.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 120},
+							A:   net.IPv4(192, 0, 2, 53),
+						}}
+						aReply = reply
+					}
+
+					return &model.Response{Res: reply, RType: model.ResponseTypeRESOLVED}, nil
+				})
+			chain := Chain(NewDNS64Resolver(config.DNS64{Enable: true}), upstream)
+			query := new(dns.Msg).SetQuestion("host.example.", qtype)
+			response, err := chain.Resolve(t.Context(), &model.Request{Req: query})
+			require.NoError(t, err)
+			require.Len(t, response.Res.Answer, 1)
+			require.Equal(t, qtype, response.Res.Answer[0].Header().Rrtype)
+			require.Len(t, response.Res.Ns, 1)
+			require.IsType(t, &dns.NS{}, response.Res.Ns[0])
+			require.Equal(t, "example.\t120\tIN\tNS\tns.example.", response.Res.Ns[0].String())
+			require.Len(t, response.Res.Extra, 1)
+			require.Equal(t, "ns.example.\t120\tIN\tA\t192.0.2.53", response.Res.Extra[0].String())
+			if qtype == dns.TypeAAAA {
+				response.Res.Ns[0].Header().Ttl = 1
+				response.Res.Ns[0] = nil
+				require.Equal(t, "example.\t120\tIN\tNS\tns.example.", aReply.Ns[0].String(),
+					"normalizing the synthesized authority must not mutate the upstream reply")
+			}
+		})
+	}
+}
+
 func TestDNS64PreservesTruncatedResponses(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
