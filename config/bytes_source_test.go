@@ -5,6 +5,31 @@ import (
 	"testing"
 )
 
+func TestBytesSourceTextDisplay(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		text string
+		want string
+	}{
+		{"empty", "", ""},
+		{"one line", "short", "short"},
+		{"trailing newline", "short\n", "short"},
+		{"short first line", "short\nsecond", "short..."},
+		{"empty first line", "\nsecond", "..."},
+		{"blank second line", "short\n\n", "short..."},
+		{"long first line", "abcdefghijklmnop\nsecond", "abcdefghijkl..."},
+		{"long single line", "abcdefghijklmnop", "abcdefghijkl..."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := BytesSource{Type: BytesSourceTypeText, From: tc.text}
+			if got := source.String(); got != tc.want {
+				t.Fatalf("String() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestBytesSourceURLDisplay(t *testing.T) {
 	t.Parallel()
 	for name, link := range map[string]string{
