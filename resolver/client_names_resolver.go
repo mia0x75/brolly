@@ -51,14 +51,17 @@ func NewClientNamesResolver(ctx context.Context,
 		}
 	}
 
+	clientCache := cache.NewCache[[]string](cache.Options{
+		CleanupInterval: time.Hour,
+		MaxSize:         defaultCacheSize,
+	})
+	clientCache.Start(ctx)
+
 	cr = &ClientNamesResolver{
 		configurable: withConfig(&cfg),
 		typed:        withType("client_names"),
 
-		cache: cache.NewCache[[]string](cache.Options{
-			CleanupInterval: time.Hour,
-			MaxSize:         defaultCacheSize,
-		}),
+		cache:            clientCache,
 		externalResolver: r,
 		reverseLookupers: localReverseLookupers,
 	}
