@@ -32,7 +32,7 @@ func TestClientQueryCDEchoOnWire(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			backend := resolver.NewMockChainedResolver(t)
+			backend := NewMockChainedResolver(t)
 			backend.EXPECT().GetNext().Return(nil)
 			backend.EXPECT().Resolve(mock.Anything, mock.Anything).RunAndReturn(
 				func(_ context.Context, req *model.Request) (*model.Response, error) {
@@ -78,7 +78,7 @@ func TestClientQueryCDEchoAfterRequestMutation(t *testing.T) {
 	for _, mode := range []string{"success", "upstream error", "resolution error"} {
 		for _, cd := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/CD=%t", mode, cd), func(t *testing.T) {
-				backend := resolver.NewMockChainedResolver(t)
+				backend := NewMockChainedResolver(t)
 				backend.EXPECT().Resolve(mock.Anything, mock.Anything).RunAndReturn(
 					func(_ context.Context, req *model.Request) (*model.Response, error) {
 						req.Req.CheckingDisabled = !cd

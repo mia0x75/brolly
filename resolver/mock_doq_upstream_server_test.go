@@ -117,7 +117,7 @@ func (t *MockDoQUpstreamServer) Start() config.Upstream {
 
 	go t.serve()
 
-	addr := udpConn.LocalAddr().(*net.UDPAddr) //nolint:forcetypeassert // LocalAddr on a UDP conn is always *net.UDPAddr
+	addr := udpConn.LocalAddr().(*net.UDPAddr) // LocalAddr on a UDP conn is always *net.UDPAddr
 	port, err := config.ConvertPort(strconv.Itoa(addr.Port))
 	panicOnError("can't convert port", err)
 
@@ -184,7 +184,7 @@ func (t *MockDoQUpstreamServer) handleStream(stream *quic.Stream) {
 	panicOnError("can't serialize message", err)
 
 	buf := make([]byte, 2+len(packed))
-	binary.BigEndian.PutUint16(buf, uint16(len(packed))) //nolint:gosec // DNS messages are bounded well below 64 KiB
+	binary.BigEndian.PutUint16(buf, uint16(len(packed))) // DNS messages are bounded well below 64 KiB
 	copy(buf[2:], packed)
 
 	_, _ = stream.Write(buf)

@@ -12,6 +12,7 @@ import (
 
 	"github.com/mia0x75/brolly/config"
 	"github.com/mia0x75/brolly/helpertest/benchdata"
+	"github.com/mia0x75/brolly/helpertest/dnstest"
 	"github.com/mia0x75/brolly/log"
 	"github.com/mia0x75/brolly/model"
 	"github.com/mia0x75/brolly/resolver"
@@ -88,7 +89,7 @@ func newBenchQueryPathEnv(b *testing.B, cfg benchQueryPathConfig) *benchQueryPat
 
 	// The mock upstream is created without its constructor because that one
 	// registers a Ginkgo cleanup, which is not available in a benchmark.
-	mock := &resolver.MockUDPUpstreamServer{}
+	mock := &dnstest.MockUDPUpstreamServer{}
 
 	if cfg.emptyAnswer {
 		mock.WithAnswerFn(func(_ *dns.Msg) *dns.Msg { return new(dns.Msg) })

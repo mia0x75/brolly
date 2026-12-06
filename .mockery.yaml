@@ -10,13 +10,15 @@ packages:
       filename: "mocks_test.go"
 
   # Cache package - ExpiringCache interface
-  # Note: Using non-test filename (mocks.go) to allow cross-package access from resolver tests
+  # Shared by cache and resolver tests without importing cache.
   github.com/mia0x75/brolly/cache:
     interfaces:
       ExpiringCache:
         config:
-          inpackage: true
-          filename: "mocks.go"
+          dir: "{{.ConfigDir}}/helpertest"
+          pkgname: helpertest
+          inpackage: false
+          filename: "expiring_cache_mock.go"
 
 
   # Lists package - FileDownloader interface
@@ -28,11 +30,16 @@ packages:
           filename: "mocks_test.go"
 
   # Resolver package - ChainedResolver interface
-  # Note: Using non-test filename (mocks.go) to allow cross-package access from server tests
+  # Separate test files avoid a resolver import cycle.
   github.com/mia0x75/brolly/resolver:
     interfaces:
       ChainedResolver:
-        config:
-          inpackage: true
-          filename: "mocks.go"
-
+        configs:
+          - dir: "{{.InterfaceDir}}"
+            pkgname: resolver
+            inpackage: true
+            filename: "chained_resolver_mock_test.go"
+          - dir: "{{.ConfigDir}}/server"
+            pkgname: server
+            inpackage: false
+            filename: "chained_resolver_mock_test.go"

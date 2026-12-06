@@ -17,7 +17,6 @@ import (
 	"github.com/mia0x75/brolly/auth"
 	"github.com/mia0x75/brolly/config"
 	"github.com/mia0x75/brolly/model"
-	"github.com/mia0x75/brolly/resolver"
 	"github.com/mia0x75/brolly/util"
 	"github.com/miekg/dns"
 	"github.com/stretchr/testify/mock"
@@ -111,7 +110,7 @@ func TestDoHRejectsNonQueries(t *testing.T) {
 			tc.edit(query)
 			raw, err := query.Pack()
 			require.NoError(t, err)
-			upstream := resolver.NewMockChainedResolver(t)
+			upstream := NewMockChainedResolver(t)
 			srv := &Server{queryResolver: upstream}
 			for _, method := range []string{http.MethodGet, http.MethodPost} {
 				t.Run(method, func(t *testing.T) {
@@ -147,7 +146,7 @@ func TestDoHClientIDLimit(t *testing.T) {
 		{"oversized host ID", "/dns-query", "id-" + strings.Repeat("x", maxClientIDLength+1) + ".example.test"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			upstream := resolver.NewMockChainedResolver(t)
+			upstream := NewMockChainedResolver(t)
 			srv := &Server{queryResolver: upstream}
 			router := chi.NewRouter()
 			srv.registerDoHEndpoints(router, &config.Config{Ports: config.Ports{DOHPath: "/dns-query"}})
@@ -197,7 +196,7 @@ func TestHTTPClientIDOwnsBoundedStorage(t *testing.T) {
 
 func TestDoHResponsesKeepClientPoliciesPrivate(t *testing.T) {
 	t.Parallel()
-	upstream := resolver.NewMockChainedResolver(t)
+	upstream := NewMockChainedResolver(t)
 	upstream.EXPECT().Resolve(mock.Anything, mock.Anything).RunAndReturn(
 		func(_ context.Context, request *model.Request) (*model.Response, error) {
 			answer := new(dns.Msg).SetReply(request.Req)

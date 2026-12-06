@@ -5,8 +5,8 @@ import (
 
 	"github.com/creasty/defaults"
 	"github.com/mia0x75/brolly/config"
+	"github.com/mia0x75/brolly/helpertest/dnstest"
 	"github.com/mia0x75/brolly/model"
-	"github.com/mia0x75/brolly/resolver"
 	"github.com/mia0x75/brolly/util"
 	"github.com/miekg/dns"
 	. "github.com/onsi/ginkgo/v2"
@@ -14,7 +14,7 @@ import (
 )
 
 var _ = DescribeTable("Internal upstream failures retain the client's question", func(rewrite bool) {
-	upstream := resolver.NewMockUDPUpstreamServer().WithAnswerFn(func(request *dns.Msg) *dns.Msg {
+	upstream := dnstest.NewMockUDPUpstreamServer().WithAnswerFn(func(request *dns.Msg) *dns.Msg {
 		response := new(dns.Msg).SetReply(request)
 		if request.Question[0].Name != "example.com." {
 			response.Rcode = dns.RcodeServerFailure

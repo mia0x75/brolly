@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mia0x75/brolly/config"
+	"github.com/mia0x75/brolly/helpertest/dnstest"
 	"github.com/mia0x75/brolly/resolver"
 )
 
@@ -73,7 +74,7 @@ func BenchmarkNewQueryResolverParts(b *testing.B) {
 
 	// The mock server is created without its constructor because that one
 	// registers a Ginkgo cleanup, which is not available in a benchmark.
-	mock := &resolver.MockUDPUpstreamServer{}
+	mock := &dnstest.MockUDPUpstreamServer{}
 	mock.WithAnswerRR("example.com. 123 IN A 192.0.2.1").WithDelay(benchSourceDelay)
 
 	b.Cleanup(mock.Close)

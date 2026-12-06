@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/mia0x75/brolly/helpertest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -726,7 +727,7 @@ func TestPrefetchingCache_MaxItemsCountOption(t *testing.T) {
 }
 
 func TestMockExpiringCacheCoversInterface(t *testing.T) {
-	m := NewMockExpiringCache[string](t)
+	m := helpertest.NewMockExpiringCache[string](t)
 
 	val := "v"
 	m.EXPECT().Put("k", &val, time.Hour)

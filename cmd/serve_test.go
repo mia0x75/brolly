@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/mia0x75/brolly/helpertest"
+	"github.com/mia0x75/brolly/helpertest/dnstest"
 	"github.com/mia0x75/brolly/log"
-	"github.com/mia0x75/brolly/resolver"
 	"github.com/mia0x75/brolly/storage"
 	"github.com/miekg/dns"
 	. "github.com/onsi/ginkgo/v2"
@@ -41,7 +41,7 @@ var _ = Describe("Serve command", func() {
 		DescribeTable("stops query writer startup retries on a signal", func(sig os.Signal) {
 			Expect(storage.CloseDB()).Should(Succeed())
 			DeferCleanup(storage.CloseDB)
-			upstream := resolver.NewMockUDPUpstreamServer().
+			upstream := dnstest.NewMockUDPUpstreamServer().
 				WithAnswerRR("example.com. 60 IN A 192.0.2.1").
 				Start()
 			blockedParent := filepath.Join(GinkgoT().TempDir(), "blocked")
@@ -170,7 +170,7 @@ var _ = Describe("Serve command", func() {
 		})
 
 		It("should start without error and terminate with signal", func() {
-			upstream := resolver.NewMockUDPUpstreamServer().
+			upstream := dnstest.NewMockUDPUpstreamServer().
 				WithAnswerRR("example.com. 60 IN A 192.0.2.1").
 				Start()
 			By("initialize config", func() {
@@ -226,7 +226,7 @@ var _ = Describe("Serve command", func() {
 
 	When("Serve command is called with valid config", func() {
 		It("should fail if server start fails", func() {
-			upstream := resolver.NewMockUDPUpstreamServer().
+			upstream := dnstest.NewMockUDPUpstreamServer().
 				WithAnswerRR("example.com. 60 IN A 192.0.2.1").
 				Start()
 			listener, err := net.Listen("tcp", "127.0.0.1:"+port)

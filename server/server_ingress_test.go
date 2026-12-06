@@ -11,7 +11,6 @@ import (
 
 	"github.com/mia0x75/brolly/config"
 	"github.com/mia0x75/brolly/model"
-	"github.com/mia0x75/brolly/resolver"
 	"github.com/miekg/dns"
 	"github.com/stretchr/testify/require"
 )
@@ -19,7 +18,7 @@ import (
 func TestServerRejectsQuestionCounts(t *testing.T) {
 	for _, count := range []int{0, 2} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
-			srv := &Server{cfg: &config.Config{}, queryResolver: resolver.NewMockChainedResolver(t)}
+			srv := &Server{cfg: &config.Config{}, queryResolver: NewMockChainedResolver(t)}
 			msg := new(dns.Msg).SetQuestion("host.example.", dns.TypeA)
 			msg.Question = make([]dns.Question, count)
 			for i := range msg.Question {
@@ -54,7 +53,7 @@ func TestDoHNativeHeaderRefusals(t *testing.T) {
 			require.NoError(t, binary.Write(&buf, binary.BigEndian, tc.header))
 			for _, method := range []string{http.MethodGet, http.MethodPost} {
 				t.Run(method, func(t *testing.T) {
-					srv := &Server{queryResolver: resolver.NewMockChainedResolver(t)}
+					srv := &Server{queryResolver: NewMockChainedResolver(t)}
 					raw := buf.Bytes()
 					req := httptest.NewRequestWithContext(t.Context(), method, "/dns-query?dns="+base64.RawURLEncoding.EncodeToString(raw), bytes.NewReader(raw))
 					req.Header.Set(contentTypeHeader, dnsContentType)

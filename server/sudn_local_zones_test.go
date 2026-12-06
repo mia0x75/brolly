@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/mia0x75/brolly/config"
+	"github.com/mia0x75/brolly/helpertest/dnstest"
 	"github.com/mia0x75/brolly/model"
 	"github.com/mia0x75/brolly/resolver"
 	"github.com/miekg/dns"
@@ -12,7 +13,7 @@ import (
 )
 
 func TestSUDNLocalZoneOverrides(t *testing.T) {
-	upstream := &resolver.MockUDPUpstreamServer{}
+	upstream := &dnstest.MockUDPUpstreamServer{}
 	upstream.WithAnswerRR("_ldap._tcp.default.service.arpa. 60 IN SRV 0 0 389 ldap.example.")
 	t.Cleanup(upstream.Close)
 	cfg, err := config.WithDefaults[config.Config]()

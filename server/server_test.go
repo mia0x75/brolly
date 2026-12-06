@@ -22,6 +22,7 @@ import (
 	"github.com/mia0x75/brolly/config"
 	"github.com/mia0x75/brolly/docs"
 	. "github.com/mia0x75/brolly/helpertest"
+	"github.com/mia0x75/brolly/helpertest/dnstest"
 	"github.com/mia0x75/brolly/model"
 	"github.com/mia0x75/brolly/resolver"
 	"github.com/mia0x75/brolly/util"
@@ -42,7 +43,7 @@ const (
 )
 
 type closingResolver struct {
-	resolver.MockChainedResolver
+	MockChainedResolver
 
 	closeFn func() error
 }
@@ -50,7 +51,7 @@ type closingResolver struct {
 func (r *closingResolver) Close() error { return r.closeFn() }
 
 type contextClosingResolver struct {
-	resolver.MockChainedResolver
+	MockChainedResolver
 
 	closeFn        func() error
 	closeContextFn func(context.Context) error
@@ -69,7 +70,7 @@ var (
 	baseURL                                                      string
 	queryURL                                                     string
 	adminClient                                                  *http.Client
-	googleMockUpstream, fritzboxMockUpstream, clientMockUpstream *resolver.MockUDPUpstreamServer
+	googleMockUpstream, fritzboxMockUpstream, clientMockUpstream *dnstest.MockUDPUpstreamServer
 )
 
 var _ = BeforeSuite(func() {
@@ -82,7 +83,7 @@ var _ = BeforeSuite(func() {
 	var upstreamGoogle, upstreamFritzbox, upstreamClient config.Upstream
 	ctx, cancelFn := context.WithCancel(context.Background())
 	DeferCleanup(cancelFn)
-	googleMockUpstream = resolver.NewMockUDPUpstreamServer().WithAnswerFn(func(request *dns.Msg) (response *dns.Msg) {
+	googleMockUpstream = dnstest.NewMockUDPUpstreamServer().WithAnswerFn(func(request *dns.Msg) (response *dns.Msg) {
 		if request.Question[0].Name == "error." {
 			return nil
 		}
@@ -95,7 +96,7 @@ var _ = BeforeSuite(func() {
 		return response
 	})
 
-	fritzboxMockUpstream = resolver.NewMockUDPUpstreamServer().WithAnswerFn(func(request *dns.Msg) (response *dns.Msg) {
+	fritzboxMockUpstream = dnstest.NewMockUDPUpstreamServer().WithAnswerFn(func(request *dns.Msg) (response *dns.Msg) {
 		response, err := util.NewMsgWithAnswer(
 			util.ExtractDomain(request.Question[0]), 3600, A, "192.168.178.2",
 		)
@@ -105,7 +106,7 @@ var _ = BeforeSuite(func() {
 		return response
 	})
 
-	clientMockUpstream = resolver.NewMockUDPUpstreamServer().WithAnswerFn(func(request *dns.Msg) (response *dns.Msg) {
+	clientMockUpstream = dnstest.NewMockUDPUpstreamServer().WithAnswerFn(func(request *dns.Msg) (response *dns.Msg) {
 		var clientName string
 
 		if name, ok := mockClientName.Load().(string); ok && name != "" {
@@ -440,7 +441,7 @@ var _ = Describe("Running DNS server", func() {
 	Describe("DOH endpoint", func() {
 		DescribeTable("reports DoH rate limiting as HTTP 429",
 			func(method string, realLimiter bool) {
-				upstream := resolver.NewMockChainedResolver(GinkgoT())
+				upstream := NewMockChainedResolver(GinkgoT())
 				var chain resolver.ChainedResolver = upstream
 				if realLimiter {
 					limiter := resolver.NewRateLimitingResolver(ctx, config.RateLimit{
@@ -528,7 +529,7 @@ var _ = Describe("Running DNS server", func() {
 				Expect(raw).Should(HaveLen(size))
 				response, err := util.NewMsgWithAnswer(name, 123, A, "123.124.122.122")
 				Expect(err).Should(Succeed())
-				upstream := resolver.NewMockChainedResolver(GinkgoT())
+				upstream := NewMockChainedResolver(GinkgoT())
 				upstream.EXPECT().Resolve(mock.Anything, mock.MatchedBy(func(req *model.Request) bool {
 					return req.Req.Len() == size && req.Req.Question[0].Name == name
 				})).Return(&model.Response{Res: response}, nil).Once()
@@ -784,7 +785,7 @@ var _ = Describe("Running DNS server", func() {
 			response := util.NewMsgWithQuestion("example.com.", A)
 			response.SetReply(response)
 
-			mockResolver := resolver.NewMockChainedResolver(GinkgoT())
+			mockResolver := NewMockChainedResolver(GinkgoT())
 			mockResolver.EXPECT().Resolve(mock.Anything, mock.MatchedBy(func(req *model.Request) bool {
 				return expectedIP.Equal(req.ClientIP) && req.Protocol == model.RequestProtocolTCP
 			})).Return(&model.Response{Res: response}, nil).Once()
@@ -820,7 +821,7 @@ var _ = Describe("Running DNS server", func() {
 			response := util.NewMsgWithQuestion("example.com.", A)
 			response.SetReply(response)
 
-			mockResolver := resolver.NewMockChainedResolver(GinkgoT())
+			mockResolver := NewMockChainedResolver(GinkgoT())
 			mockResolver.EXPECT().Resolve(mock.Anything, mock.MatchedBy(func(req *model.Request) bool {
 				return expectedIP.Equal(req.ClientIP) && req.Protocol == model.RequestProtocolTCP
 			})).Return(&model.Response{Res: response}, nil).Once()
@@ -869,7 +870,7 @@ var _ = Describe("Running DNS server", func() {
 			response := util.NewMsgWithQuestion("example.com.", A)
 			response.SetReply(response)
 
-			mockResolver := resolver.NewMockChainedResolver(GinkgoT())
+			mockResolver := NewMockChainedResolver(GinkgoT())
 			mockResolver.EXPECT().Resolve(mock.Anything, mock.MatchedBy(func(req *model.Request) bool {
 				return expectedIP.Equal(req.ClientIP) && req.Protocol == model.RequestProtocolTCP
 			})).Return(&model.Response{Res: response}, nil).Once()
@@ -902,7 +903,7 @@ var _ = Describe("Running DNS server", func() {
 			response := util.NewMsgWithQuestion("example.com.", A)
 			response.SetReply(response)
 
-			mockResolver := resolver.NewMockChainedResolver(GinkgoT())
+			mockResolver := NewMockChainedResolver(GinkgoT())
 			mockResolver.EXPECT().Resolve(mock.Anything, mock.MatchedBy(func(req *model.Request) bool {
 				return expectedIP.Equal(req.ClientIP) && req.Protocol == model.RequestProtocolTCP
 			})).Return(&model.Response{Res: response}, nil).Once()
@@ -1733,7 +1734,7 @@ var _ = Describe("Running DNS server", func() {
 		var chainResponse *dns.Msg
 
 		newServerWithChain := func(chain func(req *model.Request) *dns.Msg) *Server {
-			m := resolver.NewMockChainedResolver(GinkgoT())
+			m := NewMockChainedResolver(GinkgoT())
 			m.EXPECT().Resolve(mock.Anything, mock.Anything).RunAndReturn(
 				func(_ context.Context, req *model.Request) (*model.Response, error) {
 					return &model.Response{Res: chain(req), RType: model.ResponseTypeRESOLVED, Reason: "RESOLVED"}, nil
@@ -2143,7 +2144,7 @@ var _ = Describe("Running DNS server", func() {
 
 	Describe("response compression", func() {
 		newServerWithResponse := func(res *dns.Msg) *Server {
-			m := resolver.NewMockChainedResolver(GinkgoT())
+			m := NewMockChainedResolver(GinkgoT())
 			m.EXPECT().Resolve(mock.Anything, mock.Anything).RunAndReturn(
 				func(_ context.Context, req *model.Request) (*model.Response, error) {
 					res.SetReply(req.Req)
@@ -2306,7 +2307,7 @@ var _ = Describe("Running DNS server", func() {
 
 	DescribeTable("normalizes error replies against the original client query",
 		func(edns, do, rd, panics bool) {
-			m := resolver.NewMockChainedResolver(GinkgoT())
+			m := NewMockChainedResolver(GinkgoT())
 			m.EXPECT().Resolve(mock.Anything, mock.Anything).RunAndReturn(
 				func(_ context.Context, req *model.Request) (*model.Response, error) {
 					util.RemoveEdns0Record(req.Req)
@@ -2351,7 +2352,7 @@ var _ = Describe("Running DNS server", func() {
 		It("writes no response when resolver returns ErrRateLimited", func() {
 			w := &countingMsgWriter{}
 
-			m := resolver.NewMockChainedResolver(GinkgoT())
+			m := NewMockChainedResolver(GinkgoT())
 			m.EXPECT().Resolve(mock.Anything, mock.Anything).Return(nil, resolver.ErrRateLimited)
 
 			s := &Server{

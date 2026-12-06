@@ -68,7 +68,7 @@ func (t *MockDoTUpstreamServer) WithAnswerError(errorCode int) *MockDoTUpstreamS
 // WithHangUps makes the server close the connection each of the first n queries
 // arrives on, without answering it.
 func (t *MockDoTUpstreamServer) WithHangUps(n int) *MockDoTUpstreamServer {
-	t.hangUps.Store(int32(n)) //nolint:gosec // small test value
+	t.hangUps.Store(int32(n)) // small test value
 
 	return t
 }
@@ -76,7 +76,7 @@ func (t *MockDoTUpstreamServer) WithHangUps(n int) *MockDoTUpstreamServer {
 // WithCloseAfter makes the server close each connection after serving n queries,
 // simulating an upstream that drops idle/old connections.
 func (t *MockDoTUpstreamServer) WithCloseAfter(n int) *MockDoTUpstreamServer {
-	t.closeAfter.Store(int32(n)) //nolint:gosec // small test value
+	t.closeAfter.Store(int32(n)) // small test value
 
 	return t
 }
@@ -135,7 +135,7 @@ func (t *MockDoTUpstreamServer) Start() config.Upstream {
 
 	go t.serve()
 
-	addr := listener.Addr().(*net.TCPAddr) //nolint:forcetypeassert // tcp listener always yields *net.TCPAddr
+	addr := listener.Addr().(*net.TCPAddr) // tcp listener always yields *net.TCPAddr
 	port, err := config.ConvertPort(strconv.Itoa(addr.Port))
 	panicOnError("can't convert port", err)
 

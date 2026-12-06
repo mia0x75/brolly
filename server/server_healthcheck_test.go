@@ -12,7 +12,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/mia0x75/brolly/config"
 	"github.com/mia0x75/brolly/model"
-	"github.com/mia0x75/brolly/resolver"
 	"github.com/miekg/dns"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -31,7 +30,7 @@ func TestDoHHealthcheckDoesNotUseResolver(t *testing.T) {
 					cfg, err := config.WithDefaults[config.Config]()
 					require.NoError(t, err)
 					cfg.Ports.DOHPath = "/health-dns"
-					upstream := resolver.NewMockChainedResolver(t)
+					upstream := NewMockChainedResolver(t)
 					upstream.On("Resolve", mock.Anything, mock.Anything).
 						Return((*model.Response)(nil), errors.New("upstream unavailable")).Maybe()
 					srv := &Server{cfg: &cfg, queryResolver: upstream}

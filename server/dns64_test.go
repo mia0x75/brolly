@@ -8,8 +8,8 @@ import (
 
 	"github.com/creasty/defaults"
 	"github.com/mia0x75/brolly/config"
+	"github.com/mia0x75/brolly/helpertest/dnstest"
 	"github.com/mia0x75/brolly/model"
-	"github.com/mia0x75/brolly/resolver"
 	"github.com/miekg/dns"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -17,7 +17,7 @@ import (
 
 var _ = Describe("Validating DNS64 chain", func() {
 	It("preserves IP and domain blocks before synthesis", func(ctx context.Context) {
-		upstream := resolver.NewMockUDPUpstreamServer().WithAnswerFn(func(q *dns.Msg) *dns.Msg {
+		upstream := dnstest.NewMockUDPUpstreamServer().WithAnswerFn(func(q *dns.Msg) *dns.Msg {
 			m := new(dns.Msg).SetReply(q)
 			if q.Question[0].Qtype == dns.TypeA {
 				m.Answer = []dns.RR{&dns.A{
@@ -64,7 +64,7 @@ var _ = Describe("Validating DNS64 chain", func() {
 	It("finishes validation retries before synthesis and synthesizes from cached inputs", func(ctx context.Context) {
 		const allowed, anchored = "outside.example.com.", "signed.example.com."
 		var allowedA, anchoredAAAA, anchoredA atomic.Int32
-		upstream := resolver.NewMockUDPUpstreamServer().WithAnswerFn(func(q *dns.Msg) *dns.Msg {
+		upstream := dnstest.NewMockUDPUpstreamServer().WithAnswerFn(func(q *dns.Msg) *dns.Msg {
 			m := new(dns.Msg).SetReply(q)
 			question := q.Question[0]
 			switch question.Qtype {

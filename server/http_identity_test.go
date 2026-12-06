@@ -30,7 +30,7 @@ func TestDoHTrustedProxyRateBuckets(t *testing.T) {
 			require.NoError(t, os.WriteFile(path, []byte(fixture), 0o600))
 			cfg, err := config.LoadConfig(path, true)
 			require.NoError(t, err)
-			upstream := resolver.NewMockChainedResolver(t)
+			upstream := NewMockChainedResolver(t)
 			count := 1
 			if trusted {
 				count = 2

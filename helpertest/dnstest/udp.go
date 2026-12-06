@@ -1,4 +1,4 @@
-package resolver
+package dnstest
 
 import (
 	"net"
@@ -26,7 +26,7 @@ func NewMockUDPUpstreamServer() *MockUDPUpstreamServer {
 }
 
 func (t *MockUDPUpstreamServer) WithAnswerRR(answers ...string) *MockUDPUpstreamServer {
-	t.answerFn = rrAnswerFn(answers...)
+	t.answerFn = RRAnswerFn(answers...)
 
 	return t
 }
@@ -40,7 +40,7 @@ func (t *MockUDPUpstreamServer) WithAnswerMsg(answer *dns.Msg) *MockUDPUpstreamS
 }
 
 func (t *MockUDPUpstreamServer) WithAnswerError(errorCode int) *MockUDPUpstreamServer {
-	t.answerFn = errorAnswerFn(errorCode)
+	t.answerFn = ErrorAnswerFn(errorCode)
 
 	return t
 }
@@ -82,10 +82,10 @@ func (t *MockUDPUpstreamServer) Close() {
 
 func createConnection() *net.UDPConn {
 	a, err := net.ResolveUDPAddr("udp4", ":0")
-	panicOnError("can't resolve address: ", err)
+	PanicOnError("can't resolve address: ", err)
 
 	ln, err := net.ListenUDP("udp4", a)
-	panicOnError("can't create connection: ", err)
+	PanicOnError("can't create connection: ", err)
 
 	return ln
 }
@@ -97,7 +97,7 @@ func (t *MockUDPUpstreamServer) Start() config.Upstream {
 	host, portStr, _ := strings.Cut(ladr, ":")
 	p, err := config.ConvertPort(portStr)
 
-	panicOnError("can't convert port: ", err)
+	PanicOnError("can't convert port: ", err)
 
 	port := p
 	t.ln = ln
@@ -119,7 +119,7 @@ func (t *MockUDPUpstreamServer) Start() config.Upstream {
 				msg := new(dns.Msg)
 				err = msg.Unpack(buffer[0:n])
 
-				panicOnError("can't deserialize message: ", err)
+				PanicOnError("can't deserialize message: ", err)
 
 				t.callCount.Add(1)
 
@@ -131,8 +131,8 @@ func (t *MockUDPUpstreamServer) Start() config.Upstream {
 					return
 				}
 
-				b, err := mockReply(msg, response).Pack()
-				panicOnError("can't serialize message: ", err)
+				b, err := MockReply(msg, response).Pack()
+				PanicOnError("can't serialize message: ", err)
 
 				_, _ = ln.WriteToUDP(b, addr)
 			}()

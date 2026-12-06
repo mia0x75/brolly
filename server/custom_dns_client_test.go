@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mia0x75/brolly/config"
+	"github.com/mia0x75/brolly/helpertest/dnstest"
 	"github.com/mia0x75/brolly/model"
 	"github.com/mia0x75/brolly/resolver"
 	"github.com/mia0x75/brolly/util"
@@ -15,7 +16,7 @@ import (
 )
 
 func TestCustomDNSClientViewCacheIsolation(t *testing.T) {
-	upstream := &resolver.MockUDPUpstreamServer{}
+	upstream := &dnstest.MockUDPUpstreamServer{}
 	upstream.WithAnswerRR("split.example. 300 IN A 203.0.113.1")
 	t.Cleanup(upstream.Close)
 	cfg, err := config.WithDefaults[config.Config]()

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mia0x75/brolly/config"
+	"github.com/mia0x75/brolly/helpertest/dnstest"
 	"github.com/mia0x75/brolly/resolver"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -54,7 +55,7 @@ var _ = Describe("Query resolver construction", func() {
 		}))
 		DeferCleanup(server.Close)
 
-		upstream := resolver.NewMockUDPUpstreamServer().
+		upstream := dnstest.NewMockUDPUpstreamServer().
 			WithAnswerRR("example.com. 123 IN A 192.0.2.1").
 			Start()
 

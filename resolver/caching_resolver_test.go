@@ -75,7 +75,7 @@ func TestCachingResolverDoesNotInsertZeroNegativeTTL(t *testing.T) {
 			}
 			g.Expect(calls).To(Equal(2))
 			g.Expect(resolver.EntryCount()).To(BeZero())
-			storage := cache.NewMockExpiringCache[[]byte](t)
+			storage := NewMockExpiringCache[[]byte](t)
 			storage.On("GetContext", mock.Anything, mock.Anything).Return((*[]byte)(nil), time.Duration(0)).Once()
 			storage.On("Put", mock.Anything, mock.Anything, mock.Anything).Maybe()
 			resolver.resultCache = storage
@@ -342,7 +342,7 @@ var _ = Describe("CachingResolver", func() {
 		mockAnswer *dns.Msg
 		ctx        context.Context
 		cancelFn   context.CancelFunc
-		cacheMock  *cache.MockExpiringCache[[]byte]
+		cacheMock  *MockExpiringCache[[]byte]
 	)
 
 	Describe("Type", func() {
@@ -365,7 +365,7 @@ var _ = Describe("CachingResolver", func() {
 
 		sut, _ = NewCachingResolver(ctx, sutConfig, config.DNSSEC{})
 		m = &mockResolver{}
-		cacheMock = cache.NewMockExpiringCache[[]byte](GinkgoT())
+		cacheMock = NewMockExpiringCache[[]byte](GinkgoT())
 		m.On("Resolve", mock.Anything).Return(&Response{Res: mockAnswer}, nil)
 		sut.Next(m)
 	})
