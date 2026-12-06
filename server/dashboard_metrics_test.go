@@ -415,7 +415,7 @@ func testDashboardTopClients(t *testing.T, _ dashboardFixture) {
 }
 
 // testDashboardChartDensities covers the "chart densities match the requested range" scenario.
-func testDashboardChartDensities(t *testing.T, _ dashboardFixture) {
+func testDashboardChartDensities(t *testing.T, fixture dashboardFixture) {
 	t.Helper()
 
 	cases := []struct {
@@ -423,11 +423,12 @@ func testDashboardChartDensities(t *testing.T, _ dashboardFixture) {
 		points int
 		total  uint64
 		step   time.Duration
+		bucket int64
 	}{
-		{window: "1h", points: 60, total: 77, step: time.Minute},
-		{window: "24h", points: 144, total: 77, step: 10 * time.Minute},
-		{window: "7d", points: 168, total: 77, step: time.Hour},
-		{window: "30d", points: 180, total: 77, step: 4 * time.Hour},
+		{window: "1h", points: 60, total: 77, step: time.Minute, bucket: fixture.minuteBucket},
+		{window: "24h", points: 144, total: 77, step: 10 * time.Minute, bucket: fixture.minuteBucket},
+		{window: "7d", points: 168, total: 77, step: time.Hour, bucket: fixture.hourBucket},
+		{window: "30d", points: 180, total: 77, step: 4 * time.Hour, bucket: fixture.hourBucket},
 	}
 
 	for _, tc := range cases {
@@ -441,6 +442,8 @@ func testDashboardChartDensities(t *testing.T, _ dashboardFixture) {
 		if len(entries) != tc.points {
 			t.Fatalf("%s returned %d points, want %d", tc.window, len(entries), tc.points)
 		}
+		wantBucket := time.Unix(tc.bucket, 0).Truncate(tc.step)
+		found := false
 		for i, entry := range entries {
 			bucket, err := time.Parse(time.RFC3339, entry.Time)
 			require.NoError(t, err)
@@ -450,18 +453,19 @@ func testDashboardChartDensities(t *testing.T, _ dashboardFixture) {
 				require.NoError(t, err)
 				require.Equal(t, tc.step, bucket.Sub(previous))
 			}
+			if bucket.Equal(wantBucket) {
+				require.Equal(t, tc.total, entry.Total, "%s fixture bucket %s", tc.window, entry.Time)
+				found = true
+			} else {
+				require.Zero(t, entry.Total, "%s unexpected data in %s", tc.window, entry.Time)
+			}
 		}
-
-		// The newest bucket carries the fixture data.
-		last := entries[len(entries)-1]
-		if last.Total != tc.total {
-			t.Fatalf("%s last point total = %d, want %d", tc.window, last.Total, tc.total)
-		}
+		require.True(t, found, "%s missing fixture bucket %s", tc.window, wantBucket)
 	}
 }
 
 // testDashboardChartClientFilter covers the "charts can be filtered by client" scenario.
-func testDashboardChartClientFilter(t *testing.T, _ dashboardFixture) {
+func testDashboardChartClientFilter(t *testing.T, fixture dashboardFixture) {
 	t.Helper()
 
 	var entries []TrendEntry
@@ -475,17 +479,21 @@ func testDashboardChartClientFilter(t *testing.T, _ dashboardFixture) {
 		t.Fatalf("got %d points, want 60", len(entries))
 	}
 
-	last := entries[len(entries)-1]
-	if last.Total != 4 || last.Blocked != 1 {
-		t.Fatalf("client point = %+v, want total 4 and blocked 1", last)
-	}
-
-	// The global bucket must not leak into the client chart.
-	for i, entry := range entries {
-		if entry.Total > 4 {
-			t.Fatalf("point %d carries global data: %+v", i, entry)
+	wantBucket := time.Unix(fixture.minuteBucket, 0)
+	found := false
+	for _, entry := range entries {
+		bucket, err := time.Parse(time.RFC3339, entry.Time)
+		require.NoError(t, err)
+		if bucket.Equal(wantBucket) {
+			require.Equal(t, uint64(4), entry.Total)
+			require.Equal(t, uint64(1), entry.Blocked)
+			found = true
+		} else {
+			require.Zero(t, entry.Total, "unexpected client data in %s", entry.Time)
+			require.Zero(t, entry.Blocked, "unexpected blocked data in %s", entry.Time)
 		}
 	}
+	require.True(t, found, "missing client fixture bucket %s", wantBucket)
 
 	// An unknown client produces an empty series.
 	var unknown []TrendEntry
@@ -794,7 +802,8 @@ func seedDashboardMetrics(t *testing.T) dashboardFixture {
 	now := time.Now()
 
 	fixture := dashboardFixture{
-		minuteBucket: storage.BucketStart(now, storage.GranularityMinute),
+		// Exercise charts after the minute containing the fixture has ended.
+		minuteBucket: storage.BucketStart(now.Add(-time.Minute), storage.GranularityMinute),
 		hourBucket:   storage.BucketStart(now, storage.GranularityHour),
 		dayBucket:    storage.DayBucket(now),
 	}
