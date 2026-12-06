@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ type UpstreamTreeResolver struct {
 	typed
 
 	branches map[string]Resolver
+	cidrs    []clientCIDR[string]
 }
 
 func NewUpstreamTreeResolver(ctx context.Context, cfg config.Upstreams, bootstrap *Bootstrap) (Resolver, error) {
@@ -48,6 +50,11 @@ func NewUpstreamTreeResolver(ctx context.Context, cfg config.Upstreams, bootstra
 		typed:        withType(upstreamTreeResolverType),
 
 		branches: branches,
+	}
+	for group := range branches {
+		if _, network, err := net.ParseCIDR(group); err == nil {
+			r.cidrs = append(r.cidrs, clientCIDR[string]{ipNet: network, value: group})
+		}
 	}
 
 	return &r, nil
@@ -201,9 +208,9 @@ func (r *UpstreamTreeResolver) upstreamGroupByClient(
 
 	// try CIDR (only if no client name matched)
 	if len(groups) == 0 {
-		for cidr := range r.branches {
-			if util.CidrContainsIP(cidr, request.ClientIP) {
-				groups = append(groups, cidr)
+		for _, cidr := range r.cidrs {
+			if cidr.ipNet.Contains(request.ClientIP) {
+				groups = append(groups, cidr.value)
 			}
 		}
 	}
