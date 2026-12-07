@@ -3,7 +3,9 @@ package resolver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
+	"strconv"
 	"testing"
 
 	"github.com/mia0x75/brolly/config"
@@ -84,6 +86,62 @@ func TestClientNamesRecoverPolicyAfterFailedLookup(t *testing.T) {
 				request.ClientNames[0] = "changed-on-cache-hit"
 			}
 			require.Equal(t, 2, calls, "successful names must remain cached independently of returned slices")
+		})
+	}
+}
+
+func TestClientNamesLocalOverridesExternalCache(t *testing.T) {
+	for _, kind := range []string{"positive", "negative", "IP fallback"} {
+		t.Run(kind, func(t *testing.T) {
+			local := stubReverseLookuper{}
+			client, err := NewClientNamesResolver(t.Context(), config.ClientLookup{}, defaultUpstreamsConfig, nil, local)
+			require.NoError(t, err)
+			calls := 0
+			if kind != "IP fallback" {
+				upstream := &mockResolver{ResolveFn: func(_ context.Context, req *Request) (*Response, error) {
+					calls++
+					msg := new(dns.Msg).SetReply(req.Req)
+					if kind == "positive" {
+						msg.Answer = []dns.RR{&dns.PTR{Ptr: "external.example."}}
+					} else {
+						msg.Rcode = dns.RcodeNameError
+						msg.Ns = []dns.RR{&dns.SOA{Hdr: dns.RR_Header{Ttl: 60}, Minttl: 60}}
+					}
+
+					return &Response{Res: msg}, nil
+				}}
+				upstream.On("Resolve", mock.Anything).Return(nil, nil)
+				client.externalResolver = upstream
+			}
+			request := &Request{ClientIP: net.ParseIP("192.0.2.10")}
+			external := client.getClientNames(t.Context(), request)
+			for _, name := range []string{"old.example", "new.example"} {
+				local["192.0.2.10"] = []string{name}
+				require.Equal(t, []string{name}, client.getClientNames(t.Context(), request))
+			}
+			delete(local, "192.0.2.10")
+			require.Equal(t, external, client.getClientNames(t.Context(), request))
+			if kind != "IP fallback" {
+				require.Equal(t, 1, calls)
+			}
+		})
+	}
+}
+
+func BenchmarkClientNamesMapping(b *testing.B) {
+	for _, size := range []int{0, 32, 1000} {
+		b.Run(strconv.Itoa(size), func(b *testing.B) {
+			mapping := make(map[string][]net.IP, size)
+			for i := range size {
+				mapping[fmt.Sprintf("client%d", i)] = []net.IP{net.IPv4(192, 0, byte(i>>8), byte(i))}
+			}
+			client, err := NewClientNamesResolver(b.Context(), config.ClientLookup{ClientnameIPMapping: mapping}, defaultUpstreamsConfig, nil)
+			require.NoError(b, err)
+			request := &Request{ClientIP: net.ParseIP("192.0.0.0")}
+			b.ReportAllocs()
+			for b.Loop() {
+				client.getClientNames(b.Context(), request)
+			}
 		})
 	}
 }

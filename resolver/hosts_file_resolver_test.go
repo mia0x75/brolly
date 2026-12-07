@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -140,7 +141,6 @@ func TestHostsReverseNamesMergePolicyAcrossRefresh(t *testing.T) {
 			}
 			for range 64 {
 				require.NoError(t, hosts.loadSources(t.Context()))
-				client.FlushCache()
 				request := &Request{ClientIP: net.ParseIP(tc.ip)}
 				request.ClientNames = client.getClientNames(t.Context(), request)
 				require.Equal(t, tc.want, request.ClientNames)
@@ -157,6 +157,75 @@ func TestHostsReverseNamesMergePolicyAcrossRefresh(t *testing.T) {
 				} else {
 					require.Equal(t, []string{"two"}, groups)
 				}
+			}
+		})
+	}
+}
+
+func TestHostsReverseNamesFollowForwardMappings(t *testing.T) {
+	for _, tc := range []struct {
+		name, source string
+		want         []string
+	}{
+		{name: "replaced primary", source: "192.0.2.10 old alias1\n192.0.2.11 old alias2\n", want: []string{"alias1"}},
+		{name: "same primary and address", source: "192.0.2.10 old alias1\n192.0.2.10 old alias2\n", want: []string{"alias1", "alias2", "old"}},
+		{name: "replaced alias", source: "192.0.2.10 first shared\n192.0.2.11 second shared\n", want: []string{"first"}},
+		{name: "primary takes precedence", source: "192.0.2.10 first shared\n192.0.2.11 shared\n", want: []string{"first"}},
+		{name: "later alias cannot replace primary", source: "192.0.2.11 shared\n192.0.2.10 first shared\n", want: []string{"first"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.HostsFile{Sources: []config.BytesSource{{Type: config.BytesSourceTypeText, From: tc.source}}}
+			hosts := &HostsFileResolver{configurable: withConfig(&cfg), typed: withType("hosts_file")}
+			hosts.hosts.Store(&splitHostsFileData{})
+			require.NoError(t, hosts.loadSources(t.Context()))
+			require.Equal(t, tc.want, hosts.LookupReverse(net.ParseIP("192.0.2.10")))
+			for _, name := range tc.want {
+				require.Equal(t, net.ParseIP("192.0.2.10"), hosts.hosts.Load().getIP(A, name))
+			}
+			names := hosts.LookupReverse(net.IPv4(192, 0, 2, 10).To4())
+			require.Equal(t, tc.want, names)
+			names[0] = "changed"
+			require.Equal(t, tc.want, hosts.LookupReverse(net.ParseIP("192.0.2.10")))
+		})
+	}
+}
+
+func TestClientNamesFollowHostsRefresh(t *testing.T) {
+	cfg := config.HostsFile{Sources: []config.BytesSource{{Type: config.BytesSourceTypeText}}}
+	hosts := &HostsFileResolver{configurable: withConfig(&cfg), typed: withType("hosts_file")}
+	hosts.hosts.Store(&splitHostsFileData{})
+	client, err := NewClientNamesResolver(t.Context(), config.ClientLookup{}, defaultUpstreamsConfig, nil, hosts)
+	require.NoError(t, err)
+	for _, name := range []string{"", "old.example", "new.example", ""} {
+		cfg.Sources[0].From = "# removed\n"
+		want := []string{"192.0.2.10"}
+		if name != "" {
+			cfg.Sources[0].From = "192.0.2.10 " + name + "\n"
+			want = []string{name}
+		}
+		require.NoError(t, hosts.loadSources(t.Context()))
+		require.Equal(t, want, client.getClientNames(t.Context(), &Request{ClientIP: net.ParseIP("192.0.2.10")}))
+	}
+}
+
+func BenchmarkHostsReverseLookup(b *testing.B) {
+	for _, size := range []int{32, 10_000, 100_000} {
+		b.Run(strconv.Itoa(size), func(b *testing.B) {
+			d := newSplitHostsDataWithSameCapacity(splitHostsFileData{})
+			for i := range size {
+				d.add(&HostsFileEntry{IP: net.IPv4(192, byte(i>>16), byte(i>>8), byte(i)),
+					Name: fmt.Sprintf("host%d.example", i), Aliases: []string{fmt.Sprintf("alias%d.example", i)}})
+			}
+			d.v4.indexReverse()
+			r := &HostsFileResolver{configurable: withConfig(&config.HostsFile{})}
+			r.hosts.Store(&d)
+			for _, ip := range []net.IP{net.ParseIP("192.0.0.0"), net.ParseIP("198.51.100.1")} {
+				b.Run(ip.String(), func(b *testing.B) {
+					b.ReportAllocs()
+					for b.Loop() {
+						r.LookupReverse(ip)
+					}
+				})
 			}
 		})
 	}

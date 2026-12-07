@@ -33,6 +33,7 @@ type ClientNamesResolver struct {
 	cache            cache.ExpiringCache[[]string]
 	externalResolver Resolver
 	reverseLookupers []reverseLookuper
+	configuredNames  map[string][]string
 }
 
 // NewClientNamesResolver creates new resolver instance.
@@ -56,6 +57,16 @@ func NewClientNamesResolver(ctx context.Context,
 		MaxSize:         defaultCacheSize,
 	})
 	clientCache.Start(ctx)
+	configuredNames := make(map[string][]string)
+	for name, ips := range cfg.ClientnameIPMapping {
+		for _, ip := range ips {
+			key := ip.String()
+			configuredNames[key] = append(configuredNames[key], name)
+		}
+	}
+	for _, names := range configuredNames {
+		slices.Sort(names)
+	}
 
 	cr = &ClientNamesResolver{
 		configurable: withConfig(&cfg),
@@ -64,6 +75,7 @@ func NewClientNamesResolver(ctx context.Context,
 		cache:            clientCache,
 		externalResolver: r,
 		reverseLookupers: localReverseLookupers,
+		configuredNames:  configuredNames,
 	}
 
 	return cr, err
@@ -101,20 +113,24 @@ func (r *ClientNamesResolver) getClientNames(ctx context.Context, request *model
 	if ip == nil {
 		return []string{}
 	}
-
-	c, _ := r.cache.Get(ip.String())
-	if c != nil {
-		// return copy here, since we can't control all usages here
-		cpy := make([]string, len(*c))
-		copy(cpy, *c)
-
-		return cpy
+	key := ip.String()
+	if names := r.configuredNames[key]; len(names) > 0 {
+		return slices.Clone(names)
+	}
+	if names := r.lookupLocalReverse(ip); len(names) > 0 {
+		return slices.Clone(applySingleNameOrder(names, r.cfg.SingleNameOrder))
 	}
 
-	names, ttl := r.resolveClientNames(ctx, ip)
+	return r.getExternalNames(ctx, ip, key)
+}
 
+func (r *ClientNamesResolver) getExternalNames(ctx context.Context, ip net.IP, key string) []string {
+	if names, _ := r.cache.Get(key); names != nil {
+		return slices.Clone(*names)
+	}
+	names, ttl := r.resolveClientNames(ctx, ip)
 	if ttl > 0 {
-		r.cache.Put(ip.String(), &names, ttl)
+		r.cache.Put(key, &names, ttl)
 	}
 
 	return slices.Clone(names)
@@ -135,30 +151,9 @@ func extractClientNamesFromAnswer(answer []dns.RR, fallbackIP net.IP) (clientNam
 	return clientNames
 }
 
-// tries to resolve client name from mapping, then from local in-memory sources,
-// and performs a reverse DNS lookup against the configured upstream otherwise
+// Resolve external names only; local sources must be read before the cache on every request.
 func (r *ClientNamesResolver) resolveClientNames(ctx context.Context, ip net.IP) (result []string, ttl time.Duration) {
 	ctx, logger := r.log(ctx)
-
-	// try client mapping first
-	result = r.getNameFromIPMapping(ip, result)
-	if len(result) > 0 {
-		return result, time.Hour
-	}
-
-	// try local, in-memory reverse sources (hosts file, custom DNS) before any network lookup
-	if names := r.lookupLocalReverse(ip); len(names) > 0 {
-		result = applySingleNameOrder(names, r.cfg.SingleNameOrder)
-
-		logger.LogAttrs(
-			ctx,
-			slog.LevelDebug,
-			"resolved client name(s) from local reverse lookup",
-			slog.Any("client_names", strings.Join(result, "; ")),
-		)
-
-		return result, time.Hour
-	}
 
 	if r.externalResolver == nil {
 		return []string{ip.String()}, time.Hour
@@ -242,19 +237,6 @@ func applySingleNameOrder(names []string, order []uint) []string {
 	}
 
 	return nil
-}
-
-func (r *ClientNamesResolver) getNameFromIPMapping(ip net.IP, result []string) []string {
-	for name, ips := range r.cfg.ClientnameIPMapping {
-		for _, i := range ips {
-			if ip.String() == i.String() {
-				result = append(result, name)
-			}
-		}
-	}
-	slices.Sort(result)
-
-	return result
 }
 
 // FlushCache reset client name cache

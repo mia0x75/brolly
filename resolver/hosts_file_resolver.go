@@ -111,23 +111,13 @@ func (r *HostsFileResolver) lookupHostNames(ip net.IP) []string {
 		return nil
 	}
 
-	// search only in the hosts with an IP version that matches the question
 	hosts := r.hosts.Load()
 	hostsData := hosts.v4
 	if ip.To4() == nil {
 		hostsData = hosts.v6
 	}
 
-	var names []string
-	for host, hostData := range hostsData.hosts {
-		if hostData.IP.Equal(ip) {
-			names = append(names, host)
-			names = append(names, hostData.Aliases...)
-		}
-	}
-	slices.Sort(names)
-
-	return slices.Compact(names)
+	return slices.Clone(hostsData.reverse[ip.String()])
 }
 
 // LookupReverse returns the host names mapped to the given IP by the loaded hosts
@@ -237,6 +227,8 @@ func (r *HostsFileResolver) loadSources(ctx context.Context) error {
 		return fmt.Errorf("failed to load hosts file sources: %w", err)
 	}
 
+	newHosts.v4.indexReverse()
+	newHosts.v6.indexReverse()
 	// Published snapshots are immutable so lookups can continue during refresh.
 	r.hosts.Store(&newHosts)
 
@@ -294,11 +286,7 @@ func (r *HostsFileResolver) parseFile(
 	return lists.CommitSource(reader)
 }
 
-// stores hosts file data for IP versions separately
-//
-// Makes finding an IP for a question faster.
-// Especially reverse lookups where we have to iterate through
-// all the known hosts.
+// Store hosts file data separately for each address family.
 type splitHostsFileData struct {
 	v4 hostsFileData
 	v6 hostsFileData
@@ -339,18 +327,14 @@ func (d splitHostsFileData) add(entry *parsers.HostsFileEntry) {
 }
 
 type hostsFileData struct {
-	hosts   map[string]hostData
+	hosts   map[string]net.IP
 	aliases map[string]net.IP
-}
-
-type hostData struct {
-	IP      net.IP
-	Aliases []string
+	reverse map[string][]string
 }
 
 func newHostsDataWithSameCapacity(other hostsFileData) hostsFileData {
 	return hostsFileData{
-		hosts:   make(map[string]hostData, len(other.hosts)/memReleaseFactor),
+		hosts:   make(map[string]net.IP, len(other.hosts)/memReleaseFactor),
 		aliases: make(map[string]net.IP, len(other.aliases)/memReleaseFactor),
 	}
 }
@@ -360,8 +344,8 @@ func (d hostsFileData) len() int {
 }
 
 func (d hostsFileData) getIP(hostname string) net.IP {
-	if hostData, ok := d.hosts[hostname]; ok {
-		return hostData.IP
+	if ip, ok := d.hosts[hostname]; ok {
+		return ip
 	}
 
 	if ip, ok := d.aliases[hostname]; ok {
@@ -374,12 +358,27 @@ func (d hostsFileData) getIP(hostname string) net.IP {
 func (d hostsFileData) add(entry *parsers.HostsFileEntry) {
 	// queries are looked up by their lower case name
 	name := strings.ToLower(entry.Name)
-	aliases := make([]string, len(entry.Aliases))
-
-	for i, alias := range entry.Aliases {
-		aliases[i] = strings.ToLower(alias)
-		d.aliases[aliases[i]] = entry.IP
+	for _, alias := range entry.Aliases {
+		d.aliases[strings.ToLower(alias)] = entry.IP
 	}
 
-	d.hosts[name] = hostData{entry.IP, aliases}
+	d.hosts[name] = entry.IP
+}
+
+func (d *hostsFileData) indexReverse() {
+	d.reverse = make(map[string][]string, len(d.hosts))
+	for name, ip := range d.hosts {
+		key := ip.String()
+		d.reverse[key] = append(d.reverse[key], name)
+	}
+	for name, ip := range d.aliases {
+		// Primary names take precedence in forward lookups, including over later aliases.
+		if _, primary := d.hosts[name]; !primary {
+			key := ip.String()
+			d.reverse[key] = append(d.reverse[key], name)
+		}
+	}
+	for _, names := range d.reverse {
+		slices.Sort(names)
+	}
 }
