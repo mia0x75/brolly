@@ -16,6 +16,7 @@ import (
 	"github.com/mia0x75/brolly/util"
 
 	"github.com/miekg/dns"
+	"golang.org/x/sync/singleflight"
 )
 
 // reverseLookuper resolves host names for an IP from local, in-memory data only
@@ -34,6 +35,7 @@ type ClientNamesResolver struct {
 	externalResolver Resolver
 	reverseLookupers []reverseLookuper
 	configuredNames  map[string][]string
+	misses           singleflight.Group
 }
 
 // NewClientNamesResolver creates new resolver instance.
@@ -128,12 +130,57 @@ func (r *ClientNamesResolver) getExternalNames(ctx context.Context, ip net.IP, k
 	if names, _ := r.cache.Get(key); names != nil {
 		return slices.Clone(*names)
 	}
-	names, ttl := r.resolveClientNames(ctx, ip)
-	if ttl > 0 {
-		r.cache.Put(key, &names, ttl)
+	ip = slices.Clone(ip)
+	for ctx.Err() == nil {
+		done := r.misses.DoChan(key, func() (value any, err error) {
+			// singleflight runs outside the server's request-goroutine panic boundary.
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					err = fmt.Errorf("client name lookup panicked: %v", recovered)
+				}
+			}()
+			if names, _ := r.cache.Get(key); names != nil {
+				return clientNamesResult{names: *names}, nil
+			}
+			names, ttl := r.resolveClientNames(ctx, ip)
+			if ctx.Err() != nil {
+				return clientNamesResult{interrupted: true}, nil
+			}
+			if ttl > 0 {
+				r.cache.Put(key, &names, ttl)
+			}
+
+			return clientNamesResult{names: names}, nil
+		})
+		select {
+		case <-ctx.Done():
+			return []string{key}
+		case result := <-done:
+			if result.Err != nil {
+				_, logger := r.log(ctx)
+				logger.ErrorContext(ctx, result.Err.Error())
+
+				return []string{key}
+			}
+			shared, ok := result.Val.(clientNamesResult)
+			if !ok {
+				return []string{key}
+			}
+			// Live waiters retry when the caller owning the network lookup was canceled.
+			if shared.interrupted {
+				continue
+			}
+
+			return slices.Clone(shared.names)
+		}
 	}
 
-	return slices.Clone(names)
+	return []string{key}
+}
+
+type clientNamesResult struct {
+	names       []string
+	interrupted bool
 }
 
 func extractClientNamesFromAnswer(answer []dns.RR, fallbackIP net.IP) (clientNames []string) {

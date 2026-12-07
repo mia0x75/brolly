@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net"
 	"strconv"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/mia0x75/brolly/config"
 	"github.com/mia0x75/brolly/log"
@@ -21,11 +23,48 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestClientNamesCoalesceColdLookups(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client, err := NewClientNamesResolver(t.Context(), config.ClientLookup{}, defaultUpstreamsConfig, nil)
+		require.NoError(t, err)
+		var calls atomic.Int32
+		release := make(chan struct{})
+		upstream := &mockResolver{ResolveFn: func(_ context.Context, req *Request) (*Response, error) {
+			calls.Add(1)
+			<-release
+			msg := new(dns.Msg).SetReply(req.Req)
+			msg.Answer = []dns.RR{&dns.PTR{Ptr: "client.example."}}
+
+			return &Response{Res: msg}, nil
+		}}
+		upstream.On("Resolve", mock.Anything).Return(nil, nil)
+		client.externalResolver = upstream
+		const count = 64
+		results := make(chan []string, count)
+		for range count {
+			go func() { results <- client.getClientNames(t.Context(), &Request{ClientIP: net.ParseIP("192.0.2.10")}) }()
+		}
+		synctest.Wait()
+		if got := calls.Load(); got != 1 {
+			t.Errorf("cold lookup burst made %d upstream calls, want 1", got)
+		}
+		close(release)
+		for range count {
+			names := <-results
+			require.Equal(t, []string{"client.example"}, names)
+			names[0] = "changed"
+		}
+		require.Equal(t, []string{"client.example"}, client.getClientNames(t.Context(), &Request{ClientIP: net.ParseIP("192.0.2.10")}))
+	})
+}
+
 func TestClientNamesRecoverPolicyAfterFailedLookup(t *testing.T) {
 	for _, failure := range []string{"temporary error", "canceled", "server failure"} {
 		t.Run(failure, func(t *testing.T) {
 			client, err := NewClientNamesResolver(t.Context(), config.ClientLookup{}, defaultUpstreamsConfig, nil)
 			require.NoError(t, err)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
 			calls := 0
 			upstream := &mockResolver{ResolveFn: func(ctx context.Context, req *Request) (*Response, error) {
 				calls++
@@ -35,6 +74,8 @@ func TestClientNamesRecoverPolicyAfterFailedLookup(t *testing.T) {
 					case "temporary error":
 						return nil, errors.New("temporary reverse lookup failure")
 					case "canceled":
+						cancel()
+
 						return nil, ctx.Err()
 					case "server failure":
 						msg.Rcode = dns.RcodeServerFailure
@@ -62,12 +103,6 @@ func TestClientNamesRecoverPolicyAfterFailedLookup(t *testing.T) {
 			blocking.Next(next)
 			client.Next(blocking)
 
-			ctx := t.Context()
-			if failure == "canceled" {
-				canceled, cancel := context.WithCancel(ctx)
-				cancel()
-				ctx = canceled
-			}
 			request := newRequestWithClient("blocked.example.", A, "192.0.2.10")
 			_, err = client.Resolve(ctx, request)
 			require.NoError(t, err)
@@ -86,6 +121,68 @@ func TestClientNamesRecoverPolicyAfterFailedLookup(t *testing.T) {
 				request.ClientNames[0] = "changed-on-cache-hit"
 			}
 			require.Equal(t, 2, calls, "successful names must remain cached independently of returned slices")
+		})
+	}
+}
+
+func TestClientNamesConcurrentCancellation(t *testing.T) {
+	for _, cancelLeader := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cancel leader %t", cancelLeader), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				client, err := NewClientNamesResolver(t.Context(), config.ClientLookup{}, defaultUpstreamsConfig, nil)
+				require.NoError(t, err)
+				release := make(chan struct{})
+				var calls, canceled atomic.Int32
+				upstream := &mockResolver{ResolveFn: func(ctx context.Context, req *Request) (*Response, error) {
+					calls.Add(1)
+					select {
+					case <-ctx.Done():
+						canceled.Add(1)
+
+						return nil, ctx.Err()
+					case <-release:
+						msg := new(dns.Msg).SetReply(req.Req)
+						msg.Answer = []dns.RR{&dns.PTR{Ptr: "client.example."}}
+
+						return &Response{Res: msg}, nil
+					}
+				}}
+				upstream.On("Resolve", mock.Anything).Return(nil, nil)
+				client.externalResolver = upstream
+				leader, cancelFirst := context.WithCancel(t.Context())
+				defer cancelFirst()
+				follower, cancelSecond := context.WithCancel(t.Context())
+				defer cancelSecond()
+				first, second := make(chan []string, 1), make(chan []string, 1)
+				lookup := func(ctx context.Context, out chan<- []string) {
+					out <- client.getClientNames(ctx, &Request{ClientIP: net.ParseIP("192.0.2.10")})
+				}
+				go lookup(leader, first)
+				synctest.Wait()
+				go lookup(follower, second)
+				synctest.Wait()
+				if cancelLeader {
+					cancelFirst()
+				} else {
+					cancelSecond()
+				}
+				synctest.Wait()
+				if cancelLeader {
+					require.Equal(t, []string{"192.0.2.10"}, <-first)
+					require.Equal(t, int32(1), canceled.Load())
+				} else {
+					require.Equal(t, []string{"192.0.2.10"}, <-second)
+					require.Zero(t, canceled.Load())
+				}
+				close(release)
+				if cancelLeader {
+					require.Equal(t, []string{"client.example"}, <-second)
+					require.Equal(t, int32(2), calls.Load())
+				} else {
+					require.Equal(t, []string{"client.example"}, <-first)
+					require.Equal(t, int32(1), calls.Load())
+				}
+			})
 		})
 	}
 }
@@ -126,6 +223,27 @@ func TestClientNamesLocalOverridesExternalCache(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestClientNamesRecoverWorkerPanic(t *testing.T) {
+	client, err := NewClientNamesResolver(t.Context(), config.ClientLookup{}, defaultUpstreamsConfig, nil)
+	require.NoError(t, err)
+	calls := 0
+	upstream := &mockResolver{ResolveFn: func(_ context.Context, req *Request) (*Response, error) {
+		calls++
+		if calls == 1 {
+			panic("reverse resolver failed")
+		}
+		msg := new(dns.Msg).SetReply(req.Req)
+		msg.Answer = []dns.RR{&dns.PTR{Ptr: "recovered.example."}}
+
+		return &Response{Res: msg}, nil
+	}}
+	upstream.On("Resolve", mock.Anything).Return(nil, nil)
+	client.externalResolver = upstream
+	request := &Request{ClientIP: net.ParseIP("192.0.2.10")}
+	require.Equal(t, []string{"192.0.2.10"}, client.getClientNames(t.Context(), request))
+	require.Equal(t, []string{"recovered.example"}, client.getClientNames(t.Context(), request))
 }
 
 func BenchmarkClientNamesMapping(b *testing.B) {
