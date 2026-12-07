@@ -252,6 +252,68 @@ for (const status of [403, 429, 503]) {
   });
 }
 
+for (const { name, contentType, body, message } of [
+  {
+    name: "plain text with a charset and trailing newline",
+    contentType: "text/plain; charset=utf-8",
+    body: "invalid query type\n",
+    message: "HTTP 400: Bad Request: invalid query type",
+  },
+  {
+    name: "a JSON error",
+    contentType: "application/json",
+    body: '{"error":"invalid query type"}',
+    message: "HTTP 400: Bad Request: invalid query type",
+  },
+  {
+    name: "empty plain text",
+    contentType: "text/plain",
+    body: "",
+    message: "HTTP 400: Bad Request",
+  },
+  {
+    name: "whitespace plain text",
+    contentType: "text/plain",
+    body: " \n",
+    message: "HTTP 400: Bad Request",
+  },
+  {
+    name: "malformed JSON",
+    contentType: "application/json",
+    body: '{"error":',
+    message: "HTTP 400: Bad Request",
+  },
+  {
+    name: "JSON without an error message",
+    contentType: "application/json",
+    body: '{"error":false}',
+    message: "HTTP 400: Bad Request",
+  },
+  {
+    name: "an HTML proxy response",
+    contentType: "text/html",
+    body: "<html><body>Proxy error</body></html>",
+    message: "HTTP 400: Bad Request",
+  },
+  {
+    name: "JSON marked as HTML",
+    contentType: "text/html",
+    body: '{"error":"Proxy error"}',
+    message: "HTTP 400: Bad Request",
+  },
+]) {
+  test(`API errors handle ${name}`, async () => {
+    response = new Response(body, {
+      status: 400,
+      statusText: "Bad Request",
+      headers: { "Content-Type": contentType },
+    });
+    await assert.rejects(apiFetch("/api/query"), { message });
+    assert.deepEqual(redirects, []);
+    assert.equal(requests.length, 1);
+  });
+}
+
 test("browser login does not receive or store a token", async () => {
   response = new Response(null, { status: 204 });
   await login("MOCK_ADMIN", "MOCK_PASSWORD");

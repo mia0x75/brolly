@@ -74,19 +74,28 @@ export async function apiFetch(
     throw new UnauthorizedError();
   }
   if (!response.ok) {
-    const data: unknown = await response.json().catch(() => null);
-    if (
-      typeof data === "object" &&
-      data !== null &&
-      "error" in data &&
-      typeof data.error === "string" &&
-      data.error
-    ) {
-      throw new Error(
-        `HTTP ${response.status}: ${response.statusText}: ${data.error}`,
-      );
+    const contentType = response.headers
+      .get("Content-Type")
+      ?.split(";")[0]
+      ?.trim()
+      .toLowerCase();
+    let message = "";
+    if (contentType === "text/plain") {
+      message = (await response.text().catch(() => "")).trim();
+    } else if (contentType === "application/json") {
+      const data: unknown = await response.json().catch(() => null);
+      if (
+        typeof data === "object" &&
+        data !== null &&
+        "error" in data &&
+        typeof data.error === "string"
+      ) {
+        message = data.error;
+      }
     }
-    throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+    throw new Error(
+      `HTTP ${response.status}: ${response.statusText}${message ? `: ${message}` : ""}`,
+    );
   }
   return response;
 }
