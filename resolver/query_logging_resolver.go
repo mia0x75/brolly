@@ -286,7 +286,7 @@ func (r *QueryLoggingResolver) Resolve(ctx context.Context, request *model.Reque
 		// Build the entry only to explain (in the debug log) why it was ignored,
 		// and only when that debug line would actually be emitted.
 		if logger.Enabled(ctx, slog.LevelDebug) {
-			if entry := r.createLogEntry(request, resp, start, duration); entry != nil {
+			if entry := r.createLogEntry(request, resp, start, duration, true); entry != nil {
 				logger.LogAttrs(ctx, slog.LevelDebug, "ignored querylog entry", querylog.LogEntryFields(entry)...)
 			}
 		}
@@ -294,7 +294,7 @@ func (r *QueryLoggingResolver) Resolve(ctx context.Context, request *model.Reque
 		return resp, nil
 	}
 
-	entry := r.createLogEntry(request, resp, start, duration)
+	entry := r.createLogEntry(request, resp, start, duration, r.cfg.Type == config.QueryLogTypeConsole)
 	if entry == nil {
 		return resp, nil
 	}
@@ -329,7 +329,7 @@ func (r *QueryLoggingResolver) ignore(request *model.Request, response *model.Re
 }
 
 func (r *QueryLoggingResolver) createLogEntry(request *model.Request, response *model.Response,
-	start time.Time, durationMs int64,
+	start time.Time, durationMs int64, includeAnswer bool,
 ) *querylog.LogEntry {
 	entry := querylog.LogEntry{
 		Start:          start,
@@ -352,7 +352,9 @@ func (r *QueryLoggingResolver) createLogEntry(request *model.Request, response *
 			entry.ResponseCode = dns.RcodeToString[response.Res.Rcode]
 
 		case config.QueryLogFieldResponseAnswer:
-			entry.Answer = util.Obfuscate(util.AnswerToString(response.Res.Answer))
+			if includeAnswer {
+				entry.Answer = util.Obfuscate(util.AnswerToString(response.Res.Answer))
+			}
 
 		case config.QueryLogFieldQuestion:
 			entry.QuestionName = util.Obfuscate(request.Req.Question[0].Name)

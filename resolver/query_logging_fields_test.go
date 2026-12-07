@@ -27,7 +27,7 @@ func TestLogFieldSelectionKeepsResponseClassification(t *testing.T) {
 	for _, rtype := range []model.ResponseType{
 		model.ResponseTypeBLOCKED, model.ResponseTypeCACHED, model.ResponseTypeRESOLVED, model.ResponseTypeCUSTOMDNS,
 	} {
-		entry := logging.createLogEntry(request, &model.Response{RType: rtype, Res: new(dns.Msg)}, time.Now(), 0)
+		entry := logging.createLogEntry(request, &model.Response{RType: rtype, Res: new(dns.Msg)}, time.Now(), 0, true)
 		require.Empty(t, entry.ResponseType)
 		require.Empty(t, entry.ResponseReason)
 		writer.Write(entry)

@@ -130,7 +130,7 @@ func TestNumericQueryTypesRemainDistinct(t *testing.T) {
 			Name: "numeric-type.test.", Qtype: code, Qclass: dns.ClassINET,
 		}}}}
 		response := &Response{RType: ResponseTypeRESOLVED, Res: new(dns.Msg)}
-		entry := logging.createLogEntry(request, response, time.Now(), 1)
+		entry := logging.createLogEntry(request, response, time.Now(), 1, true)
 		writer.Write(entry)
 		collector.Record(buildSample(request, response, nil))
 	}
@@ -145,6 +145,81 @@ func TestNumericQueryTypesRemainDistinct(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, page.Entries, 1)
 			require.Equal(t, name, page.Entries[0].QueryType)
+		})
+	}
+}
+
+type countedLogAnswer struct {
+	dns.RR
+
+	formats *int
+}
+
+func (a countedLogAnswer) String() string {
+	*a.formats++
+
+	return a.RR.String()
+}
+
+func TestQueryLogAnswerFormatting(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		kind    config.QueryLogType
+		ignored bool
+		privacy bool
+		level   slog.Level
+		formats int
+	}{
+		{name: "sqlite", kind: config.QueryLogTypeSqlite, level: slog.LevelInfo},
+		{name: "sqlite debug", kind: config.QueryLogTypeSqlite, level: slog.LevelDebug},
+		{name: "console", kind: config.QueryLogTypeConsole, level: slog.LevelInfo, formats: 1},
+		{name: "console privacy", kind: config.QueryLogTypeConsole, privacy: true, level: slog.LevelInfo, formats: 1},
+		{name: "ignored sqlite debug", kind: config.QueryLogTypeSqlite, ignored: true, level: slog.LevelDebug, formats: 1},
+		{name: "ignored sqlite debug privacy", kind: config.QueryLogTypeSqlite, ignored: true, privacy: true,
+			level: slog.LevelDebug, formats: 1},
+		{name: "ignored sqlite info", kind: config.QueryLogTypeSqlite, ignored: true, level: slog.LevelInfo},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Cleanup(log.SaveSettings(log.Log()))
+			log.SetLevel(log.Log(), tc.level)
+			log.SetOutput(log.Log(), io.Discard)
+			recorder, stop := log.Capture(log.Log())
+			t.Cleanup(stop)
+			privacy := util.LogPrivacy.Load()
+			util.LogPrivacy.Store(tc.privacy)
+			t.Cleanup(func() { util.LogPrivacy.Store(privacy) })
+			formats := 0
+			answer, err := dns.NewRR(`answer.test. 60 IN TXT "visible-answer"`)
+			require.NoError(t, err)
+			response := &Response{RType: ResponseTypeRESOLVED, Res: &dns.Msg{Answer: []dns.RR{
+				countedLogAnswer{RR: answer, formats: &formats},
+			}}}
+			if tc.ignored {
+				response.RType = ResponseTypeSPECIAL
+			}
+			cfg := &config.QueryLog{Type: tc.kind, Fields: []config.QueryLogField{config.QueryLogFieldResponseAnswer}}
+			cfg.Ignore.SUDN = tc.ignored
+			r := &QueryLoggingResolver{configurable: withConfig(cfg), writer: querylog.NewNoneWriter()}
+			if tc.kind == config.QueryLogTypeConsole {
+				r.writer = querylog.NewLoggerWriter()
+			}
+			t.Cleanup(func() { require.NoError(t, r.Close()) })
+			next := new(mockResolver)
+			next.On("Resolve", mock.Anything).Return(response, nil).Once()
+			r.Next(next)
+			_, err = r.Resolve(t.Context(), newRequest("answer.test.", dns.Type(dns.TypeTXT)))
+			require.NoError(t, err)
+			require.NoError(t, r.Close())
+			require.Equal(t, tc.formats, formats)
+			if tc.formats != 0 {
+				logged := log.RecordFields(recorder.LastRecord())["answer"]
+				if tc.privacy {
+					require.Contains(t, logged, "*******-******")
+					require.NotContains(t, logged, "visible-answer")
+				} else {
+					require.Contains(t, logged, "visible-answer")
+				}
+			}
 		})
 	}
 }
@@ -449,7 +524,7 @@ var _ = Describe("QueryLoggingResolver", func() {
 			func(name string) {
 				sut.cfg.Fields = []config.QueryLogField{config.QueryLogFieldClientName}
 				entry := sut.createLogEntry(newRequestWithClient("example.com.", A, "192.0.2.1", name),
-					&Response{}, time.Now(), 0)
+					&Response{}, time.Now(), 0, true)
 				Expect(entry.ClientNames).Should(Equal([]string{name}))
 			},
 			Entry("ordinary name", "client-name"),
@@ -500,7 +575,7 @@ var _ = Describe("QueryLoggingResolver", func() {
 			entry := sut.createLogEntry(
 				newRequestWithClient("example.com.", A, "192.168.178.25", "client1"),
 				&Response{RType: ResponseTypeCACHED, Res: mockAnswer, Reason: "CACHED"},
-				time.Now(), 0,
+				time.Now(), 0, true,
 			)
 
 			Expect(entry.ResponseReason).Should(Equal("CACHED"))
@@ -519,7 +594,7 @@ var _ = Describe("QueryLoggingResolver", func() {
 						RType: ResponseTypeBLOCKED, Res: mockAnswer,
 						Reason: "BLOCKED (ads: example.com)", ReasonLabel: "BLOCKED (ads)",
 					},
-					time.Now(), 0,
+					time.Now(), 0, true,
 				)
 
 				Expect(entry.ResponseReason).Should(Equal("BLOCKED (ads)"))
@@ -530,7 +605,7 @@ var _ = Describe("QueryLoggingResolver", func() {
 				entry := sut.createLogEntry(
 					newRequestWithClient("example.com.", A, "192.168.178.25", "client1"),
 					&Response{RType: ResponseTypeCACHED, Res: mockAnswer, Reason: "CACHED"},
-					time.Now(), 0,
+					time.Now(), 0, true,
 				)
 
 				Expect(entry.ResponseReason).Should(Equal("CACHED"))

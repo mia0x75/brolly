@@ -77,7 +77,7 @@ func TestDoHCredentialSuccessDiagnostics(t *testing.T) {
 	queryLogger := QueryLoggingResolver{configurable: withConfig(&config.QueryLog{
 		Fields: []config.QueryLogField{config.QueryLogFieldResponseReason},
 	})}
-	entry := queryLogger.createLogEntry(request, response, time.Now(), 0)
+	entry := queryLogger.createLogEntry(request, response, time.Now(), 0, true)
 	for _, tc := range []struct{ name, value string }{
 		{name: "response reason", value: response.Reason},
 		{name: "logs", value: output.String()},
