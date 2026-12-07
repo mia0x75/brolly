@@ -547,11 +547,15 @@ func (a *aggregationMaps) persist(ctx context.Context, batch storage.Batch) erro
 // ttlCleanup runs the TTL cleanup at startup and periodically across all tables.
 func (w *AsyncLogWriter) ttlCleanup(ctx context.Context) {
 	cleanup := func() {
-		w.report(ctx, slog.LevelDebug, "running history cleanup")
+		result, err := storage.CleanUpContext(ctx, w.retention.EffectiveHistoryMonths())
+		progress := fmt.Sprintf("Query logs before %s: %d purged. Metric records: %d purged.",
+			result.Cutoff.Format(time.DateTime+" Z07:00"), result.QueryLogsDeleted, result.MetricsDeleted)
+		if err != nil {
+			w.report(ctx, slog.LevelError, fmt.Sprintf("History cleanup failed: %v. %s", err, progress))
 
-		if _, err := storage.CleanUpContext(ctx, w.retention.EffectiveHistoryMonths()); err != nil {
-			w.report(ctx, slog.LevelError, fmt.Sprintf("history cleanup failed: %v", err))
+			return
 		}
+		w.report(ctx, slog.LevelInfo, "History cleanup completed. "+progress)
 	}
 
 	ticker := time.NewTicker(ttlCleanupInterval)

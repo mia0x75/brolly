@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/mia0x75/brolly/log"
 	"github.com/mia0x75/brolly/storage"
 )
 
@@ -671,6 +672,14 @@ func handleCleanupHistory(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), cleanupWorkTimeout)
 	defer cancel()
 	result, err := storage.CleanUpContext(ctx, months)
+	logger := log.PrefixedLog("historyCleanup")
+	progress := fmt.Sprintf("Query logs before %s: %d purged. Metric records: %d purged.",
+		result.Cutoff.Format(time.DateTime+" Z07:00"), result.QueryLogsDeleted, result.MetricsDeleted)
+	if err != nil {
+		logger.ErrorContext(ctx, fmt.Sprintf("History cleanup failed: %v. %s", err, progress))
+	} else {
+		logger.InfoContext(ctx, "History cleanup completed. "+progress)
+	}
 	invalidateDashboardCache()
 	response := CleanupResponse{
 		Months:           months,

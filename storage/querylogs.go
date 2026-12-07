@@ -52,8 +52,9 @@ type QueryLogPage struct {
 	HasMore    bool
 }
 
-// CleanupResult reports how many rows a normal cleanup removed.
+// CleanupResult reports the exclusive query-log cutoff and committed deletions.
 type CleanupResult struct {
+	Cutoff           time.Time
 	QueryLogsDeleted int
 	MetricsDeleted   int
 }
@@ -323,8 +324,8 @@ func CleanUpContext(ctx context.Context, months int) (CleanupResult, error) {
 }
 
 func cleanUpContext(ctx context.Context, months int, now time.Time) (CleanupResult, error) {
-	var result CleanupResult
 	cutoff := retentionCutoff(now, months)
+	result := CleanupResult{Cutoff: cutoff}
 	var err error
 	result.QueryLogsDeleted, err = cleanupQueryLogs(ctx, cutoff)
 	if err != nil {

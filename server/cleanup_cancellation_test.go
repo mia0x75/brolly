@@ -6,13 +6,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/mia0x75/brolly/config"
+	"github.com/mia0x75/brolly/log"
 	"github.com/mia0x75/brolly/storage"
 	"github.com/stretchr/testify/require"
 )
@@ -104,6 +107,11 @@ func TestHistoryCleanupHonorsRequestCancellation(t *testing.T) {
 }
 
 func TestHistoryCleanupReportsPartialProgress(t *testing.T) {
+	t.Cleanup(log.SaveSettings(log.Log()))
+	log.SetLevel(log.Log(), slog.LevelInfo)
+	log.SetOutput(log.Log(), io.Discard)
+	recorder, stop := log.Capture(log.Log())
+	t.Cleanup(stop)
 	require.NoError(t, storage.CloseDB())
 	t.Cleanup(func() {
 		require.NoError(t, storage.CloseDB())
@@ -148,4 +156,54 @@ WHEN NEW.kind_id IN (SELECT id FROM kinds WHERE dimension='meta') BEGIN SELECT R
 	after := dashboardCache.generation
 	dashboardCache.mu.Unlock()
 	require.Greater(t, after, generation, "partial cleanup left dashboard snapshots valid")
+	require.Len(t, recorder.Records(), 1)
+	record := recorder.LastRecord()
+	require.Equal(t, slog.LevelError, record.Level)
+	require.Contains(t, record.Message, "History cleanup failed: ")
+	require.Contains(t, record.Message, "Query logs before ")
+	require.Contains(t, record.Message, ": 1 purged. Metric records: 0 purged.")
+	require.Contains(t, record.Message, "maintenance unavailable")
+}
+
+func TestHistoryCleanupLogsAtInfo(t *testing.T) {
+	t.Cleanup(log.SaveSettings(log.Log()))
+	log.SetLevel(log.Log(), slog.LevelInfo)
+	log.SetOutput(log.Log(), io.Discard)
+	recorder, stop := log.Capture(log.Log())
+	t.Cleanup(stop)
+	require.NoError(t, storage.CloseDB())
+	t.Cleanup(func() { require.NoError(t, storage.CloseDB()) })
+	require.NoError(t, storage.InitDB(filepath.Join(t.TempDir(), "cleanup-info.db")))
+	now := time.Now()
+	require.NoError(t, storage.BatchInsertQueryLogs([]*storage.QueryLogEntry{
+		{Timestamp: now.AddDate(0, -2, 0).UnixMilli(), Domain: "expired.test"},
+		{Timestamp: now.UnixMilli(), Domain: "recent.test"},
+	}))
+	for _, tc := range []struct {
+		name   string
+		purged int
+	}{
+		{name: "expired record", purged: 1},
+		{name: "nothing expired"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder.Reset()
+			response := httptest.NewRecorder()
+			handleCleanupHistory(response, httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+				"/api/stats/cleanup?months=1", nil))
+			require.Equal(t, http.StatusOK, response.Code)
+			require.Len(t, recorder.Records(), 1)
+			record := recorder.LastRecord()
+			require.Equal(t, slog.LevelInfo, record.Level)
+			cutoffText, ok := strings.CutPrefix(record.Message, "History cleanup completed. Query logs before ")
+			require.True(t, ok, "cleanup should report its result in plain English")
+			cutoffText, ok = strings.CutSuffix(cutoffText,
+				fmt.Sprintf(": %d purged. Metric records: 0 purged.", tc.purged))
+			require.True(t, ok)
+			cutoff, err := time.Parse(time.DateTime+" Z07:00", cutoffText)
+			require.NoError(t, err)
+			require.True(t, cutoff.Before(now))
+			require.True(t, cutoff.After(now.AddDate(0, -2, 0)))
+		})
+	}
 }

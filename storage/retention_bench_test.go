@@ -36,7 +36,8 @@ func BenchmarkRetentionCleanup(b *testing.B) {
 		b.StartTimer()
 		result, err := CleanUpContext(b.Context(), 1)
 		require.NoError(b, err)
-		require.Equal(b, CleanupResult{QueryLogsDeleted: count, MetricsDeleted: count}, result)
+		require.Equal(b, count, result.QueryLogsDeleted)
+		require.Equal(b, count, result.MetricsDeleted)
 	}
 }
 

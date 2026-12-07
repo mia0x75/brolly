@@ -196,7 +196,8 @@ func TestCleanupPreservesFullDashboardHistory(t *testing.T) {
 
 			result, err := cleanUpContext(t.Context(), tc.months, now)
 			require.NoError(t, err)
-			require.Equal(t, CleanupResult{QueryLogsDeleted: tc.logsDeleted, MetricsDeleted: 11}, result)
+			require.Equal(t, tc.logsDeleted, result.QueryLogsDeleted)
+			require.Equal(t, 11, result.MetricsDeleted)
 			page, err := GetQueryLogsPage(t.Context(), "", 10, "", "", "", "")
 			require.NoError(t, err)
 			require.Len(t, page.Entries, 4-tc.logsDeleted)
@@ -227,4 +228,31 @@ func TestCleanupPreservesFullDashboardHistory(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCleanupReturnsActualCutoff(t *testing.T) {
+	resetStorageState()
+	t.Cleanup(resetStorageState)
+	require.NoError(t, InitDB(filepath.Join(t.TempDir(), "cutoff.db")))
+	now := time.Date(2025, time.March, 31, 12, 34, 56, 789000000, time.UTC)
+	cutoff := time.Date(2025, time.February, 28, 12, 34, 56, 789000000, time.UTC)
+	require.NoError(t, BatchInsertQueryLogs([]*QueryLogEntry{
+		{Timestamp: cutoff.Add(-time.Millisecond).UnixMilli(), Domain: "expired.test"},
+		{Timestamp: cutoff.UnixMilli(), Domain: "boundary.test"},
+	}))
+	result, err := cleanUpContext(t.Context(), 1, now)
+	require.NoError(t, err)
+	require.Equal(t, cutoff, result.Cutoff)
+	require.Equal(t, 1, result.QueryLogsDeleted)
+	page, err := GetQueryLogsPage(t.Context(), "", 10, "", "", "", "")
+	require.NoError(t, err)
+	require.Len(t, page.Entries, 1)
+	require.Equal(t, "boundary.test", page.Entries[0].Domain)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	result, err = cleanUpContext(ctx, 1, now)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, cutoff, result.Cutoff)
+	require.Zero(t, result.QueryLogsDeleted)
 }
