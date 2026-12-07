@@ -1487,8 +1487,8 @@ var _ = Describe("Chain of trust validation", func() {
 		It("the DNSKEY RRset of a trust anchor zone without the RRSIG of an anchored key is refused, and no key of it kept", func() {
 			// RFC 4035 §5: example. signs its DNSKEY RRset, the anchored key and a zone-signing key,
 			// with the anchored key. A reply with the anchored key alone and no RRSIG is not that RRset.
+			// Keep the generated flags: clearing SEP can change key tag 1 to 0, which RRSIG.Sign rejects.
 			zsk, zskPriv, _ := newSignedZoneKey(c.parent)
-			zsk.Flags = dns.ZONE
 			keys := []dns.RR{c.parentKey, zsk}
 			signed := &dns.Msg{Answer: []dns.RR{
 				c.parentKey, zsk, signRRset(keys, dns.TypeDNSKEY, c.parentKey, c.parentPriv, c.parent),
