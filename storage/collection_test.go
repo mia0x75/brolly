@@ -1,12 +1,50 @@
 package storage
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestDictionaryCollectionRetriesContention(t *testing.T) {
+	for _, cancel := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cancel %t", cancel), func(t *testing.T) {
+			resetStorageState()
+			t.Cleanup(resetStorageState)
+			require.NoError(t, InitDB(filepath.Join(t.TempDir(), "busy.db")))
+			require.NoError(t, BatchInsertQueryLogs([]*QueryLogEntry{{ClientIP: "192.0.2.1", Domain: "unused.example"}}))
+			db, err := getDB()
+			require.NoError(t, err)
+			_, err = db.ExecContext(t.Context(), "DELETE FROM query_logs")
+			require.NoError(t, err)
+			writer, err := NewBatchContext(t.Context())
+			require.NoError(t, err)
+			defer RollbackBatch(writer)
+			ctx, stop := context.WithTimeout(t.Context(), 100*time.Millisecond)
+			defer stop()
+			if !cancel {
+				ctx = t.Context()
+				timer := time.AfterFunc(100*time.Millisecond, func() { RollbackBatch(writer) })
+				defer timer.Stop()
+			}
+			err = cleanupReferences(ctx)
+			if cancel {
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+			} else {
+				require.NoError(t, err)
+				var count int
+				require.NoError(t, db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM clients WHERE id<>0").Scan(&count))
+				require.Zero(t, count)
+				require.NoError(t, db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM entities WHERE id<>0").Scan(&count))
+				require.Zero(t, count)
+			}
+		})
+	}
+}
 
 func TestDictionaryCollectionRetainsFactsAndHistoricalLabels(t *testing.T) {
 	resetStorageState()

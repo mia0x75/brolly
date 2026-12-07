@@ -39,10 +39,19 @@ func cleanupReferences(ctx context.Context) error {
 			return err
 		}
 	}
+	tx, err := beginTxWithRetry(ctx, conn.BeginTx)
+	if err != nil {
+		return fmt.Errorf("can't begin metric kinds collection: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
 	// The leading metrics primary-key column makes each kind existence check selective.
-	_, err = conn.ExecContext(ctx, "DELETE FROM kinds WHERE NOT EXISTS(SELECT 1 FROM metrics WHERE kind_id=kinds.id)")
+	_, err = tx.ExecContext(ctx, "DELETE FROM kinds WHERE NOT EXISTS(SELECT 1 FROM metrics WHERE kind_id=kinds.id)")
 	if err != nil {
 		return fmt.Errorf("can't collect metric kinds: %w", err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("can't commit metric kinds collection: %w", err)
 	}
 
 	return nil
@@ -50,7 +59,7 @@ func cleanupReferences(ctx context.Context) error {
 
 func collectReferences(ctx context.Context, conn *sql.Conn, table string) error {
 	for {
-		tx, err := conn.BeginTx(ctx, nil)
+		tx, err := beginTxWithRetry(ctx, conn.BeginTx)
 		if err != nil {
 			return fmt.Errorf("can't begin dictionary collection: %w", err)
 		}

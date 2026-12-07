@@ -388,20 +388,31 @@ func NewBatchContext(ctx context.Context) (Batch, error) {
 		return Batch{}, err
 	}
 
+	tx, err := beginTxWithRetry(ctx, conn.BeginTx)
+	if err != nil {
+		return Batch{}, err
+	}
+
+	return Batch{tx: tx, refs: newReferences()}, nil
+}
+
+func beginTxWithRetry(
+	ctx context.Context, begin func(context.Context, *sql.TxOptions) (*sql.Tx, error),
+) (*sql.Tx, error) {
 	retryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	for {
-		tx, err := conn.BeginTx(ctx, nil)
+		tx, err := begin(ctx, nil)
 		if err == nil {
-			return Batch{tx: tx, refs: newReferences()}, nil
+			return tx, nil
 		}
 		var sqliteErr sqlite3.Error
 		if !errors.As(err, &sqliteErr) || sqliteErr.Code != sqlite3.ErrBusy {
-			return Batch{}, fmt.Errorf("can't begin SQLite transaction: %w", err)
+			return nil, fmt.Errorf("can't begin SQLite transaction: %w", err)
 		}
 		select {
 		case <-retryCtx.Done():
-			return Batch{}, fmt.Errorf("can't begin SQLite transaction: %w", retryCtx.Err())
+			return nil, fmt.Errorf("can't begin SQLite transaction: %w", retryCtx.Err())
 		case <-time.After(time.Millisecond):
 		}
 	}
