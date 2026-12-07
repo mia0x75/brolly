@@ -32,7 +32,7 @@ func newBlockingCommand() *cobra.Command {
 		Short:   "Disable blocking for certain duration",
 		RunE:    disableBlocking,
 	}
-	disableCommand.Flags().DurationP("duration", "d", 0, "duration in min")
+	disableCommand.Flags().DurationP("duration", "d", 0, "duration, for example 5m or 30s")
 	disableCommand.Flags().StringArrayP("groups", "g", []string{}, "blocking groups to disable")
 	c.AddCommand(disableCommand)
 
