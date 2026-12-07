@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"slices"
+	"testing"
 	"time"
 
 	"github.com/mia0x75/brolly/config"
@@ -16,7 +17,73 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v2"
 )
+
+func TestCustomDNSZonePreservesCanonicalOwnerRecords(t *testing.T) {
+	var parsed config.ZoneFileDNS
+	require.NoError(t, yaml.UnmarshalStrict([]byte(`|
+  Service.test. 60 IN A 192.0.2.1
+  sERVICE.test. 120 IN AAAA 2001:db8::1
+`), &parsed))
+	for _, tc := range []struct {
+		name string
+		zone config.ZoneFileDNS
+	}{
+		{name: "YAML", zone: parsed},
+		{name: "programmatic", zone: config.ZoneFileDNS{RRs: config.CustomDNSMapping{
+			"Service.test.": {&dns.A{A: net.ParseIP("192.0.2.1"), Hdr: dns.RR_Header{Ttl: 60}}},
+			"sERVICE.test":  {&dns.AAAA{AAAA: net.ParseIP("2001:db8::1"), Hdr: dns.RR_Header{Ttl: 120}}},
+		}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, upstream := newCustomDNSClientResolver(t, config.CustomDNS{
+				CustomTTL: config.Duration(5 * time.Minute), FilterUnmappedTypes: true,
+				Mapping: config.CustomDNSMapping{"SERVICE.TEST": {
+					&dns.A{A: net.ParseIP("192.0.2.9")},
+					&dns.AAAA{AAAA: net.ParseIP("2001:db8::9")},
+				}},
+				Zone: tc.zone,
+				ClientMapping: config.CustomDNSClientMapping{
+					"laptop": {"sErVice.test.": {&dns.A{A: net.ParseIP("192.0.2.2")}}},
+					"phone":  {"SERVICE.test": {&dns.A{A: net.ParseIP("192.0.2.3")}}},
+				},
+			})
+			for _, query := range []struct {
+				name, client, want string
+				qtype              uint16
+				ttl                uint32
+			}{
+				{name: "global A", qtype: dns.TypeA, want: "192.0.2.1", ttl: 60},
+				{name: "global AAAA", qtype: dns.TypeAAAA, want: "2001:db8::1", ttl: 120},
+				{name: "client override", client: "laptop", qtype: dns.TypeA, want: "192.0.2.2", ttl: 300},
+				{name: "client replaces all types", client: "laptop", qtype: dns.TypeAAAA},
+				{name: "other client", client: "phone", qtype: dns.TypeA, want: "192.0.2.3", ttl: 300},
+				{name: "unmatched client", client: "tablet", qtype: dns.TypeA, want: "192.0.2.1", ttl: 60},
+			} {
+				t.Run(query.name, func(t *testing.T) {
+					request := &Request{
+						Req: util.NewMsgWithQuestion("SERVICE.TEST.", dns.Type(query.qtype)), ClientNames: []string{query.client},
+					}
+					response, err := r.Resolve(t.Context(), request)
+					require.NoError(t, err)
+					if query.want == "" {
+						require.Equal(t, ResponseTypeCUSTOMDNS, response.RType)
+						require.Empty(t, response.Res.Answer)
+					} else {
+						requireCustomDNSClientRecord(t, response, "SERVICE.TEST.", query.qtype, query.want, query.ttl)
+					}
+				})
+			}
+			require.Equal(t, []string{"service.test"}, r.LookupReverse(net.ParseIP("192.0.2.1")))
+			require.Equal(t, []string{"service.test"}, r.LookupReverse(net.ParseIP("2001:db8::1")))
+			require.Empty(t, r.LookupReverse(net.ParseIP("192.0.2.9")))
+			require.Empty(t, r.LookupReverse(net.ParseIP("2001:db8::9")))
+			upstream.AssertNotCalled(t, "Resolve", mock.Anything)
+		})
+	}
+}
 
 var _ = Describe("CustomDNSResolver", func() {
 	It("matches parent domains only at real label boundaries", func(ctx context.Context) {

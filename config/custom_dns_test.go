@@ -2,15 +2,71 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"strings"
+	"testing"
 
 	"github.com/creasty/defaults"
 	. "github.com/mia0x75/brolly/helpertest"
 	"github.com/miekg/dns"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/stretchr/testify/require"
 )
+
+func TestCustomDNSMappingRejectsCanonicalDuplicates(t *testing.T) {
+	for _, scope := range []struct {
+		name, prefix, indent, path string
+	}{
+		{name: "global", prefix: "customDNS:\n  mapping:\n", indent: "    ", path: "customDNS.mapping"},
+		{name: "client", prefix: "customDNS:\n  clientMapping:\n    laptop:\n", indent: "      ", path: "customDNS.clientMapping 'laptop'"},
+	} {
+		for _, tc := range []struct{ name, first, second string }{
+			{name: "case", first: "Service.test", second: "service.test"},
+			{name: "trailing dot", first: "service.test", second: "service.test."},
+			{name: "case and trailing dot", first: "Service.test", second: "service.test."},
+		} {
+			t.Run(scope.name+"/"+tc.name, func(t *testing.T) {
+				content := scope.prefix + fmt.Sprintf("%s'%s': 192.0.2.1\n%s'%s': 2001:db8::1\n", scope.indent, tc.first, scope.indent, tc.second)
+				_, err := loadCustomDNSClientConfig(t, content)
+				require.ErrorContains(t, err, scope.path)
+				require.ErrorContains(t, err, "both")
+				require.ErrorContains(t, err, tc.first)
+				require.ErrorContains(t, err, tc.second)
+			})
+		}
+	}
+}
+
+func TestCustomDNSMappingAllowsOwnersAcrossViews(t *testing.T) {
+	_, err := loadCustomDNSClientConfig(t, `customDNS:
+  mapping:
+    Service.test: 192.0.2.1
+  clientMapping:
+    laptop:
+      service.test.: 192.0.2.2
+    phone:
+      SERVICE.TEST: 192.0.2.3
+  zone: |
+    service.test. 60 IN A 192.0.2.4
+`)
+	require.NoError(t, err)
+}
+
+func TestCustomDNSZoneGroupsCanonicalOwners(t *testing.T) {
+	cfg, err := loadCustomDNSClientConfig(t, `customDNS:
+  zone: |
+    Service.test. 60 IN A 192.0.2.1
+    sERVICE.test. 120 IN AAAA 2001:db8::1
+`)
+	require.NoError(t, err)
+	require.Len(t, cfg.CustomDNS.Zone.RRs, 1)
+	entries := cfg.CustomDNS.Zone.RRs["service.test."]
+	require.Len(t, entries, 2)
+	require.Equal(t, "Service.test.\t60\tIN\tA\t192.0.2.1", entries[0].String())
+	require.Equal(t, "sERVICE.test.\t120\tIN\tAAAA\t2001:db8::1", entries[1].String())
+}
 
 var _ = Describe("CustomDNSConfig", func() {
 	var cfg CustomDNS

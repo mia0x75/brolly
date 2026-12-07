@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/mia0x75/brolly/util"
 	"github.com/miekg/dns"
 )
 
@@ -66,7 +67,7 @@ func (z *ZoneFileDNS) UnmarshalYAML(unmarshal func(any) error) error {
 			break
 		}
 
-		domain := zoneRR.Header().Name
+		domain := strings.ToLower(zoneRR.Header().Name)
 
 		if _, ok := result[domain]; !ok {
 			result[domain] = make(CustomDNSEntries, 0, 1)
@@ -138,10 +139,17 @@ func (c *CustomDNS) LogConfig(logger *slog.Logger) {
 }
 
 func (c *CustomDNS) validate() error {
+	if err := c.Mapping.validate(); err != nil {
+		return fmt.Errorf("customDNS.mapping: %w", err)
+	}
+
 	owner := make(map[string]string)
 	for _, key := range slices.Sorted(maps.Keys(c.ClientMapping)) {
 		ids, err := ParseClientIdentifiers(key)
 		if err != nil {
+			return fmt.Errorf("customDNS.clientMapping '%s': %w", key, err)
+		}
+		if err := c.ClientMapping[key].validate(); err != nil {
 			return fmt.Errorf("customDNS.clientMapping '%s': %w", key, err)
 		}
 		for _, id := range ids {
@@ -150,6 +158,19 @@ func (c *CustomDNS) validate() error {
 			}
 			owner[id] = key
 		}
+	}
+
+	return nil
+}
+
+func (m CustomDNSMapping) validate() error {
+	owners := make(map[string]string, len(m))
+	for _, name := range slices.Sorted(maps.Keys(m)) {
+		domain := util.ExtractDomainOnly(name)
+		if other, found := owners[domain]; found {
+			return fmt.Errorf("domain %q is listed under both %q and %q", domain, other, name)
+		}
+		owners[domain] = name
 	}
 
 	return nil

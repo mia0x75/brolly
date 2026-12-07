@@ -53,10 +53,12 @@ type customDNSView struct {
 // NewCustomDNSResolver creates new resolver instance
 func NewCustomDNSResolver(cfg config.CustomDNS) *CustomDNSResolver {
 	dnsRecords := mappingRecords(cfg.Mapping, cfg.CustomTTL.SecondsU32())
+	zoneRecords := make(config.CustomDNSMapping, len(cfg.Zone.RRs))
 	for url, entries := range cfg.Zone.RRs {
 		url = util.ExtractDomainOnly(url)
-		dnsRecords[url] = entries
+		zoneRecords[url] = append(zoneRecords[url], entries...)
 	}
+	maps.Copy(dnsRecords, zoneRecords)
 
 	clients := make(map[string]*customDNSView, len(cfg.ClientMapping))
 	for key, mapping := range cfg.ClientMapping {
