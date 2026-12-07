@@ -127,10 +127,6 @@ func (c *Blocking) logListGroups(logger *slog.Logger, listGroups map[string][]By
 
 // validate checks blocking configuration for validity
 func (c *Blocking) validate() error {
-	if !c.IsEnabled() {
-		return nil
-	}
-
 	for name, sched := range c.Schedules {
 		if err := sched.validate(); err != nil {
 			return fmt.Errorf("schedule '%s': %w", name, err)
@@ -139,6 +135,9 @@ func (c *Blocking) validate() error {
 		// Map values are not addressable, so validate()'s mutations are lost
 		// unless we write the compiled struct back.
 		c.Schedules[name] = sched
+	}
+	if !c.IsEnabled() {
+		return nil
 	}
 
 	// Validate if all allowlists and denylists referenced

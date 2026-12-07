@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -78,4 +79,30 @@ func TestLoadConfigYAMLDocuments(t *testing.T) {
 		_, err = cfg.ReadAuth()
 		require.NoError(t, err)
 	})
+}
+
+func TestLoadConfigValidatesSchedulesWithoutClientGroups(t *testing.T) {
+	for _, tc := range []struct {
+		name, start string
+		valid       bool
+	}{
+		{name: "invalid time", start: "25:99"},
+		{name: "valid time", start: "09:00", valid: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yml")
+			data := fmt.Sprintf("upstreams:\n  groups: {default: [192.0.2.53]}\nblocking:\n  schedules:\n    work:\n      start: %q\n      end: '17:00'\n      weekdays: [mon]\n", tc.start)
+			require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+			cfg, err := LoadConfigWithLogger(slog.New(slog.DiscardHandler), path, true)
+			if !tc.valid {
+				require.ErrorContains(t, err, "schedule 'work'")
+
+				return
+			}
+			require.NoError(t, err)
+			require.False(t, cfg.Blocking.IsEnabled())
+			schedule := cfg.Blocking.Schedules["work"]
+			require.True(t, schedule.IsActive(time.Date(2026, time.December, 7, 12, 0, 0, 0, time.UTC)))
+		})
+	}
 }
