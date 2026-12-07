@@ -122,6 +122,7 @@ func (r *StatsResolver) subscribeEvents() {
 			r.collector.SetAllowlistCount(group, cnt)
 		}
 	})
+	subscribe(evt.BlockingListsChanged, r.collector.SetListCounts)
 }
 
 // unsubscribeEvents detaches the gauge handlers from the global bus so a stopped

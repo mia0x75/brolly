@@ -29,7 +29,7 @@ type ServerInterface interface {
 	// CacheFlush Clears the DNS response cache
 	// (POST /cache/flush)
 	CacheFlush(w http.ResponseWriter, r *http.Request)
-	// ListRefresh List refresh
+	// ListRefresh Reload blocking configuration
 	// (POST /lists/refresh)
 	ListRefresh(w http.ResponseWriter, r *http.Request)
 	// Query Performs DNS query
@@ -68,7 +68,7 @@ func (_ Unimplemented) CacheFlush(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// ListRefresh List refresh
+// ListRefresh Reload blocking configuration
 // (POST /lists/refresh)
 func (_ Unimplemented) ListRefresh(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -557,7 +557,7 @@ type StrictServerInterface interface {
 	// CacheFlush Clears the DNS response cache
 	// (POST /cache/flush)
 	CacheFlush(ctx context.Context, request CacheFlushRequestObject) (CacheFlushResponseObject, error)
-	// ListRefresh List refresh
+	// ListRefresh Reload blocking configuration
 	// (POST /lists/refresh)
 	ListRefresh(ctx context.Context, request ListRefreshRequestObject) (ListRefreshResponseObject, error)
 	// Query Performs DNS query

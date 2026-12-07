@@ -118,9 +118,9 @@ type ClientInterface interface {
 	// Corresponds with POST /cache/flush (the `CacheFlush` operationId).
 	CacheFlush(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ListRefresh List refresh
+	// ListRefresh Reload blocking configuration
 	//
-	// Refresh all lists.
+	// Reread the complete blocking section from the server's original configuration file or directory and prepare its allow/denylists. Apply the policy and lists together only after loading succeeds; retain the current version on failure. Other configuration sections are unchanged.
 	//
 	// Corresponds with POST /lists/refresh (the `ListRefresh` operationId).
 	ListRefresh(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -215,9 +215,9 @@ func (c *Client) CacheFlush(ctx context.Context, reqEditors ...RequestEditorFn) 
 	return c.Client.Do(req)
 }
 
-// ListRefresh List refresh
+// ListRefresh Reload blocking configuration
 //
-// Refresh all lists.
+// Reread the complete blocking section from the server's original configuration file or directory and prepare its allow/denylists. Apply the policy and lists together only after loading succeeds; retain the current version on failure. Other configuration sections are unchanged.
 //
 // Corresponds with POST /lists/refresh (the `ListRefresh` operationId).
 func (c *Client) ListRefresh(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -604,9 +604,9 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /cache/flush (the `CacheFlush` operationId).
 	CacheFlushWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*CacheFlushResponse, error)
 
-	// ListRefreshWithResponse List refresh
+	// ListRefreshWithResponse Reload blocking configuration
 	//
-	// Refresh all lists.
+	// Reread the complete blocking section from the server's original configuration file or directory and prepare its allow/denylists. Apply the policy and lists together only after loading succeeds; retain the current version on failure. Other configuration sections are unchanged.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -956,9 +956,9 @@ func (c *ClientWithResponses) CacheFlushWithResponse(ctx context.Context, reqEdi
 	return ParseCacheFlushResponse(rsp)
 }
 
-// ListRefreshWithResponse List refresh
+// ListRefreshWithResponse Reload blocking configuration
 //
-// Refresh all lists.
+// Reread the complete blocking section from the server's original configuration file or directory and prepare its allow/denylists. Apply the policy and lists together only after loading succeeds; retain the current version on failure. Other configuration sections are unchanged.
 //
 // Returns a wrapper object for the known response body format(s).
 //

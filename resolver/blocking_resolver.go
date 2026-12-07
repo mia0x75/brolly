@@ -95,7 +95,29 @@ type status struct {
 	// fires a moment after disableEnd, so disableEnd alone cannot tell
 	// "disabled indefinitely" apart from "the auto-enable is due right now".
 	autoEnable bool
+	allGroups  bool
 	lock       sync.RWMutex
+}
+
+// retainGroups reconciles a pause with the accepted groups while lock is held.
+func (s *status) retainGroups(groups []string) {
+	if s.allGroups {
+		s.disabledGroups = groups
+
+		return
+	}
+	retained := make([]string, 0, len(s.disabledGroups))
+	for _, group := range s.disabledGroups {
+		if slices.Contains(groups, group) {
+			retained = append(retained, group)
+		}
+	}
+	s.disabledGroups = retained
+	if len(retained) == 0 {
+		s.enableTimer.Stop()
+		s.enabled = true
+		s.autoEnable = false
+	}
 }
 
 // BlockingResolver checks request's question (domain name) against allow/denylists
@@ -177,14 +199,22 @@ func NewBlockingResolver(ctx context.Context,
 	if err != nil {
 		return nil, fmt.Errorf("failed to create block handler: %w", err)
 	}
-
 	downloader := lists.NewDownloader(cfg.Loading.Downloads, bootstrap.NewHTTPTransport())
-
 	denylistMatcher, allowlistMatcher, err := newListCaches(ctx, cfg, downloader)
 	if err != nil {
 		return nil, err
 	}
+	r = newBlockingResolver(ctx, cfg, denylistMatcher, allowlistMatcher, blockHandler)
+	if err := r.subscribeEvents(ctx); err != nil {
+		return nil, err
+	}
 
+	return r, nil
+}
+
+func newBlockingResolver(ctx context.Context, cfg config.Blocking,
+	denylistMatcher, allowlistMatcher *lists.ListCache, blockHandler blockHandler,
+) *BlockingResolver {
 	allowlistOnlyGroups := determineAllowlistOnlyGroups(&cfg)
 
 	res := &BlockingResolver{
@@ -213,16 +243,21 @@ func NewBlockingResolver(ctx context.Context,
 	fqdnIPCache.Start(ctx)
 	res.fqdnIPCache = fqdnIPCache
 
-	if err := res.subscribeEvents(ctx); err != nil {
-		return nil, err
-	}
-
-	return res, nil
+	return res
 }
 
 // newListCaches loads the denylist and the allowlist caches.
 func newListCaches(
 	ctx context.Context, cfg config.Blocking, downloader lists.FileDownloader,
+) (denylistMatcher, allowlistMatcher *lists.ListCache, err error) {
+	return loadListCaches(ctx, cfg, downloader, lists.NewListCache)
+}
+
+type listCacheLoader func(context.Context, lists.ListCacheType, config.SourceLoading,
+	map[string][]config.BytesSource, lists.FileDownloader) (*lists.ListCache, error)
+
+func loadListCaches(ctx context.Context, cfg config.Blocking, downloader lists.FileDownloader,
+	load listCacheLoader,
 ) (denylistMatcher, allowlistMatcher *lists.ListCache, err error) {
 	// The denylist and the allowlist are independent of each other: each one
 	// downloads and parses its own sources. Loading them one after the other
@@ -240,14 +275,14 @@ func newListCaches(
 	go func() {
 		defer wg.Done()
 
-		denylistMatcher, blErr = lists.NewListCache(ctx, lists.ListCacheTypeDenylist,
+		denylistMatcher, blErr = load(ctx, lists.ListCacheTypeDenylist,
 			cfg.Loading, cfg.Denylists, downloader)
 	}()
 
 	go func() {
 		defer wg.Done()
 
-		allowlistMatcher, wlErr = lists.NewListCache(ctx, lists.ListCacheTypeAllowlist,
+		allowlistMatcher, wlErr = load(ctx, lists.ListCacheTypeAllowlist,
 			cfg.Loading, cfg.Allowlists, downloader)
 	}()
 
@@ -314,6 +349,7 @@ func (r *BlockingResolver) EnableBlocking(_ context.Context) {
 	s.enabled = true
 	s.disabledGroups = []string{}
 	s.autoEnable = false
+	s.allGroups = false
 }
 
 // DisableBlocking deactivates the blocking for a particular duration (or forever if 0).
@@ -338,6 +374,7 @@ func (r *BlockingResolver) DisableBlocking(ctx context.Context, duration time.Du
 	}
 
 	s.enableTimer.Stop()
+	s.allGroups = len(disableGroups) == 0
 	if len(disableGroups) == 0 {
 		s.disabledGroups = allBlockingGroups
 	} else {
@@ -369,15 +406,14 @@ func (r *BlockingResolver) DisableBlocking(ctx context.Context, duration time.Du
 		))
 
 		s.enableTimer = time.AfterFunc(duration, func() {
-			r.enableBlockingIfCurrent(ctx, disableEnd)
+			s.enableBlockingIfCurrent(ctx, disableEnd)
 		})
 	}
 
 	return nil
 }
 
-func (r *BlockingResolver) enableBlockingIfCurrent(ctx context.Context, disableEnd time.Time) {
-	s := r.status
+func (s *status) enableBlockingIfCurrent(ctx context.Context, disableEnd time.Time) {
 	s.lock.Lock()
 
 	// Stop cannot cancel an expired callback that is already waiting for this lock.
@@ -390,6 +426,7 @@ func (r *BlockingResolver) enableBlockingIfCurrent(ctx context.Context, disableE
 	s.enabled = true
 	s.disabledGroups = []string{}
 	s.autoEnable = false
+	s.allGroups = false
 	s.lock.Unlock()
 
 	log.Log().InfoContext(ctx, "blocking enabled again")

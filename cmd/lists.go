@@ -23,7 +23,7 @@ func NewListsCommand() *cobra.Command {
 func newRefreshCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:               refreshCmdName,
-		Short:             "refreshes all lists",
+		Short:             "Reload blocking configuration",
 		RunE:              refreshList,
 		PersistentPreRunE: initConfigPreRun,
 	}

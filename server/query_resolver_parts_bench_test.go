@@ -51,7 +51,7 @@ func newQueryResolverPartsSequential(
 	}
 
 	parts.upstreamTree, parts.utErr = resolver.NewUpstreamTreeResolver(ctx, cfg.Upstreams, bootstrap)
-	parts.blocking, parts.blErr = resolver.NewBlockingResolver(ctx, cfg.Blocking, bootstrap)
+	parts.blocking, parts.blErr = resolver.NewReloadableBlockingResolver(ctx, cfg, bootstrap)
 	parts.queryLogging, parts.qlErr = resolver.NewQueryLoggingResolver(ctx, cfg.QueryLog)
 	parts.condUpstream, parts.cuErr = resolver.NewConditionalUpstreamResolver(
 		ctx, cfg.Conditional, cfg.Upstreams, bootstrap)

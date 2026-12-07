@@ -95,15 +95,19 @@ export function Operations() {
   const refreshListsMutation = useMutation({
     mutationFn: refreshLists,
     onSuccess: () => {
-      toast.success("Lists have been refreshed");
+      toast.success("Blocking configuration reloaded");
     },
     onError: (error: Error) => {
-      toast.error("Failed to refresh lists", {
+      toast.error("Failed to reload blocking configuration", {
         description: error.message,
       });
     },
-    onSettled: () => {
-      void invalidateStatistics();
+    onSettled: async () => {
+      await queryClient.cancelQueries({ queryKey: ["blocking-status"] });
+      await Promise.all([
+        invalidateStatistics(),
+        queryClient.invalidateQueries({ queryKey: ["blocking-status"] }),
+      ]);
     },
   });
 
@@ -206,7 +210,7 @@ export function Operations() {
           <Button
             variant="outline"
             className="flex items-center gap-2"
-            title="Reload the allow and denylists"
+            title="Reload blocking configuration"
             onClick={() => refreshListsMutation.mutate()}
             disabled={refreshListsMutation.isPending}
           >

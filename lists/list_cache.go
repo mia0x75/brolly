@@ -56,6 +56,9 @@ type ListCache struct {
 	// returns as soon as its context ends.
 	refreshSem   chan struct{}
 	loadedGroups sync.Map
+	prepared     bool
+	onChange     func(ListCacheType, string, int)
+	workers      sync.WaitGroup
 }
 
 // LogConfig implements `config.Configurable`.
@@ -86,9 +89,27 @@ func NewListCache(ctx context.Context,
 	t ListCacheType, cfg config.SourceLoading,
 	groupSources map[string][]config.BytesSource, downloader FileDownloader,
 ) (*ListCache, error) {
+	c := newListCache(t, cfg, groupSources, downloader)
+	c.onChange = func(t ListCacheType, group string, count int) {
+		evt.Bus().Publish(evt.BlockingCacheGroupChanged, t, group, count)
+	}
+	if cfg.Strategy == config.InitStrategyFast {
+		c.seedFromDisk(ctx)
+	}
+	err := cfg.StartPeriodicRefresh(ctx, c.refresh, c.logInitError(ctx))
+	if err != nil {
+		return nil, fmt.Errorf("failed to start periodic refresh for %s: %w", t, err)
+	}
+
+	return c, nil
+}
+
+func newListCache(t ListCacheType, cfg config.SourceLoading,
+	groupSources map[string][]config.BytesSource, downloader FileDownloader,
+) *ListCache {
 	regexCache := stringcache.NewInMemoryGroupedRegexCache()
 
-	c := &ListCache{
+	return &ListCache{
 		groupedCache: stringcache.NewChainedGroupedCache(
 			regexCache,
 			stringcache.NewInMemoryGroupedWildcardCache(), // must be after regex which can contain '*'
@@ -102,19 +123,54 @@ func NewListCache(ctx context.Context,
 		downloader:   downloader,
 		refreshSem:   make(chan struct{}, 1),
 	}
+}
 
+// NewManagedListCache keeps startup semantics but leaves periodic refresh to its owner.
+func NewManagedListCache(ctx context.Context, t ListCacheType, cfg config.SourceLoading,
+	groupSources map[string][]config.BytesSource, downloader FileDownloader,
+	onChange func(ListCacheType, string, int),
+) (*ListCache, error) {
+	c := newListCache(t, cfg, groupSources, downloader)
+	c.onChange = onChange
 	if cfg.Strategy == config.InitStrategyFast {
 		c.seedFromDisk(ctx)
-	}
+		c.workers.Go(func() {
+			if err := c.refresh(ctx); err != nil {
+				c.logInitError(ctx)(err)
+			}
+		})
 
-	err := cfg.StartPeriodicRefresh(ctx, c.refresh, func(err error) {
-		logger().LogAttrs(ctx, slog.LevelError, fmt.Sprintf("could not init %s", t), slog.Any("error", err))
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to start periodic refresh for %s: %w", t, err)
+		return c, nil
+	}
+	if err := cfg.Strategy.Do(ctx, c.refresh, c.logInitError(ctx)); err != nil {
+		return nil, err
 	}
 
 	return c, nil
+}
+
+// PrepareListCache loads a complete replacement without starting workers or publishing counts.
+func PrepareListCache(ctx context.Context, t ListCacheType, cfg config.SourceLoading,
+	groupSources map[string][]config.BytesSource, downloader FileDownloader,
+) (*ListCache, error) {
+	c := newListCache(t, cfg, groupSources, downloader)
+	c.prepared = true
+	if err := c.refresh(ctx); err != nil {
+		return nil, err
+	}
+
+	return c, nil
+}
+
+// Wait joins the managed startup load after its owner cancels the loading context.
+func (b *ListCache) Wait() {
+	b.workers.Wait()
+}
+
+func (b *ListCache) logInitError(ctx context.Context) func(error) {
+	return func(err error) {
+		logger().LogAttrs(ctx, slog.LevelError, fmt.Sprintf("could not init %s", b.listType), slog.Any("error", err))
+	}
 }
 
 func logger() *slog.Logger {
@@ -162,6 +218,9 @@ func (b *ListCache) PublishGroupCounts() {
 }
 
 func (b *ListCache) refresh(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	select {
 	case b.refreshSem <- struct{}{}:
 		defer func() { <-b.refreshSem }()
@@ -199,7 +258,9 @@ func (b *ListCache) refresh(ctx context.Context) error {
 
 			count := b.groupedCache.ElementCount(group)
 
-			evt.Bus().Publish(evt.BlockingCacheGroupChanged, b.listType, group, count)
+			if b.onChange != nil {
+				b.onChange(b.listType, group, count)
+			}
 
 			logger().LogAttrs(
 				ctx,
@@ -278,7 +339,7 @@ func (b *ListCache) createCacheForGroup(
 
 	err := producers.Wait()
 	_, loaded := b.loadedGroups.Load(group)
-	if err != nil && (loaded || !hasEntries.Load()) {
+	if err != nil && (b.prepared || loaded || !hasEntries.Load()) {
 		// A partial initial load is better than no cache; refreshes must retain every old source.
 		return fmt.Errorf("failed to load sources for group %s: %w", group, err)
 	}

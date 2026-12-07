@@ -109,7 +109,7 @@ progress in the error message.
 | POST   | `/api/blocking/enable`  | Enable blocking globally.                          |
 | POST   | `/api/blocking/disable` | Disable blocking globally (optional `duration`, `groups` query params). |
 | GET    | `/api/blocking/status`  | Return current blocking status as JSON.            |
-| POST   | `/api/lists/refresh`    | Refresh all allow/denylists.                       |
+| POST   | `/api/lists/refresh`    | Reload blocking configuration and its allow/denylists. |
 | POST   | `/api/cache/flush`      | Clear the entire DNS response cache.               |
 | POST   | `/api/query`            | Run a DNS query through Brolly and return the result as JSON. |
 | GET    | `/api/stats`            | In-memory DNS statistics over a rolling 24h window as JSON. Requires [statistics](configuration.md#statistics) to be enabled; returns `503` otherwise. |
@@ -176,7 +176,7 @@ To run the CLI, please ensure, that brolly DNS server is running, then execute `
 - `./brolly blocking status` to print current status of blocking
 - `./brolly query <domain>` execute DNS query (A) (simple replacement for dig, useful for debug purposes)
 - `./brolly query <domain> --type <queryType>` execute DNS query with passed query type (A, AAAA, MX, ...)
-- `./brolly lists refresh` reloads all allow/denylists
+- `./brolly lists refresh` reloads the complete `blocking` section and its allow/denylists from the server's original configuration file or directory, without reloading other sections
 - `./brolly stats` shows DNS statistics (requires `statistics.enable: true`)
 - `./brolly validate [--config /path/to/config.yaml]` validates configuration file
 - `./brolly auth --username admin` sets or resets credentials locally, without a running server

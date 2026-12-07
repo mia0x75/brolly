@@ -481,7 +481,7 @@ func createUDPServer(ctx context.Context, address string, opts listenerOptions) 
 // only safe to read them once newQueryResolverParts has returned.
 type queryResolverParts struct {
 	upstreamTree    resolver.Resolver
-	blocking        *resolver.BlockingResolver
+	blocking        *resolver.ReloadableBlockingResolver
 	queryLogging    *resolver.QueryLoggingResolver
 	condUpstream    *resolver.ConditionalUpstreamResolver
 	customDNS       *resolver.CustomDNSResolver
@@ -522,7 +522,7 @@ func newQueryResolverParts(
 			parts.upstreamTree, parts.utErr = resolver.NewUpstreamTreeResolver(ctx, cfg.Upstreams, bootstrap)
 		},
 		func() {
-			parts.blocking, parts.blErr = resolver.NewBlockingResolver(ctx, cfg.Blocking, bootstrap)
+			parts.blocking, parts.blErr = resolver.NewReloadableBlockingResolver(ctx, cfg, bootstrap)
 		},
 		func() {
 			parts.queryLogging, parts.qlErr = resolver.NewQueryLoggingResolver(ctx, cfg.QueryLog)

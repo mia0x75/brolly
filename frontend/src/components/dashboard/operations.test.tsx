@@ -501,6 +501,7 @@ for (const scenario of [
       ["filter-suggestions", "domains", "24h"],
       ["search-domains", "24h", "example"],
       ["search-clients", "24h", "example"],
+      ...(reloadsLists ? [["blocking-status"]] : []),
     ].map((queryKey) => {
       const stale = Promise.withResolvers<number>();
       let requests = 0;
@@ -622,7 +623,7 @@ for (const scenario of [
             "stats-snapshot",
           ])?.lists.allowlistDomains,
           200,
-          "A partial list reload must publish its updated allowlist count",
+          "Reload feedback must recheck the current server list counts",
         );
         assert.match(container.textContent ?? "", /200 allowlisted/);
       }
@@ -632,7 +633,8 @@ for (const scenario of [
             .getHistory()
             .some(
               (item) =>
-                "title" in item && item.title === "Failed to refresh lists",
+                "title" in item &&
+                item.title === "Failed to reload blocking configuration",
             ),
         );
       }

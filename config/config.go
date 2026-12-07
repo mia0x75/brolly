@@ -939,12 +939,7 @@ func isRegularFile(path string) (bool, error) {
 // individual files that were merged to produce data; they are used to attribute
 // schema findings to specific source files on the error path.
 func unmarshalConfig(logger *slog.Logger, data []byte, cfg *Config, sources []configFile) error {
-	decoder := yaml.NewDecoder(bytes.NewReader(data))
-	decoder.SetStrict(true)
-	err := decoder.Decode(cfg)
-	if errors.Is(err, io.EOF) {
-		err = nil
-	}
+	err := decodeConfigYAML(data, cfg)
 	if err != nil {
 		// Enrich the already-failing path with field-path schema errors,
 		// keeping the underlying yaml error for detail. This never rejects a
@@ -959,10 +954,6 @@ func unmarshalConfig(logger *slog.Logger, data []byte, cfg *Config, sources []co
 
 		return fmt.Errorf("wrong file structure: %w", err)
 	}
-	if err := decoder.Decode(new(struct{})); !errors.Is(err, io.EOF) {
-		return errors.New("configuration must contain a single YAML document")
-	}
-
 	// Success path: the schema disagreeing here is a potential gap in the
 	// schema, never a config error. Warn, never fail.
 	if schemaErrs, sErr := schema.ValidateYAML(data); sErr == nil && len(schemaErrs) > 0 {
@@ -974,6 +965,19 @@ func unmarshalConfig(logger *slog.Logger, data []byte, cfg *Config, sources []co
 	usesDepredOpts := cfg.migrate(logger)
 	if usesDepredOpts {
 		logger.Error("configuration uses deprecated options, see warning logs for details")
+	}
+
+	return nil
+}
+
+func decodeConfigYAML(data []byte, target any) error {
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.SetStrict(true)
+	if err := decoder.Decode(target); err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return errors.New("configuration must contain a single YAML document")
 	}
 
 	return nil

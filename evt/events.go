@@ -5,6 +5,8 @@ import "github.com/asaskevich/EventBus"
 const (
 	// BlockingCacheGroupChanged fires, if a list group is changed. Parameter: list type, group name, element count
 	BlockingCacheGroupChanged = "blocking:cachingGroupChanged"
+	// BlockingListsChanged replaces the complete accepted allow/deny group counts.
+	BlockingListsChanged = "blocking:listsChanged"
 
 	// CachingResultCacheChanged fires if a result cache was changed, Parameter: new cache size
 	CachingResultCacheChanged = "caching:resultCacheChanged"

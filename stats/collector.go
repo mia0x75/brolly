@@ -312,6 +312,13 @@ func (c *Collector) SetAllowlistCount(group string, n int) {
 	c.lists.Allowlist[group] = n
 }
 
+// SetListCounts replaces both group maps so removed groups disappear after a reload.
+func (c *Collector) SetListCounts(denylist, allowlist map[string]int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.lists = ListCounts{Denylist: maps.Clone(denylist), Allowlist: maps.Clone(allowlist)}
+}
+
 // liveAggregate is the merge of all in-window buckets, computed under the lock.
 type liveAggregate struct {
 	byResponseType, byQueryType, byResponseCode map[string]int64

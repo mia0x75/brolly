@@ -948,6 +948,33 @@ To avoid over-blocking, you can use allowlists.
 
 You can also activate list groups only during configured time windows by using schedules.
 
+### Reloading blocking configuration
+
+The dashboard's **Reload Lists** button, `brolly lists refresh`, and
+`POST /api/lists/refresh` reread the complete `blocking` section from the configuration
+file or directory used to start the server. This includes inline entries, list sources
+and groups, client assignments, schedules, block responses and TTLs, and loading settings.
+Other sections, such as upstreams, ports, logging, and `hostsFile`, are not reloaded by
+this operation.
+
+The server prepares both lists and their policy while continuing to answer queries with
+the current version. It switches versions only after validation and source loading
+succeed. A configuration error, source-loading error, or cancellation retains the current
+version. Existing on-disk download-cache fallback still applies. Manual reloads always
+wait for the prepared lists, regardless of the startup-only `loading.strategy` setting.
+Preparation temporarily holds both list versions in memory, plus parsing buffers.
+
+Temporary blocking pauses keep their original automatic recovery deadline. A global
+pause also covers newly added groups; pauses for deleted groups are removed. New queries
+use the accepted version, while queries already running finish with their original policy.
+Clients may continue using DNS answers they already cached until their TTL expires.
+
+Periodic refresh uses the most recently accepted configuration and does not reread YAML.
+After a successful manual reload, the new source definitions, download settings and refresh
+period also apply to periodic refresh. To remove all blocking rules explicitly, set
+`blocking: {}` and reload. A missing or null `blocking` section is rejected during reload
+so an incomplete configuration edit cannot silently remove the current rules.
+
 ### Definition allow/denylists
 
 Lists are defined in groups. This allows using different sets of lists for different clients.

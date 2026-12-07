@@ -225,13 +225,17 @@ paths:
       operationId: listRefresh
       tags:
         - lists
-      summary: List refresh
-      description: Refresh all lists
+      summary: Reload blocking configuration
+      description: >-
+        Reread the complete blocking section from the server's original configuration
+        file or directory and prepare its allow/denylists. Apply the policy and lists
+        together only after loading succeeds; retain the current version on failure.
+        Other configuration sections are unchanged.
       responses:
         '200':
-          description: Lists were reloaded
+          description: Blocking configuration reloaded
         '500':
-          description: List refresh error
+          description: Blocking configuration reload failed; the current version remains active
           content:
             text/plain:
               schema:
