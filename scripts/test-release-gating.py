@@ -85,6 +85,33 @@ class ReleaseGatingTest(unittest.TestCase):
             (ROOT / ".github/workflows/release.yml").read_text()
         )["jobs"]
 
+    def test_frontend_verification_failure_blocks_prepare(self):
+        steps = self.jobs["prepare"]["steps"]
+        checks = [step for step in steps if "bun run verify" in step.get("run", "")]
+        self.assertEqual(len(checks), 1)
+        check = checks[0]
+        self.assertEqual(check.get("working-directory"), "frontend")
+        self.assertNotIn("if", check)
+        self.assertFalse(check.get("continue-on-error", False))
+        upload = next(step for step in steps if step.get("name") == "Upload dashboard")
+        self.assertLess(steps.index(check), steps.index(upload))
+        for job in ("build", "darwin", "docker"):
+            self.assertEqual(self.jobs[job]["needs"], "prepare")
+        for status in (0, 1):
+            with self.subTest(verify_exit=status):
+                result = subprocess.run(
+                    ["bash", "-e", "-c", '''
+bun() {
+    if [ "$*" = 'install --frozen-lockfile' ]; then return 0; fi
+    if [ "$*" = 'run verify' ]; then return "$MOCK_VERIFY_EXIT"; fi
+    return 99
+}
+''' + check["run"]],
+                    env={**os.environ, "MOCK_VERIFY_EXIT": str(status)},
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+
     def test_candidate_does_not_publish_release_tags(self):
         job = self.jobs["docker"]
         builds = [

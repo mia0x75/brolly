@@ -35,6 +35,12 @@ jobs:
         with:
           bun-version: "1.4.2"
 
+      - name: Verify frontend
+        working-directory: frontend
+        run: |
+          bun install --frozen-lockfile
+          bun run verify
+
       - name: Build
         run: make build
 
