@@ -6,6 +6,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -22,6 +23,12 @@ import (
 )
 
 type httpReqCtxKey struct{}
+
+const (
+	listRefreshWriteTimeout = 2 * time.Minute
+	// Reserve the ordinary request timeout to report the refresh result.
+	listRefreshWorkTimeout = listRefreshWriteTimeout - 20*time.Second
+)
 
 // BlockingStatus represents the current blocking status
 type BlockingStatus struct {
@@ -83,6 +90,12 @@ func validateRawQuery(next http.Handler) http.Handler {
 
 func ctxWithHTTPRequestMiddleware(handler StrictHandlerFunc, operationID string) StrictHandlerFunc {
 	return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (response any, err error) {
+		if operationID == "ListRefresh" {
+			err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(listRefreshWriteTimeout))
+			if err != nil && !errors.Is(err, http.ErrNotSupported) {
+				return ListRefresh500TextResponse("can't set list refresh response deadline"), nil
+			}
+		}
 		ctx = context.WithValue(ctx, httpReqCtxKey{}, r)
 
 		return handler(ctx, w, r, request)
@@ -172,6 +185,9 @@ func (i *OpenAPIInterfaceImpl) BlockingStatus(_ context.Context, _ BlockingStatu
 func (i *OpenAPIInterfaceImpl) ListRefresh(ctx context.Context,
 	_ ListRefreshRequestObject,
 ) (ListRefreshResponseObject, error) {
+	ctx, cancel := context.WithTimeout(ctx, listRefreshWorkTimeout)
+	defer cancel()
+
 	err := i.refresher.RefreshLists(ctx)
 	if err != nil {
 		return ListRefresh500TextResponse(log.EscapeInput(err.Error())), nil
