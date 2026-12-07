@@ -217,10 +217,11 @@ func GetQueryLogsPage(
 		limit = 100
 	}
 
-	conn, err := getDB()
+	conn, release, err := getReadDB(ctx)
 	if err != nil {
 		return nil, err
 	}
+	defer release()
 
 	query, args, err := queryLogsPageQuery(cursor, limit, queryLogFilter{
 		search:       search,

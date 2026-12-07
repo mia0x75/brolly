@@ -463,10 +463,11 @@ func GetMetricSeriesContext(
 		return nil, nil
 	}
 
-	conn, err := getDB()
+	conn, release, err := getReadDB(ctx)
 	if err != nil {
 		return nil, err
 	}
+	defer release()
 
 	query, args := metricSeriesQuery(dimension, granularity, entity, start, end)
 	rows, err := conn.QueryContext(ctx, query, args...)
@@ -559,10 +560,11 @@ func GetTopEntities(dimension, granularity string, start, end int64) ([]EntityMe
 func GetTopEntitiesContext(
 	ctx context.Context, dimension, granularity string, start, end int64,
 ) ([]EntityMetric, error) {
-	conn, err := getDB()
+	conn, release, err := getReadDB(ctx)
 	if err != nil {
 		return nil, err
 	}
+	defer release()
 
 	rows, err := conn.QueryContext(ctx, `
 SELECT e.value, MAX(l.value), SUM(total), SUM(blocked)
@@ -619,10 +621,11 @@ func (r MetricRange) sourceArgs() []any {
 func GetTopEntitiesWithTotals(
 	ctx context.Context, dimension string, entities, totals MetricRange,
 ) ([]EntityMetric, GlobalStats, error) {
-	conn, err := getDB()
+	conn, release, err := getReadDB(ctx)
 	if err != nil {
 		return nil, GlobalStats{}, err
 	}
+	defer release()
 	args := append(entities.sourceArgs(), dimension, totals.Granularity, DimensionGlobal, totals.Start, totals.End)
 	rows, err := conn.QueryContext(ctx, metricSourceCTE+`
 SELECT e.value, MAX(l.value), SUM(total), SUM(blocked)
@@ -660,10 +663,11 @@ func GetEntitySuggestions(
 	if limit <= 0 {
 		return []EntityMetric{}, nil
 	}
-	conn, err := getDB()
+	conn, release, err := getReadDB(ctx)
 	if err != nil {
 		return nil, err
 	}
+	defer release()
 
 	query = strings.ToLower(query)
 	args := append(source.sourceArgs(), dimension, DimensionClient, dimension, query, query, limit)

@@ -38,9 +38,9 @@ const (
 	// newer version of brolly is refused instead of being silently used.
 	schemaVersion = 4
 
-	// writeConnections bounds the pool. SQLite allows one writer at a time and
-	// any number of readers under WAL, so a small pool is enough.
+	// Leave two connections available for dictionary cleanup and writer prerequisites.
 	writeConnections = 8
+	readConnections  = writeConnections - 2
 
 	// dirPerm is the mode of the directories the store creates.
 	dirPerm = 0o750
@@ -50,9 +50,15 @@ const (
 //nolint:gochecknoglobals // process-wide database handle, initialised once
 var (
 	initMu           sync.Mutex
-	dbPtr            atomic.Pointer[sql.DB]
+	dbPtr            atomic.Pointer[database]
 	sqliteDriverOnce sync.Once
 )
+
+type database struct {
+	*sql.DB
+
+	readers chan struct{}
+}
 
 // A kind identifies a granularity/dimension pair. The metrics primary key
 // keeps bucket ranges contiguous; the secondary index supports entity series.
@@ -176,7 +182,7 @@ func InitDB(dbPath string) error {
 	}
 
 	windowRollupsReady.Store(false)
-	dbPtr.Store(conn)
+	dbPtr.Store(&database{DB: conn, readers: make(chan struct{}, readConnections)})
 
 	return nil
 }
@@ -198,10 +204,23 @@ func CloseDB() error {
 // getDB returns the open database handle.
 func getDB() (*sql.DB, error) {
 	if conn := dbPtr.Load(); conn != nil {
-		return conn, nil
+		return conn.DB, nil
 	}
 
 	return nil, errors.New("storage is not initialised")
+}
+
+func getReadDB(ctx context.Context) (*sql.DB, func(), error) {
+	conn := dbPtr.Load()
+	if conn == nil {
+		return nil, nil, errors.New("storage is not initialised")
+	}
+	select {
+	case conn.readers <- struct{}{}:
+		return conn.DB, func() { <-conn.readers }, nil
+	case <-ctx.Done():
+		return nil, nil, ctx.Err()
+	}
 }
 
 // resolveDBPath maps the configured target to the SQLite file path.
