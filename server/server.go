@@ -957,6 +957,7 @@ func newRequest(
 	if len(clientID) > maxClientIDLength {
 		clientID = ""
 	}
+	clientID = strings.ToValidUTF8(clientID, "")
 	clientID = strings.Clone(clientID)
 
 	ctx = log.CtxWithAttrs(ctx,
@@ -1018,8 +1019,6 @@ func newRequestFromHTTP(
 	if len(clientID) > maxClientIDLength {
 		return ctx, nil, fmt.Errorf("client ID exceeds %d bytes", maxClientIDLength)
 	}
-	clientID = strings.ToValidUTF8(clientID, "")
-
 	ctx, request := newRequest(ctx, clientIP, clientID, protocol, msg)
 
 	return ctx, request, nil

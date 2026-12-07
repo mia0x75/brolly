@@ -1,10 +1,13 @@
 package server
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +17,7 @@ import (
 	"unsafe"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/mia0x75/brolly/api"
 	"github.com/mia0x75/brolly/auth"
 	"github.com/mia0x75/brolly/config"
 	"github.com/mia0x75/brolly/model"
@@ -190,6 +194,51 @@ func TestHTTPClientIDOwnsBoundedStorage(t *testing.T) {
 			require.NoError(t, parseErr)
 			require.Equal(t, tc.want, request.RequestClientID)
 			require.NotSame(t, unsafe.StringData(source), unsafe.StringData(request.RequestClientID))
+		})
+	}
+}
+
+func TestAPIQueryNormalizesAbsoluteTargetClientID(t *testing.T) {
+	t.Parallel()
+	upstream := NewMockChainedResolver(t)
+	upstream.EXPECT().Resolve(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, request *model.Request) (*model.Response, error) {
+			return &model.Response{Res: new(dns.Msg).SetReply(request.Req),
+				RType: model.ResponseTypeRESOLVED, Reason: request.RequestClientID}, nil
+		}).Twice()
+	srv := &Server{cfg: &config.Config{Upstreams: config.Upstreams{Timeout: config.Duration(time.Second)}}, queryResolver: upstream}
+	router := chi.NewRouter()
+	api.RegisterOpenAPIEndpoints(router, api.NewOpenAPIInterfaceImpl(nil, srv, nil, nil, nil))
+	ts := httptest.NewServer(router)
+	t.Cleanup(ts.Close)
+	for _, tc := range []struct {
+		name, target, host string
+		status             int
+	}{
+		{"ASCII host", "/api/query", "id-ab.example.test", http.StatusOK},
+		{"invalid host header", "/api/query", "id-a\xffb.example.test", http.StatusBadRequest},
+		{"escaped absolute host", "http://id-a%FFb.example.test/api/query", "example.test", http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", ts.Listener.Addr().String())
+			require.NoError(t, err)
+			defer conn.Close()
+			require.NoError(t, conn.SetDeadline(time.Now().Add(5*time.Second)))
+			const body = `{"query":"host.example.","type":"A"}`
+			_, err = fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", tc.target, tc.host, len(body), body)
+			require.NoError(t, err)
+			response, err := http.ReadResponse(bufio.NewReader(conn), nil)
+			require.NoError(t, err)
+			defer response.Body.Close()
+			require.Equal(t, tc.status, response.StatusCode)
+			if tc.status == http.StatusOK {
+				var result api.ApiQueryResult
+				require.NoError(t, json.NewDecoder(response.Body).Decode(&result))
+				require.Equal(t, "ab", result.Reason)
+			} else {
+				_, err = io.Copy(io.Discard, response.Body)
+				require.NoError(t, err)
+			}
 		})
 	}
 }
