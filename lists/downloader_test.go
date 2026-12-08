@@ -46,6 +46,70 @@ func TestDownloadRejectsOversizedResponseWithoutRetry(t *testing.T) {
 	require.Empty(t, files)
 }
 
+func TestDownloaderRejectsHTTPSDowngrade(t *testing.T) {
+	var plainRequests atomic.Int32
+	var secureURL string
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/upgrade" {
+			http.Redirect(w, r, secureURL+"/downgrade", http.StatusFound)
+
+			return
+		}
+		plainRequests.Add(1)
+		_, _ = io.WriteString(w, "changed.example\n")
+	}))
+	defer plain.Close()
+
+	secure := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, plain.URL, http.StatusFound)
+	}))
+	defer secure.Close()
+	secureURL = secure.URL
+
+	dl := newDownloader(config.Downloader{Attempts: 1}, secure.Client().Transport)
+	for _, link := range []string{secure.URL, plain.URL + "/upgrade"} {
+		reader, err := dl.DownloadFile(t.Context(), link)
+		if reader != nil {
+			_ = reader.Close()
+		}
+		require.ErrorContains(t, err, "redirect from HTTPS to HTTP is not allowed")
+		require.Nil(t, reader)
+	}
+	require.Zero(t, plainRequests.Load())
+}
+
+func TestDownloaderAllowsSafeRedirects(t *testing.T) {
+	for _, tls := range []bool{false, true} {
+		name := "http"
+		if tls {
+			name = "https"
+		}
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/redirect" {
+					http.Redirect(w, r, "/list", http.StatusFound)
+
+					return
+				}
+				_, _ = io.WriteString(w, "accepted.example\n")
+			}))
+			if tls {
+				server.StartTLS()
+			} else {
+				server.Start()
+			}
+			defer server.Close()
+			dl := newDownloader(config.Downloader{Attempts: 1}, server.Client().Transport)
+			reader, err := dl.DownloadFile(t.Context(), server.URL+"/redirect")
+			require.NoError(t, err)
+			defer reader.Close()
+			body, err := io.ReadAll(reader)
+			require.NoError(t, err)
+			require.Equal(t, "accepted.example\n", string(body))
+		})
+	}
+}
+
 type countedDownloadBody struct {
 	remaining int64
 	read      int64

@@ -97,6 +97,9 @@ func newDownloader(cfg config.Downloader, transport http.RoundTripper) *httpDown
 				if len(via) >= maxDownloadRedirects {
 					return fmt.Errorf("stopped after %d redirects", maxDownloadRedirects)
 				}
+				if len(via) > 0 && via[len(via)-1].URL.Scheme == "https" && req.URL.Scheme == "http" {
+					return errors.New("redirect from HTTPS to HTTP is not allowed")
+				}
 				// Validators belong to a resource, even when redirect targets share a host.
 				req.Header.Del("If-None-Match")
 				req.Header.Del("If-Modified-Since")
