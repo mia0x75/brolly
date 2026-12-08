@@ -75,12 +75,12 @@ VALUES ` + queryLogValues
 // table. When a batch is provided the insert is staged into it and not
 // committed (the caller commits); otherwise the insert is committed
 // immediately.
-func BatchInsertQueryLogs(entries []*QueryLogEntry, batchs ...Batch) error {
-	return BatchInsertQueryLogsContext(context.Background(), entries, batchs...)
+func BatchInsertQueryLogs(entries []*QueryLogEntry, batches ...Batch) error {
+	return BatchInsertQueryLogsContext(context.Background(), entries, batches...)
 }
 
 // BatchInsertQueryLogsContext lets shutdown interrupt query log persistence.
-func BatchInsertQueryLogsContext(ctx context.Context, entries []*QueryLogEntry, batchs ...Batch) error {
+func BatchInsertQueryLogsContext(ctx context.Context, entries []*QueryLogEntry, batches ...Batch) error {
 	if len(entries) == 0 {
 		return nil
 	}
@@ -120,8 +120,8 @@ func BatchInsertQueryLogsContext(ctx context.Context, entries []*QueryLogEntry, 
 		return nil
 	}
 
-	if len(batchs) > 0 && batchs[0].tx != nil {
-		return insert(batchs[0])
+	if len(batches) > 0 && batches[0].tx != nil {
+		return insert(batches[0])
 	}
 
 	batch, err := NewBatchContext(ctx)
