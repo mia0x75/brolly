@@ -80,15 +80,19 @@ var _ = Describe("RateLimitingResolver", func() {
 
 	When("enabled with allowlist", func() {
 		BeforeEach(func() {
-			sutConfig = config.RateLimit{
-				Enable: true, Rate: 1, Burst: 1,
-				IPv4Prefix: 32, IPv6Prefix: 64,
-				Allowlist: []string{"10.0.0.0/8"},
-			}
-			Expect(sutConfig.ValidateForTest()).Should(Succeed())
+			file := NewTmpFolder("rate-limit").CreateStringFile("config.yml", `
+rateLimit:
+  enable: true
+  rate: 1
+  burst: 1
+  allowlist: [192.0.2.0/24]
+`)
+			cfg, err := config.LoadConfigWithLogger(slog.New(slog.DiscardHandler), file.Path, true)
+			Expect(err).Should(Succeed())
+			sutConfig = cfg.RateLimit
 		})
 		It("bypasses allowlisted clients regardless of bucket", func() {
-			req := newRequestWithClient("example.com.", A, "10.1.2.3")
+			req := newRequestWithClient("example.com.", A, "192.0.2.3")
 			for range 5 {
 				_, err := sut.Resolve(ctx, req)
 				Expect(err).Should(Succeed())
@@ -111,7 +115,6 @@ var _ = Describe("RateLimitingResolver", func() {
 				Enable: true, Rate: 1, Burst: 1,
 				IPv4Prefix: 32, IPv6Prefix: 64,
 			}
-			Expect(sutConfig.ValidateForTest()).Should(Succeed())
 		})
 		JustBeforeEach(func() {
 			sut.clock = func() time.Time { return fakeNow }
