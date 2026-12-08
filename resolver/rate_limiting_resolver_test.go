@@ -22,6 +22,7 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/time/rate"
 )
 
 var _ = Describe("RateLimitingResolver", func() {
@@ -200,6 +201,32 @@ var _ = Describe("RateLimitingResolver", func() {
 			Expect(sut.store.size.Load()).Should(BeNumerically("==", 2))
 		})
 
+		It("logs when a full store uses the shared fallback", func() {
+			sut.store = newBucketStore(rate.Limit(1), 1, 1)
+			logger, hook := log.NewMockLogger()
+			sut.logger = logger
+
+			_, err := sut.Resolve(ctx, newRequestWithClient("first.example.", A, "1.2.3.4"))
+			Expect(err).Should(Succeed())
+			_, err = sut.Resolve(ctx, newRequestWithClient("second.example.", A, "5.6.7.8"))
+			Expect(err).Should(Succeed())
+			Eventually(hook.Records).Should(HaveLen(1))
+			Expect(hook.Records()[0].Message).Should(ContainSubstring("bucket store full"))
+			_, err = sut.Resolve(ctx, newRequestWithClient("third.example.", A, "9.10.11.12"))
+			Expect(err).Should(MatchError(ErrRateLimited))
+			Expect(log.RecordFields(hook.Records()[0])["bucket_scope"]).Should(Equal("shared overflow"))
+			sut.store.fallback.lastLogged.Store(0)
+			_, err = sut.Resolve(ctx, newRequestWithClient("fourth.example.", A, "13.14.15.16"))
+			Expect(err).Should(MatchError(ErrRateLimited))
+			Eventually(hook.Records).Should(HaveLen(2))
+			Expect(hook.Records()[1].Message).Should(ContainSubstring("overflow bucket exhausted"))
+			fakeNow = fakeNow.Add(time.Second)
+			_, err = sut.Resolve(ctx, newRequestWithClient("second.example.", A, "5.6.7.8"))
+			Expect(err).Should(Succeed())
+			Eventually(hook.Records).Should(HaveLen(3))
+			Expect(sut.store.size.Load()).Should(BeNumerically("==", 1))
+		})
+
 		It("aggregates IPv6 by /64 into one bucket", func() {
 			r1 := newRequestWithClient("example.com.", A, "2001:db8::1")
 			r2 := newRequestWithClient("example.com.", A, "2001:db8::ffff")
@@ -337,5 +364,47 @@ func TestRateLimitingResolverDiagnosticsRetainRequestFields(t *testing.T) {
 			return true
 		})
 		require.Equal(t, "MOCK_REQUEST_ID", fields["request_id"])
+	})
+}
+
+func TestRateLimitingResolverOverflowWithBlockedDiagnostics(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		release := make(chan struct{})
+		defer close(release)
+		out := &rateLimitStalledOutput{
+			started: make(chan struct{}), release: release, records: make(chan string, 1),
+		}
+		r := NewRateLimitingResolver(ctx, config.RateLimit{
+			Enable: true, Rate: 1, Burst: 1, IPv4Prefix: 32, IPv6Prefix: 64,
+		})
+		r.store = newBucketStore(0, 1, 1)
+		r.logger = slog.New(slog.NewTextHandler(out, nil))
+		next := &mockResolver{}
+		next.On("Resolve", mock.Anything).Return(&Response{Res: new(dns.Msg)}, nil)
+		r.Next(next)
+		_, err := r.Resolve(ctx, newRequestWithClient("first.example.", A, "192.0.2.1"))
+		require.NoError(t, err)
+		_, err = r.Resolve(ctx, newRequestWithClient("overflow.example.", A, "192.0.2.2"))
+		require.NoError(t, err)
+		synctest.Wait()
+		select {
+		case <-out.started:
+		default:
+			t.Fatal("overflow warning did not reach the output")
+		}
+		result := make(chan error, 1)
+		go func() {
+			_, err := r.Resolve(ctx, newRequestWithClient("overflow.example.", A, "192.0.2.3"))
+			result <- err
+		}()
+		synctest.Wait()
+		select {
+		case err := <-result:
+			require.ErrorIs(t, err, ErrRateLimited)
+		default:
+			t.Fatal("overflow request waited for diagnostic output")
+		}
 	})
 }

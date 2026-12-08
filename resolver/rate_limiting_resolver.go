@@ -66,11 +66,12 @@ func (r *RateLimitingResolver) Resolve(ctx context.Context, req *model.Request) 
 	}
 	key := bucketKey(ip, r.cfg.IPv4Prefix, r.cfg.IPv6Prefix)
 	entry, allowed := r.store.allowAt(key, r.clock())
+	if !allowed || entry == r.store.fallback {
+		r.recordLimit(ctx, req, entry, allowed)
+	}
 	if allowed {
 		return r.next.Resolve(ctx, req)
 	}
-	// entry is nil when the bucket store is full; the query is still dropped.
-	r.recordDrop(ctx, req, entry)
 
 	return nil, ErrRateLimited
 }
@@ -85,10 +86,7 @@ func (r *RateLimitingResolver) isAllowlisted(ip net.IP) bool {
 	return false
 }
 
-func (r *RateLimitingResolver) recordDrop(ctx context.Context, req *model.Request, e *bucketEntry) {
-	if e == nil {
-		return
-	}
+func (r *RateLimitingResolver) recordLimit(ctx context.Context, req *model.Request, e *bucketEntry, allowed bool) {
 	now := r.clock().UnixNano()
 	prev := e.lastLogged.Load()
 	if now-prev < int64(time.Second) || !e.lastLogged.CompareAndSwap(prev, now) {
@@ -103,10 +101,20 @@ func (r *RateLimitingResolver) recordDrop(ctx context.Context, req *model.Reques
 		slog.Any("qname", util.LogQuestions(req.Req.Question)),
 		slog.Float64("bucket_tokens", e.limiter.Tokens()),
 	}
+	if e == r.store.fallback {
+		fields = append(fields, slog.String("bucket_scope", "shared overflow"))
+	}
 	if len(req.Req.Question) > 0 {
 		fields = append(fields, slog.Any("qtype", req.Req.Question[0].Qtype))
 	}
-	record := slog.NewRecord(time.Now(), slog.LevelWarn, "dropped query", 0)
+	message := "dropped query"
+	if e == r.store.fallback {
+		message = "bucket store full, using shared overflow bucket"
+		if !allowed {
+			message = "bucket store full, shared overflow bucket exhausted"
+		}
+	}
+	record := slog.NewRecord(time.Now(), slog.LevelWarn, message, 0)
 	record.AddAttrs(fields...)
 	handler := r.logger.Handler()
 	select {

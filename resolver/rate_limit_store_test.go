@@ -75,13 +75,48 @@ var _ = Describe("bucketStore", func() {
 		Expect(s.size.Load()).Should(BeNumerically("==", 2))
 	})
 
-	It("drops new keys once cap is reached", func() {
+	It("uses a shared fallback once cap is reached", func() {
 		s := newBucketStore(rate.Limit(1), 1, 2)
 		_, _ = s.allowAt("a", now)
 		_, _ = s.allowAt("b", now)
-		_, ok := s.allowAt("c", now)
+		fallback, ok := s.allowAt("c", now)
+		Expect(ok).Should(BeTrue())
+		Expect(fallback).ShouldNot(BeNil())
+		_, ok = s.allowAt("d", now)
 		Expect(ok).Should(BeFalse())
 		Expect(s.size.Load()).Should(BeNumerically("==", 2))
+	})
+
+	It("refills the shared fallback without creating a bucket", func() {
+		s := newBucketStore(rate.Limit(1), 1, 1)
+		_, _ = s.allowAt("a", now)
+		_, allowed := s.allowAt("b", now)
+		Expect(allowed).Should(BeTrue())
+		_, allowed = s.allowAt("c", now)
+		Expect(allowed).Should(BeFalse())
+		_, allowed = s.allowAt("c", now.Add(time.Second))
+		Expect(allowed).Should(BeTrue())
+		Expect(s.size.Load()).Should(BeNumerically("==", 1))
+	})
+
+	It("bounds concurrent overflow requests to one shared burst", func() {
+		s := newBucketStore(0, 5, 1)
+		_, _ = s.allowAt("existing", now)
+		var admitted atomic.Int64
+		var wg sync.WaitGroup
+		const callers = 200
+		for i := range callers {
+			wg.Go(func() {
+				if _, allowed := s.allowAt(strconv.Itoa(i), now); allowed {
+					admitted.Add(1)
+				}
+			})
+		}
+		wg.Wait()
+		Expect(admitted.Load()).Should(Equal(int64(5)))
+		Expect(s.size.Load()).Should(Equal(int64(1)))
+		_, allowed := s.allowAt("existing", now)
+		Expect(allowed).Should(BeTrue())
 	})
 
 	It("sweep removes fully-refilled buckets", func() {

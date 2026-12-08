@@ -31,3 +31,16 @@ func BenchmarkBucketStoreAllowAt(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkBucketStoreOverflow(b *testing.B) {
+	s := newBucketStore(0, 1, 1)
+	now := time.Now()
+	_, _ = s.allowAt("existing", now)
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			_, _ = s.allowAt("overflow", now)
+		}
+	})
+}

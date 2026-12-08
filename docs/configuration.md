@@ -595,6 +595,14 @@ Brolly can enforce a per-client query rate limit at the head of the resolver cha
 
 When a client exceeds its bucket, the query is **dropped silently** (no UDP response, no DNS error) so that amplification ratio against a spoofed-source attacker is zero. A WARN log line is emitted (throttled to ≤ 1 line per bucket per second) so fail2ban can match against it.
 
+The limiter keeps at most 16,384 per-client buckets. New client prefixes after that
+limit share one additional bounded bucket, so they are rate-limited rather than
+rejected only because the table is full. The shared bucket can make overflow
+clients compete for the same quota.
+Overflow use emits a WARN log at most once per second across all overflow
+clients, with `bucket_scope="shared overflow"`. Existing client buckets keep
+their own limits. Fully refilled client buckets are reclaimed every minute.
+
 ### Configuration
 
 ```yaml

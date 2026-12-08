@@ -61,42 +61,44 @@ type bucketStore struct {
 	burst       int
 	maxBuckets  int
 	buckets     bucketSyncMap
+	fallback    *bucketEntry
 	size        atomic.Int64
 	janitorDone chan struct{} // closed when the janitor goroutine exits; nil until startJanitor is called
 }
 
 func newBucketStore(limit rate.Limit, burst, maxBuckets int) *bucketStore {
-	return &bucketStore{limit: limit, burst: burst, maxBuckets: maxBuckets}
+	return &bucketStore{
+		limit:      limit,
+		burst:      burst,
+		maxBuckets: maxBuckets,
+		fallback:   &bucketEntry{limiter: rate.NewLimiter(limit, burst)},
+	}
 }
 
 // allowAt is the time-injectable Allow path used by tests and by the resolver
-// (which passes r.clock()). Returns (nil, false) when the store is full —
-// callers can distinguish cap exhaustion from a rate-limit drop by checking
-// the entry for nil.
+// (which passes r.clock()). A shared fallback bucket handles prefixes that
+// arrive after the per-prefix store reaches its cap.
 func (s *bucketStore) allowAt(key string, now time.Time) (*bucketEntry, bool) {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
+	if e, ok := s.buckets.Load(key); ok {
+		allowed := e.limiter.AllowN(now, 1)
+		s.mu.RUnlock()
 
+		return e, allowed
+	}
+	s.mu.RUnlock()
+
+	// Publish new buckets before another request can choose the shared fallback.
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if e, ok := s.buckets.Load(key); ok {
 		return e, e.limiter.AllowN(now, 1)
 	}
-	// Reserve a slot atomically before inserting so a concurrent burst of
-	// fresh keys cannot push size past maxBuckets. Roll back the reservation
-	// if another goroutine wins the LoadOrStore race for the same key.
-	for {
-		cur := s.size.Load()
-		if cur >= int64(s.maxBuckets) {
-			return nil, false
-		}
-		if s.size.CompareAndSwap(cur, cur+1) {
-			break
-		}
+	if s.size.Load() >= int64(s.maxBuckets) {
+		return s.fallback, s.fallback.limiter.AllowN(now, 1)
 	}
-	fresh := &bucketEntry{limiter: rate.NewLimiter(s.limit, s.burst)}
-	e, loaded := s.buckets.LoadOrStore(key, fresh)
-	if loaded {
-		s.size.Add(-1)
-	}
+	e, _ := s.buckets.LoadOrStore(key, &bucketEntry{limiter: rate.NewLimiter(s.limit, s.burst)})
+	s.size.Add(1)
 
 	return e, e.limiter.AllowN(now, 1)
 }
