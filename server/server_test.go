@@ -20,7 +20,6 @@ import (
 	"github.com/creasty/defaults"
 	"github.com/mia0x75/brolly/auth"
 	"github.com/mia0x75/brolly/config"
-	"github.com/mia0x75/brolly/docs"
 	. "github.com/mia0x75/brolly/helpertest"
 	"github.com/mia0x75/brolly/helpertest/dnstest"
 	"github.com/mia0x75/brolly/model"
@@ -410,33 +409,17 @@ var _ = Describe("Running DNS server", func() {
 			})
 		})
 	})
-	Describe("Docs endpoints", func() {
-		When("OpenApi URL is called", func() {
-			It("should return openAPI definition file", func() {
-				resp, err := adminClient.Get(baseURL + "docs/openapi.yaml")
-				Expect(err).Should(Succeed())
-				Expect(resp).Should(
-					SatisfyAll(
-						HaveHTTPStatus(http.StatusOK),
-						HaveHTTPHeaderWithValue("Content-type", "text/yaml"),
-						HaveHTTPBody(docs.OpenAPI),
-					))
-			})
-		})
-		When("config schema URL is called", func() {
-			It("should return the config JSON schema file", func() {
-				resp, err := adminClient.Get(baseURL + "docs/config.schema.json")
-				Expect(err).Should(Succeed())
-				DeferCleanup(resp.Body.Close)
-				Expect(resp).Should(
-					SatisfyAll(
-						HaveHTTPStatus(http.StatusOK),
-						HaveHTTPHeaderWithValue("Content-type", "application/json"),
-						HaveHTTPBody(docs.ConfigSchema),
-					))
-			})
-		})
-	})
+	DescribeTable("does not host application documentation", func(path string) {
+		resp, err := adminClient.Get(baseURL + path)
+		Expect(err).Should(Succeed())
+		DeferCleanup(resp.Body.Close)
+		Expect(resp.StatusCode).Should(Equal(http.StatusNotFound), path)
+	},
+		Entry("OpenAPI", "docs/openapi.yaml"),
+		Entry("configuration schema", "docs/config.schema.json"),
+		Entry("interactive page", "static/rapidoc.html"),
+		Entry("interactive script", "static/rapidoc-min.js"),
+	)
 
 	Describe("DOH endpoint", func() {
 		DescribeTable("reports DoH rate limiting as HTTP 429",
@@ -1155,7 +1138,7 @@ var _ = Describe("Running DNS server", func() {
 			Expect(plaintext.Header.Get("Set-Cookie")).Should(BeEmpty())
 			for path, status := range map[string]int{
 				"/": http.StatusOK, "/api/blocking/status": http.StatusOK,
-				"/docs/openapi.yaml": http.StatusOK, "/debug/pprof/": http.StatusOK,
+				"/docs/openapi.yaml": http.StatusNotFound, "/debug/pprof/": http.StatusOK,
 				"/dns-query": http.StatusNotFound,
 			} {
 				req, err := http.NewRequestWithContext(ctx, http.MethodGet, addresses["admin"]+path, nil)

@@ -17,7 +17,6 @@ import (
 
 	"github.com/mia0x75/brolly/api"
 	"github.com/mia0x75/brolly/config"
-	"github.com/mia0x75/brolly/docs"
 	"github.com/mia0x75/brolly/log"
 	"github.com/mia0x75/brolly/model"
 	"github.com/mia0x75/brolly/util"
@@ -36,7 +35,6 @@ const (
 	cacheControlHeader = "Cache-Control"
 	dnsContentType     = "application/dns-message"
 	htmlContentType    = "text/html; charset=UTF-8"
-	yamlContentType    = "text/yaml"
 	jsonContentType    = "application/json"
 )
 
@@ -306,10 +304,6 @@ func createAdminRouter(
 		configureDebugHandler(router)
 	}
 
-	configureDocsHandler(router)
-
-	configureStaticAssetsHandler(router)
-
 	configureDashboardHandler(router)
 
 	configureRobotsHandler(router)
@@ -336,29 +330,6 @@ func (s *Server) createAdminHandler() (http.Handler, error) {
 	return authentication.middleware(router), nil
 }
 
-func configureDocsHandler(router *chi.Mux) {
-	router.Get("/docs/openapi.yaml", func(writer http.ResponseWriter, request *http.Request) {
-		writer.Header().Set(contentTypeHeader, yamlContentType)
-		_, err := writer.Write([]byte(docs.OpenAPI))
-		logAndResponseWithError(err, "can't write OpenAPI definition file: ", writer)
-	})
-
-	router.Get("/docs/config.schema.json", func(writer http.ResponseWriter, request *http.Request) {
-		writer.Header().Set(contentTypeHeader, jsonContentType)
-		_, err := writer.Write(docs.ConfigSchema)
-		logAndResponseWithError(err, "can't write config JSON schema file: ", writer)
-	})
-}
-
-func configureStaticAssetsHandler(router *chi.Mux) {
-	assets, err := web.Assets()
-	util.FatalOnError("unable to load static asset files", err)
-
-	fs, err := newSecureFileServer(assets)
-	util.FatalOnError("unable to initialize static content security policy", err)
-	router.Handle("/static/*", http.StripPrefix("/static/", fs))
-}
-
 func configureDashboardHandler(router *chi.Mux) {
 	fsys, err := web.DashboardFS()
 	util.FatalOnError("unable to load embedded dashboard files", err)
@@ -371,13 +342,6 @@ func configureDashboardHandler(router *chi.Mux) {
 
 func configureRobotsHandler(router *chi.Mux) {
 	router.Handle("/robots.txt", http.FileServer(http.FS(web.WebFs)))
-}
-
-func logAndResponseWithError(err error, message string, writer http.ResponseWriter) {
-	if err != nil {
-		log.Log().Error(fmt.Sprint(message, log.EscapeInput(err.Error())))
-		http.Error(writer, err.Error(), http.StatusInternalServerError)
-	}
 }
 
 func configureDebugHandler(router *chi.Mux) {

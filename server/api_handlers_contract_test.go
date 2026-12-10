@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 
-	"github.com/mia0x75/brolly/docs"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 )
@@ -21,7 +21,9 @@ func TestStatisticsOpenAPIResponseContracts(t *testing.T) {
 			} `yaml:"schemas"`
 		} `yaml:"components"`
 	}
-	require.NoError(t, yaml.Unmarshal([]byte(docs.OpenAPI), &contract))
+	spec, err := os.ReadFile("../docs/api/openapi.yaml")
+	require.NoError(t, err)
+	require.NoError(t, yaml.Unmarshal(spec, &contract))
 	for name, payload := range map[string]any{
 		"api.TopDomainEntry":  TopDomainEntry{},
 		"api.TopClientEntry":  TopClientEntry{},

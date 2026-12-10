@@ -29,8 +29,6 @@ const (
 		" 'sha256-441zG27rExd4/il+NvIqyL8zFx5XmyNQtE381kSkUJk='" +
 		// Sonner inserts an empty element before appending its already-authorized CSS.
 		" 'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='"
-	// RapiDoc's fixed dark theme from web/static/rapidoc.html, including its configured local fonts.
-	rapidocStyleSource = "'sha256-ibQl0PhU06yklSgnJMNb4ZDtEXd8h1gZ7TM2cAU+/qU='"
 )
 
 // Only immutable, trusted build assets may be passed here; request content must never grant script permission.
@@ -96,10 +94,6 @@ func htmlContentSecurityPolicy(data []byte) (string, error) {
 		}
 		isScript := node.DataAtom == atom.Script
 		if !isScript && node.DataAtom != atom.Style {
-			if node.Data == "rapi-doc" {
-				styles[rapidocStyleSource] = struct{}{}
-			}
-
 			continue
 		}
 		if isScript && slices.ContainsFunc(node.Attr, func(attr html.Attribute) bool { return attr.Key == "src" }) {

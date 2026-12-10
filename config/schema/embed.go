@@ -16,9 +16,8 @@ import (
 	"github.com/mia0x75/brolly/docs"
 )
 
-// JSON is the embedded config JSON schema, generated into docs/ and embedded
-// by the docs package (so it is also published on the docs site and can be
-// served by the HTTP server).
+// JSON is the config JSON schema, generated into docs/ for publication and
+// embedded by the docs package for configuration validation.
 //
 //nolint:gochecknoglobals
 var JSON = docs.ConfigSchema

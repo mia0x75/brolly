@@ -148,11 +148,11 @@ scroll-lock dependency reads `globalThis.__webpack_nonce__`. Keep this nonce out
 of `script-src`; do not stamp it on arbitrary scripts or styles.
 
 Use application CSS variables for chart colors so generated ChartStyle does not
-emit a different stylesheet per chart ID. Fixed Sonner, Radix viewport and local
-RapiDoc styles have explicit hashes in `server/content_security.go`; their empty
+emit a different stylesheet per chart ID. Fixed Sonner and Radix viewport
+styles have explicit hashes in `server/content_security.go`; their empty
 staging style is authorized separately. Dependency or theme updates require a
-real browser check of login, charts, popovers, selects, scroll lock, toasts and
-API documentation, including CSP violation events and injection rejection.
+real browser check of login, charts, popovers, selects, scroll lock and toasts,
+including CSP violation events and injection rejection.
 Dynamic style attributes remain allowed for positioning and chart geometry.
 
 ## Git Workflow

@@ -164,7 +164,7 @@ func TestAuthService(t *testing.T) {
 		assert.True(t, cookie.Secure)
 		assert.Zero(t, cookie.MaxAge)
 		assert.True(t, cookie.Expires.IsZero())
-		for _, path := range []string{"/", "/docs/config.schema.json", "/api/status", "/debug/pprof", "/metrics"} {
+		for _, path := range []string{"/", "/api/status", "/debug/pprof", "/metrics"} {
 			t.Run(path, func(t *testing.T) {
 				assert.Equal(t, http.StatusOK, authTestRequest(handler, http.MethodGet, path, login.Token).Code)
 				request := httptest.NewRequestWithContext(
@@ -223,7 +223,6 @@ func TestAuthService(t *testing.T) {
 			{method: http.MethodGet, path: "/_next/static/chunks/login.js", status: http.StatusOK},
 			{method: http.MethodGet, path: "/", status: http.StatusSeeOther},
 			{method: http.MethodHead, path: "/", status: http.StatusSeeOther},
-			{method: http.MethodGet, path: "/docs/openapi.yaml", status: http.StatusSeeOther},
 			{method: http.MethodGet, path: "/_next/static/../../index.html", status: http.StatusSeeOther},
 			{method: http.MethodGet, path: "/_next/static/%2e%2e/%2e%2e/index.html", status: http.StatusSeeOther},
 			{method: http.MethodGet, path: "/login/../index.html", status: http.StatusSeeOther},
