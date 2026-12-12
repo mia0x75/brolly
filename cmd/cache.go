@@ -10,7 +10,7 @@ func newCacheCommand() *cobra.Command {
 	c := &cobra.Command{
 		Use:               "cache",
 		Short:             "Performs cache operations",
-		PersistentPreRunE: initConfigPreRun,
+		PersistentPreRunE: initManagementPreRun,
 	}
 	c.AddCommand(&cobra.Command{
 		Use:     "flush",
@@ -20,11 +20,13 @@ func newCacheCommand() *cobra.Command {
 		RunE:    flushCache,
 	})
 
+	configureManagementCommand(c)
+
 	return c
 }
 
 func flushCache(cmd *cobra.Command, _ []string) error {
-	client, err := newAPIClient()
+	client, err := newAPIClient(cmd)
 	if err != nil {
 		return err
 	}
@@ -34,5 +36,5 @@ func flushCache(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("can't execute %w", err)
 	}
 
-	return printOkOrError(resp, string(resp.Body))
+	return printOkOrError(resp)
 }

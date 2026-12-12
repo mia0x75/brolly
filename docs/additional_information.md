@@ -15,13 +15,13 @@ is not available on Windows.
 [pprof](https://golang.org/pkg/net/http/pprof/) is disabled by default. Enable
 `debug.pprof: true` to serve `/debug/pprof/` on the HTTPS management listener
 (`ports.admin`). It is never served on public HTTP, HTTPS or HTTP/3 DoH.
-When authentication is enabled, profiling requests accept a CLI Bearer token
-or a browser session Cookie. Cookie-authenticated writes also require
-`X-Brolly-CSRF: 1`; the CLI Bearer example remains unchanged.
+When authentication is enabled, profiling requests accept a Bearer token or a
+browser session Cookie. Cookie-authenticated writes also require
+`X-Brolly-CSRF: 1`.
 
 ```sh
 curl https://<brolly-host>:<admin-port>/debug/pprof/ \
-  -H "Authorization: Bearer $BROLLY_API_TOKEN"
+  -H "Authorization: Bearer <token>"
 ```
 
 ## List sources

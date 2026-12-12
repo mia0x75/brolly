@@ -40,11 +40,13 @@ func newStatsCommand() *cobra.Command {
 		Short:             "shows DNS statistics",
 		Long:              "Shows a summary of DNS query statistics collected by the running brolly instance.",
 		RunE:              stats,
-		PersistentPreRunE: initConfigPreRun,
+		PersistentPreRunE: initManagementPreRun,
 	}
 
 	c.Flags().IntP("days", "d", statsDefaultDays, "time window in days for top lists and query types (7 or 30)")
 	c.Flags().IntP("limit", "l", statsDefaultLimit, "number of entries shown in the top lists")
+
+	configureManagementCommand(c)
 
 	return c
 }
@@ -113,7 +115,11 @@ func stats(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	snapshot, err := fetchStats(cmd.Context(), days, limit)
+	client, err := newAPIClient(cmd)
+	if err != nil {
+		return err
+	}
+	snapshot, err := client.fetchStats(cmd.Context(), days, limit)
 	if err != nil {
 		return err
 	}
@@ -124,9 +130,9 @@ func stats(cmd *cobra.Command, _ []string) error {
 }
 
 // fetchStats reads every section of the snapshot from the brolly HTTP API.
-func fetchStats(ctx context.Context, days, limit int) (*statsSnapshot, error) {
+func (c *managementClient) fetchStats(ctx context.Context, days, limit int) (*statsSnapshot, error) {
 	summary := new(statsSummary)
-	if err := getJSON(ctx, "/api/stats/summary", nil, summary); err != nil {
+	if err := c.getJSON(ctx, "/api/stats/summary", nil, summary); err != nil {
 		return nil, fmt.Errorf("can't read stats summary: %w", err)
 	}
 
@@ -135,7 +141,7 @@ func fetchStats(ctx context.Context, days, limit int) (*statsSnapshot, error) {
 	window.Set("limit", strconv.Itoa(limit))
 
 	topDomains := []nameCount{}
-	if err := getJSON(ctx, "/api/stats/top_domains", window, &topDomains); err != nil {
+	if err := c.getJSON(ctx, "/api/stats/top_domains", window, &topDomains); err != nil {
 		return nil, fmt.Errorf("can't read top domains: %w", err)
 	}
 
@@ -145,12 +151,12 @@ func fetchStats(ctx context.Context, days, limit int) (*statsSnapshot, error) {
 	blockedWindow.Set("blocked", "true")
 
 	topBlocked := []nameCount{}
-	if err := getJSON(ctx, "/api/stats/top_domains", blockedWindow, &topBlocked); err != nil {
+	if err := c.getJSON(ctx, "/api/stats/top_domains", blockedWindow, &topBlocked); err != nil {
 		return nil, fmt.Errorf("can't read top blocked domains: %w", err)
 	}
 
 	topClients := []clientCount{}
-	if err := getJSON(ctx, "/api/stats/top_clients", window, &topClients); err != nil {
+	if err := c.getJSON(ctx, "/api/stats/top_clients", window, &topClients); err != nil {
 		return nil, fmt.Errorf("can't read top clients: %w", err)
 	}
 
@@ -159,7 +165,7 @@ func fetchStats(ctx context.Context, days, limit int) (*statsSnapshot, error) {
 	typesWindow := url.Values{}
 	typesWindow.Set("days", strconv.Itoa(days))
 
-	if err := getJSON(ctx, "/api/stats/query_types", typesWindow, &queryTypes); err != nil {
+	if err := c.getJSON(ctx, "/api/stats/query_types", typesWindow, &queryTypes); err != nil {
 		return nil, fmt.Errorf("can't read query types: %w", err)
 	}
 
@@ -167,7 +173,7 @@ func fetchStats(ctx context.Context, days, limit int) (*statsSnapshot, error) {
 	// wired into the resolver chain, which should not fail the whole command.
 	lists := new(statsLists)
 
-	if err := getJSON(ctx, "/api/stats/lists", nil, lists); err != nil {
+	if err := c.getJSON(ctx, "/api/stats/lists", nil, lists); err != nil {
 		if errors.Is(err, errStatsUnavailable) {
 			lists = nil
 		} else {
@@ -191,8 +197,8 @@ var errStatsUnavailable = errors.New("statistics are disabled")
 
 // getJSON performs a GET request against the brolly API and decodes the JSON
 // response into out. query may be nil when no parameters are needed.
-func getJSON(ctx context.Context, path string, query url.Values, out any) error {
-	reqURL := apiURL() + strings.TrimPrefix(path, "/api")
+func (c *managementClient) getJSON(ctx context.Context, path string, query url.Values, out any) error {
+	reqURL := c.baseURL + strings.TrimPrefix(path, "/api")
 	if len(query) > 0 {
 		reqURL += "?" + query.Encode()
 	}
@@ -205,7 +211,7 @@ func getJSON(ctx context.Context, path string, query url.Values, out any) error 
 		return err
 	}
 
-	resp, err := apiHTTPClient.Do(req)
+	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("can't execute %w", err)
 	}
@@ -216,9 +222,7 @@ func getJSON(ctx context.Context, path string, query url.Values, out any) error 
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-
-		return fmt.Errorf("response NOK, %s %s", resp.Status, strings.TrimSpace(string(body)))
+		return fmt.Errorf("response NOK, %s", resp.Status)
 	}
 
 	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {

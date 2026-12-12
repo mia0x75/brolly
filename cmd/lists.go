@@ -21,16 +21,19 @@ func NewListsCommand() *cobra.Command {
 }
 
 func newRefreshCommand() *cobra.Command {
-	return &cobra.Command{
+	c := &cobra.Command{
 		Use:               refreshCmdName,
 		Short:             "Reload blocking configuration",
 		RunE:              refreshList,
-		PersistentPreRunE: initConfigPreRun,
+		PersistentPreRunE: initManagementPreRun,
 	}
+	configureManagementCommand(c)
+
+	return c
 }
 
 func refreshList(cmd *cobra.Command, _ []string) error {
-	client, err := newAPIClient()
+	client, err := newAPIClient(cmd)
 	if err != nil {
 		return err
 	}
@@ -40,5 +43,5 @@ func refreshList(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("can't execute %w", err)
 	}
 
-	return printOkOrError(resp, string(resp.Body))
+	return printOkOrError(resp)
 }

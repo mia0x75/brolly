@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mia0x75/brolly/api"
@@ -19,12 +21,11 @@ import (
 
 //nolint:gochecknoglobals
 var (
-	configPath    string
-	apiHost       string
-	apiPort       uint16
-	dnsHost       = defaultIPAddress
-	dnsPort       = uint16(defaultDNSPort)
-	apiHTTPClient = &http.Client{Timeout: apiRequestTimeout}
+	configPath string
+	apiHost    string
+	apiPort    uint16
+	dnsHost    = defaultIPAddress
+	dnsPort    = uint16(defaultDNSPort)
 )
 
 const (
@@ -57,6 +58,7 @@ Complete documentation is available at https://github.com/mia0x75/brolly`,
 	c.PersistentFlags().StringVarP(&configPath, "config", "c", defaultConfigPath, "path to config file or folder")
 	c.PersistentFlags().StringVar(&apiHost, "apiHost", defaultHost, "host of brolly (API). Default overridden by config and CLI.") //nolint:lll
 	c.PersistentFlags().Uint16Var(&apiPort, "apiPort", defaultPort, "port of brolly (API). Default overridden by config and CLI.") //nolint:lll
+	c.PersistentFlags().Bool("insecure", false, "skip HTTPS certificate verification for the management API")
 
 	serveCommand := newServeCommand()
 	serveCommand.PreRunE = c.PreRunE
@@ -79,33 +81,118 @@ func apiURL() string {
 	return fmt.Sprintf("https://%s%s", net.JoinHostPort(apiHost, strconv.Itoa(int(apiPort))), "/api")
 }
 
-// newAPIClient creates a new API client with the configured URL
-func newAPIClient() (*api.ClientWithResponses, error) {
-	client, err := api.NewClientWithResponses(apiURL(), api.WithHTTPClient(apiHTTPClient),
+// managementClient shares one configured HTTP client between generated and
+// hand-written management API requests.
+type managementClient struct {
+	*api.ClientWithResponses
+
+	httpClient *http.Client
+	baseURL    string
+}
+
+// newAPIClient creates a management client with the configured URL.
+func newAPIClient(cmd *cobra.Command) (*managementClient, error) {
+	insecure, _ := cmd.Root().PersistentFlags().GetBool("insecure")
+	httpClient, err := newManagementHTTPClient(insecure)
+	if err != nil {
+		return nil, err
+	}
+	baseURL := apiURL()
+	client, err := api.NewClientWithResponses(baseURL, api.WithHTTPClient(httpClient),
 		api.WithRequestEditorFn(authorizeAPIRequest))
 	if err != nil {
 		return nil, fmt.Errorf("can't create client: %w", err)
 	}
 
+	return &managementClient{ClientWithResponses: client, httpClient: httpClient, baseURL: baseURL}, nil
+}
+
+func newManagementHTTPClient(insecure bool) (*http.Client, error) {
+	client := &http.Client{
+		Timeout:       apiRequestTimeout,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	transport, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		if insecure {
+			return nil, errors.New("can't configure insecure TLS for the current HTTP transport")
+		}
+		client.Transport = http.DefaultTransport
+
+		return client, nil
+	}
+	transport = transport.Clone()
+	transport.Proxy = nil
+	transport.DialContext = dialLocalManagement
+	if insecure {
+		tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
+		if transport.TLSClientConfig != nil {
+			tlsConfig = transport.TLSClientConfig.Clone()
+		}
+		// #nosec G402 -- certificate verification is disabled only after explicit --insecure opt-in.
+		tlsConfig.InsecureSkipVerify = true
+		transport.TLSClientConfig = tlsConfig
+	}
+	client.Transport = transport
+
 	return client, nil
 }
 
-func authorizeAPIRequest(_ context.Context, request *http.Request) error {
-	if token := os.Getenv("BROLLY_API_TOKEN"); token != "" {
-		request.Header.Set("Authorization", "Bearer "+token)
+func dialLocalManagement(ctx context.Context, network, address string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, fmt.Errorf("invalid local management address: %w", err)
+	}
+	dial := (&net.Dialer{}).DialContext
+	if ip := net.ParseIP(host); ip != nil {
+		if !ip.IsLoopback() {
+			return nil, errors.New("management connection must use a loopback IP address")
+		}
+
+		return dial(ctx, network, address)
+	}
+	if !strings.EqualFold(host, "localhost") {
+		return nil, errors.New("management connection must use localhost or a loopback IP address")
+	}
+	addresses, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, fmt.Errorf("can't resolve localhost: %w", err)
+	}
+	for _, resolved := range addresses {
+		if !resolved.IP.IsLoopback() {
+			continue
+		}
+		connection, err := dial(ctx, network, net.JoinHostPort(resolved.IP.String(), port))
+		if err == nil {
+			return connection, nil
+		}
+	}
+
+	return nil, errors.New("localhost did not resolve to a reachable loopback address")
+}
+
+func authorizeAPIRequest(ctx context.Context, request *http.Request) error {
+	if session, ok := ctx.Value(managementSessionKey{}).(*managementSession); ok && session.token != "" {
+		request.Header.Set("Authorization", "Bearer "+session.token)
 	}
 
 	return nil
 }
 
 func initConfigPreRun(cmd *cobra.Command, _ []string) error {
+	_, err := initializeConfig(cmd)
+
+	return err
+}
+
+func initializeConfig(cmd *cobra.Command) (*config.Config, error) {
 	if err := resolveConfigPath(cmd); err != nil {
-		return err
+		return nil, err
 	}
 	host, port := apiHost, apiPort
 	cfg, err := initConfig()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	hostChanged := cmd.Flags().Changed("apiHost")
 	portChanged := cmd.Flags().Changed("apiPort")
@@ -116,10 +203,10 @@ func initConfigPreRun(cmd *cobra.Command, _ []string) error {
 		apiPort = port
 	}
 	if len(cfg.Ports.Admin) == 0 && !hostChanged && !portChanged {
-		return errors.New("ports.admin is not configured")
+		return nil, errors.New("ports.admin is not configured")
 	}
 
-	return nil
+	return cfg, nil
 }
 
 func initConfig() (*config.Config, error) {
@@ -266,11 +353,11 @@ type codeWithStatus interface {
 	Status() string
 }
 
-func printOkOrError(resp codeWithStatus, body string) error {
+func printOkOrError(resp codeWithStatus) error {
 	if resp.StatusCode() == http.StatusOK {
 		log.Log().Info("OK")
 	} else {
-		return fmt.Errorf("response NOK, %s %s", resp.Status(), body)
+		return fmt.Errorf("response NOK, %s", resp.Status())
 	}
 
 	return nil

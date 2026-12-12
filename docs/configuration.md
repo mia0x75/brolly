@@ -188,7 +188,8 @@ Browsers may restore session cookies after restarting; server-side expiration
 and logout remain authoritative. The UI does not receive or store authentication
 secrets, and `GET /api/login` returns only authentication-status booleans.
 
-The CLI retains Bearer tokens from the default `POST /api/login` response.
+The CLI uses the Bearer token from the default `POST /api/login` response only
+for the current command.
 Browser login uses the same endpoint with `X-Brolly-Session: cookie` and
 `X-Brolly-CSRF: 1`, returning 204 and a Cookie instead of a token body.
 Cookie-authenticated writes require the CSRF header. The two credential types
@@ -200,7 +201,8 @@ a Cookie. See [Interfaces](interfaces.md) for login, logout and CLI usage.
     The generated self-signed certificate is not trusted by default and may not
     match the hostname or IP you use. Configure `certFile` and `keyFile` with a
     trusted certificate matching the management URL. The CLI verifies
-    certificates and does not provide an insecure bypass.
+    certificates by default; `--insecure` explicitly skips verification for a
+    local management command.
 
     In Docker, mount the configuration directory rather than a single file so
     atomic password replacements are visible to the running container. Preserve

@@ -17,10 +17,12 @@ func NewQueryCommand() *cobra.Command {
 		Args:              cobra.ExactArgs(1),
 		Short:             "performs DNS query",
 		RunE:              query,
-		PersistentPreRunE: initConfigPreRun,
+		PersistentPreRunE: initManagementPreRun,
 	}
 
 	c.Flags().StringP("type", "t", "A", "query type (A, AAAA, ...)")
+
+	configureManagementCommand(c)
 
 	return c
 }
@@ -33,7 +35,7 @@ func query(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("unknown query type '%s'", typeFlag)
 	}
 
-	client, err := newAPIClient()
+	client, err := newAPIClient(cmd)
 	if err != nil {
 		return err
 	}
@@ -49,7 +51,7 @@ func query(cmd *cobra.Command, args []string) error {
 	}
 
 	if resp.StatusCode() != http.StatusOK {
-		return fmt.Errorf("response NOK, %s %s", resp.Status(), string(resp.Body))
+		return fmt.Errorf("response NOK, %s", resp.Status())
 	}
 	if resp.JSON200 == nil {
 		return fmt.Errorf("can't read query response: expected a JSON response, got %q", resp.ContentType())

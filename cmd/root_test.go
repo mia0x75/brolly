@@ -2,11 +2,18 @@ package cmd
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"io"
+	stdlog "log"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -27,6 +34,123 @@ type managementRoundTrip func(*http.Request) (*http.Response, error)
 
 func (fn managementRoundTrip) RoundTrip(request *http.Request) (*http.Response, error) {
 	return fn(request)
+}
+
+func TestManagementCommandsInsecure(t *testing.T) {
+	saveCommandGlobals(t)
+	t.Cleanup(log.SaveSettings(log.Log()))
+	t.Setenv("BROLLY_API_TOKEN", "MOCK_TOKEN")
+	var requests atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			w.WriteHeader(http.StatusUnauthorized)
+
+			return
+		}
+		requests.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/blocking/status":
+			_, _ = io.WriteString(w, `{"enabled":true}`)
+		case "/api/query":
+			_, _ = io.WriteString(w, `{"reason":"test","responseType":"RESOLVED","response":"","returnCode":"NOERROR"}`)
+		case "/api/stats/summary", "/api/stats/lists":
+			_, _ = io.WriteString(w, `{}`)
+		default:
+			_, _ = io.WriteString(w, `[]`)
+		}
+	}))
+	server.Config.ErrorLog = stdlog.New(io.Discard, "", 0)
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	endpoint, err := url.Parse(server.URL)
+	require.NoError(t, err)
+	configFile := filepath.Join(t.TempDir(), "missing.yml")
+	for _, certificate := range []string{"untrusted", "hostname mismatch"} {
+		t.Run(certificate, func(t *testing.T) {
+			original := http.DefaultTransport
+			t.Cleanup(func() { http.DefaultTransport = original })
+			host := endpoint.Hostname()
+			if certificate == "hostname mismatch" {
+				transport := server.Client().Transport.(*http.Transport).Clone()
+				transport.TLSClientConfig.InsecureSkipVerify = false
+				t.Cleanup(transport.CloseIdleConnections)
+				http.DefaultTransport = transport
+				host = "localhost"
+			}
+			for _, command := range []struct {
+				name     string
+				args     []string
+				requests int32
+			}{
+				{name: "blocking", args: []string{"blocking", "status"}, requests: 1},
+				{name: "query", args: []string{"query", "example.com"}, requests: 1},
+				{name: "cache", args: []string{"cache", "flush"}, requests: 1},
+				{name: "lists", args: []string{"lists", "refresh"}, requests: 1},
+				{name: "stats", args: []string{"stats"}, requests: 6},
+			} {
+				t.Run(command.name, func(t *testing.T) {
+					for _, test := range []struct {
+						name     string
+						flags    []string
+						insecure bool
+					}{
+						{name: "secure default"},
+						{name: "explicit insecure", flags: []string{"--insecure"}, insecure: true},
+						{name: "explicit secure", flags: []string{"--insecure=false"}},
+						{name: "secure after insecure"},
+					} {
+						t.Run(test.name, func(t *testing.T) {
+							root := NewRootCommand()
+							root.SetOut(io.Discard)
+							root.SetErr(io.Discard)
+							root.SetContext(t.Context())
+							args := []string{"--config", configFile, "--apiHost", host, "--apiPort", endpoint.Port()}
+							args = append(args, command.args...)
+							root.SetArgs(append(args, test.flags...))
+							before := requests.Load()
+							err := root.Execute()
+							if test.insecure {
+								require.NoError(t, err)
+								require.Equal(t, command.requests, requests.Load()-before)
+
+								return
+							}
+							var certificateErr *tls.CertificateVerificationError
+							require.ErrorAs(t, err, &certificateErr)
+							switch certificate {
+							case "hostname mismatch":
+								var hostnameErr x509.HostnameError
+								require.ErrorAs(t, err, &hostnameErr)
+							default:
+								var authorityErr x509.UnknownAuthorityError
+								require.ErrorAs(t, err, &authorityErr)
+							}
+							require.Equal(t, before, requests.Load())
+						})
+					}
+				})
+			}
+		})
+	}
+	t.Run("command flags stay independent", func(t *testing.T) {
+		insecure := NewRootCommand()
+		require.NoError(t, insecure.PersistentFlags().Set("insecure", "true"))
+		secure := NewRootCommand()
+		apiHost = endpoint.Hostname()
+		port, err := strconv.ParseUint(endpoint.Port(), 10, 16)
+		require.NoError(t, err)
+		apiPort = uint16(port)
+		client, err := newAPIClient(insecure)
+		require.NoError(t, err)
+		_, err = client.BlockingStatusWithResponse(t.Context())
+		require.NoError(t, err)
+		client, err = newAPIClient(secure)
+		require.NoError(t, err)
+		_, err = client.BlockingStatusWithResponse(t.Context())
+		var certificateErr *tls.CertificateVerificationError
+		require.ErrorAs(t, err, &certificateErr)
+	})
 }
 
 func TestManagementRequestsHaveOverallTimeout(t *testing.T) {
@@ -96,19 +220,19 @@ func TestManagementRequestsHonorCallerDeadline(t *testing.T) {
 }
 
 func runManagementRequest(ctx context.Context, name string) error {
+	client, err := newAPIClient(&cobra.Command{})
+	if err != nil {
+		return err
+	}
 	switch name {
 	case "generated client":
-		client, err := newAPIClient()
-		if err != nil {
-			return err
-		}
 		_, err = client.BlockingStatusWithResponse(ctx)
 
 		return err
 	case "stats client":
 		var summary statsSummary
 
-		return getJSON(ctx, "/api/stats/summary", nil, &summary)
+		return client.getJSON(ctx, "/api/stats/summary", nil, &summary)
 	default:
 		return errors.New("unknown management request path")
 	}
@@ -350,7 +474,8 @@ var _ = Describe("root command", func() {
 	})
 
 	DescribeTable("HTTPS management clients share Bearer authorization", func(token, expected string) {
-		GinkgoT().Setenv("BROLLY_API_TOKEN", token)
+		GinkgoT().Setenv("BROLLY_API_TOKEN", "MOCK_IGNORED_TOKEN")
+		ctx := context.WithValue(GinkgoT().Context(), managementSessionKey{}, &managementSession{token: token})
 		requests := make(chan *http.Request, 2)
 		ts := testHTTPAPIServer(func(w http.ResponseWriter, r *http.Request) {
 			defer GinkgoRecover()
@@ -358,13 +483,13 @@ var _ = Describe("root command", func() {
 			writeTestJSON(w, api.ApiBlockingStatus{Enabled: true})
 		})
 		DeferCleanup(ts.Close)
-		client, err := newAPIClient()
+		client, err := newAPIClient(&cobra.Command{})
 		Expect(err).Should(Succeed())
-		response, err := client.BlockingStatusWithResponse(GinkgoT().Context())
+		response, err := client.BlockingStatusWithResponse(ctx)
 		Expect(err).Should(Succeed())
 		Expect(response.StatusCode()).Should(Equal(http.StatusOK))
 		var summary statsSummary
-		Expect(getJSON(GinkgoT().Context(), "/api/stats/summary", nil, &summary)).Should(Succeed())
+		Expect(client.getJSON(ctx, "/api/stats/summary", nil, &summary)).Should(Succeed())
 		for range 2 {
 			request := <-requests
 			Expect(request.TLS).ShouldNot(BeNil())
@@ -381,12 +506,12 @@ var _ = Describe("root command", func() {
 		transport := &http.Transport{}
 		DeferCleanup(transport.CloseIdleConnections)
 		http.DefaultTransport = transport
-		client, err := newAPIClient()
+		client, err := newAPIClient(&cobra.Command{})
 		Expect(err).Should(Succeed())
 		_, err = client.BlockingStatusWithResponse(GinkgoT().Context())
 		Expect(err).Should(MatchError(ContainSubstring("certificate signed by unknown authority")))
 		var summary statsSummary
-		Expect(getJSON(GinkgoT().Context(), "/api/stats/summary", nil, &summary)).Should(
+		Expect(client.getJSON(GinkgoT().Context(), "/api/stats/summary", nil, &summary)).Should(
 			MatchError(ContainSubstring("certificate signed by unknown authority")))
 	})
 
@@ -397,7 +522,7 @@ var _ = Describe("root command", func() {
 				status:     "200 OK",
 			}
 
-			err := printOkOrError(resp, "")
+			err := printOkOrError(resp)
 			Expect(err).ShouldNot(HaveOccurred())
 		})
 
@@ -407,10 +532,10 @@ var _ = Describe("root command", func() {
 				status:     "400 Bad Request",
 			}
 
-			err := printOkOrError(resp, "Error message")
+			err := printOkOrError(resp)
 			Expect(err).Should(HaveOccurred())
 			Expect(err.Error()).Should(ContainSubstring("400 Bad Request"))
-			Expect(err.Error()).Should(ContainSubstring("Error message"))
+			Expect(err.Error()).Should(Equal("response NOK, 400 Bad Request"))
 		})
 	})
 

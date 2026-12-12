@@ -21,6 +21,9 @@ import (
 
 const authFilePermissions = 0o600
 
+// MaxUsernameBytes bounds administrator usernames.
+const MaxUsernameBytes = 64
+
 // Auth configures the single administrator; both credential fields empty disables authentication.
 type Auth struct {
 	// Administrator username, set with brolly auth --username.
@@ -95,11 +98,10 @@ func (cfg *Config) ValidateAdminListeners(logger *slog.Logger) error {
 
 // ValidateUsername rejects empty, oversized, or ambiguous administrator names.
 func ValidateUsername(username string) error {
-	const maxUsernameBytes = 64
 	if !utf8.ValidString(username) {
 		return errors.New("username must be valid UTF-8")
 	}
-	if username == "" || len(username) > maxUsernameBytes || strings.TrimSpace(username) != username {
+	if username == "" || len(username) > MaxUsernameBytes || strings.TrimSpace(username) != username {
 		return errors.New("username must contain between 1 and 64 bytes without surrounding whitespace")
 	}
 	if strings.ContainsFunc(username, unicode.IsControl) {

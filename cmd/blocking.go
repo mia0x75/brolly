@@ -15,7 +15,7 @@ func newBlockingCommand() *cobra.Command {
 		Use:               "blocking",
 		Aliases:           []string{"block"},
 		Short:             "Control status of blocking resolver",
-		PersistentPreRunE: initConfigPreRun,
+		PersistentPreRunE: initManagementPreRun,
 	}
 	c.AddCommand(&cobra.Command{
 		Use:     "enable",
@@ -43,11 +43,13 @@ func newBlockingCommand() *cobra.Command {
 		RunE:  statusBlocking,
 	})
 
+	configureManagementCommand(c)
+
 	return c
 }
 
 func enableBlocking(cmd *cobra.Command, _ []string) error {
-	client, err := newAPIClient()
+	client, err := newAPIClient(cmd)
 	if err != nil {
 		return err
 	}
@@ -57,7 +59,7 @@ func enableBlocking(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("can't execute %w", err)
 	}
 
-	return printOkOrError(resp, string(resp.Body))
+	return printOkOrError(resp)
 }
 
 func disableBlocking(cmd *cobra.Command, _ []string) error {
@@ -67,7 +69,7 @@ func disableBlocking(cmd *cobra.Command, _ []string) error {
 	durationString := duration.String()
 	groupsString := strings.Join(groups, ",")
 
-	client, err := newAPIClient()
+	client, err := newAPIClient(cmd)
 	if err != nil {
 		return err
 	}
@@ -80,11 +82,11 @@ func disableBlocking(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("can't execute %w", err)
 	}
 
-	return printOkOrError(resp, string(resp.Body))
+	return printOkOrError(resp)
 }
 
 func statusBlocking(cmd *cobra.Command, _ []string) error {
-	client, err := newAPIClient()
+	client, err := newAPIClient(cmd)
 	if err != nil {
 		return err
 	}

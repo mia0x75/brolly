@@ -118,7 +118,7 @@ progress in the error message.
 
     ```sh
     curl -X POST https://<brolly-host>:<admin-port>/api/cache/flush \
-      -H "Authorization: Bearer $BROLLY_API_TOKEN"
+      -H "Authorization: Bearer <token>"
     ```
 
     Returns HTTP `200` on success. Useful after editing `customDNS`
@@ -160,11 +160,21 @@ progress in the error message.
 
 ## CLI
 
-Brolly's management CLI uses the HTTPS REST API and takes its Bearer token from
-`BROLLY_API_TOKEN`. Set it to the `token` returned by `POST /api/login`.
-The CLI verifies the management certificate; there is no insecure TLS flag.
-Use `--apiHost` and `--apiPort` to select the management host and `ports.admin`
-port, not a DoH listener.
+Brolly's management CLI connects only to `localhost` or a loopback IP address.
+It rejects remote management hosts from the configuration or `--apiHost` before
+sending a request. With authentication enabled, the CLI uses the configured
+administrator username and prompts once for a hidden password. It sends the
+credentials to `POST /api/login` and keeps the returned Bearer token only for
+that command. Commands without authentication continue to make anonymous
+requests. For non-interactive use, pass `--password-stdin` to a management
+command and provide one password line on stdin.
+
+The CLI verifies the management certificate by default. `--insecure` skips
+certificate verification for the login and management API requests in that
+invocation, including all requests made by `stats`; it does not allow remote
+management hosts. Use it only for a trusted local debugging endpoint. Use
+`--apiHost` and `--apiPort` to select a local management listener, not a DoH
+listener.
 
 To run the CLI, please ensure, that brolly DNS server is running, then execute `brolly help` for help or
 
@@ -174,6 +184,8 @@ To run the CLI, please ensure, that brolly DNS server is running, then execute `
   ...)
 - `./brolly blocking disable --groups ads,othergroup` to disable blocking only for special groups
 - `./brolly blocking status` to print current status of blocking
+- `./brolly --insecure blocking status` to skip management certificate verification
+- `./brolly -c config.yml blocking status --password-stdin` to read one password line from stdin
 - `./brolly query <domain>` execute DNS query (A) (simple replacement for dig, useful for debug purposes)
 - `./brolly query <domain> --type <queryType>` execute DNS query with passed query type (A, AAAA, MX, ...)
 - `./brolly lists refresh` reloads the complete `blocking` section and its allow/denylists from the server's original configuration file or directory, without reloading other sections
@@ -181,9 +193,3 @@ To run the CLI, please ensure, that brolly DNS server is running, then execute `
 - `./brolly validate [--config /path/to/config.yaml]` validates configuration file
 - `./brolly auth --username admin` sets or resets credentials locally, without a running server
 - `./brolly version` prints only Version, Build time and Architecture
-
-!!! tip 
-
-    Pass the token into a running container with
-    `docker exec -e BROLLY_API_TOKEN brolly ./brolly blocking status`.
-    Its configured management host must also match a trusted certificate.

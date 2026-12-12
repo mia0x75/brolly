@@ -89,12 +89,15 @@ var _ = Describe("Blocking command", func() {
 			BeforeEach(func() {
 				mockFn = func(w http.ResponseWriter, _ *http.Request) {
 					w.WriteHeader(http.StatusInternalServerError)
+					_, err := w.Write([]byte("MOCK_TOKEN"))
+					Expect(err).Should(Succeed())
 				}
 			})
 			It("should end with error", func() {
 				err := query(withContext(NewQueryCommand()), []string{"google.de"})
 				Expect(err).Should(HaveOccurred())
 				Expect(err.Error()).Should(ContainSubstring("500 Internal Server Error"))
+				Expect(err.Error()).ShouldNot(ContainSubstring("MOCK_TOKEN"))
 			})
 		})
 		When("Type is wrong", func() {
