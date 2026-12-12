@@ -123,6 +123,11 @@ func TestManagementSessionDoesNotEscapeCommand(t *testing.T) {
 
 			return
 		}
+		if r.URL.Path == "/api/logout" {
+			w.WriteHeader(http.StatusNoContent)
+
+			return
+		}
 		_, _ = io.WriteString(w, `{"enabled":true}`)
 	}))
 	defer server.Close()
@@ -229,6 +234,11 @@ func TestManagementTokenRejectedWithoutRetry(t *testing.T) {
 
 			return
 		}
+		if r.URL.Path == "/api/logout" {
+			w.WriteHeader(http.StatusUnauthorized)
+
+			return
+		}
 		business.Add(1)
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = io.WriteString(w, "MOCK_TOKEN")
@@ -289,6 +299,11 @@ func TestManagementLoginTLS(t *testing.T) {
 
 					return
 				}
+				if r.URL.Path == "/api/logout" {
+					w.WriteHeader(http.StatusNoContent)
+
+					return
+				}
 				business.Add(1)
 				_, _ = io.WriteString(w, `{"enabled":true}`)
 			}))
@@ -343,6 +358,11 @@ func TestManagementCommandsBypassProxy(t *testing.T) {
 
 			return
 		}
+		if r.URL.Path == "/api/logout" {
+			w.WriteHeader(http.StatusNoContent)
+
+			return
+		}
 		_, _ = io.WriteString(w, `{"enabled":true}`)
 	}))
 	defer server.Close()
@@ -356,7 +376,7 @@ func TestManagementCommandsBypassProxy(t *testing.T) {
 	cmd := loginTestCommand(t, server, loginTestConfig(t, true), "MOCK_PASSWORD\n", "blocking", "status", "--password-stdin")
 	require.NoError(t, cmd.Execute())
 	assert.Zero(t, proxyRequests.Load())
-	assert.EqualValues(t, 2, apiRequests.Load())
+	assert.EqualValues(t, 3, apiRequests.Load())
 }
 
 func TestPromptLoginPassword(t *testing.T) {
@@ -538,8 +558,13 @@ func TestManagementLogin(t *testing.T) {
 
 					return
 				}
-				business.Add(1)
 				assert.Equal(t, "Bearer MOCK_LOGIN_TOKEN", r.Header.Get("Authorization"))
+				if r.URL.Path == "/api/logout" {
+					w.WriteHeader(http.StatusNoContent)
+
+					return
+				}
+				business.Add(1)
 				switch r.URL.Path {
 				case "/api/blocking/status":
 					_, _ = io.WriteString(w, `{"enabled":true}`)

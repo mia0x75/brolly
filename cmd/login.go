@@ -32,7 +32,10 @@ const (
 
 type managementSessionKey struct{}
 
-type managementSession struct{ token string }
+type managementSession struct {
+	client *managementClient
+	token  string
+}
 
 func configureManagementCommand(cmd *cobra.Command) {
 	cmd.PersistentFlags().Bool("password-stdin", false, "read one login password line from stdin instead of prompting")
@@ -44,7 +47,7 @@ func wrapManagementRun(cmd *cobra.Command) {
 		cmd.RunE = func(cmd *cobra.Command, args []string) error {
 			defer func() {
 				if session, ok := cmd.Context().Value(managementSessionKey{}).(*managementSession); ok {
-					session.token = ""
+					session.logout(cmd.Context(), cmd.ErrOrStderr())
 				}
 			}()
 
@@ -53,6 +56,18 @@ func wrapManagementRun(cmd *cobra.Command) {
 	}
 	for _, child := range cmd.Commands() {
 		wrapManagementRun(child)
+	}
+}
+
+func (s *managementSession) logout(ctx context.Context, output io.Writer) {
+	defer func() { s.token = "" }()
+	if s.token == "" || s.client == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), apiRequestTimeout)
+	defer cancel()
+	if err := s.client.logout(ctx); err != nil {
+		fmt.Fprintln(output, "could not revoke management session:", err)
 	}
 }
 
@@ -86,6 +101,7 @@ func initManagementPreRun(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	session.token, err = client.login(cmd.Context(), cfg.Auth.Username, password)
+	session.client = client
 
 	return err
 }
@@ -226,6 +242,26 @@ func (c *managementClient) login(ctx context.Context, username string, password 
 	}
 
 	return result.Token, nil
+}
+
+func (c *managementClient) logout(ctx context.Context) error {
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/logout", nil)
+	if err != nil {
+		return fmt.Errorf("can't create logout request: %w", err)
+	}
+	if err := authorizeAPIRequest(ctx, request); err != nil {
+		return err
+	}
+	response, err := c.httpClient.Do(request)
+	if err != nil {
+		return fmt.Errorf("can't log out: %w", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("logout failed: HTTP %d", response.StatusCode)
+	}
+
+	return nil
 }
 
 func appendJSONString(dst, value []byte) []byte {
