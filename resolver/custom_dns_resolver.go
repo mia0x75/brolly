@@ -118,6 +118,9 @@ func reverseIndex(records config.CustomDNSMapping) map[string][]string {
 			}
 		}
 	}
+	for _, names := range reverse {
+		slices.Sort(names)
+	}
 
 	return reverse
 }
