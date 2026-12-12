@@ -215,7 +215,7 @@ func TestListRefreshRejectsSourcesWithoutValidEntries(t *testing.T) {
 				require.Error(t, err)
 				require.NotEmpty(t, cache.Match("old.example", []string{"ads"}))
 				require.Equal(t, "old.example\n", string(body))
-				require.Equal(t, "old", downloader.conditionalHeader(server.URL).Get("If-None-Match"))
+				require.Equal(t, "old", cacheTestConditionalHeader(t, downloader, server.URL).Get("If-None-Match"))
 			} else {
 				require.NoError(t, err)
 				require.Empty(t, cache.Match("old.example", []string{"ads"}))

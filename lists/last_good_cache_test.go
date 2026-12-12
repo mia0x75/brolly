@@ -42,7 +42,7 @@ func TestFailedRefreshKeepsLastGoodDiskCopy(t *testing.T) {
 	body, err := os.ReadFile(cacheFilePath(cfg.Downloads.CachePath, source.URL))
 	require.NoError(t, err)
 	require.Equal(t, "old.example\n", string(body))
-	require.Equal(t, "good", downloader.conditionalHeader(source.URL).Get("If-None-Match"))
+	require.Equal(t, "good", cacheTestConditionalHeader(t, downloader, source.URL).Get("If-None-Match"))
 	files, err := os.ReadDir(cfg.Downloads.CachePath)
 	require.NoError(t, err)
 	require.Len(t, files, 1)

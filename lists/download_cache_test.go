@@ -174,7 +174,7 @@ func TestOversizedRefreshPreservesAcceptedRulesAndCache(t *testing.T) {
 	body, err := os.ReadFile(cacheFilePath(cfg.Downloads.CachePath, server.URL))
 	require.NoError(t, err)
 	require.Equal(t, "accepted.example\n", string(body))
-	require.Equal(t, "accepted", dl.conditionalHeader(server.URL).Get("If-None-Match"))
+	require.Equal(t, "accepted", cacheTestConditionalHeader(t, dl, server.URL).Get("If-None-Match"))
 	files, err := os.ReadDir(cfg.Downloads.CachePath)
 	require.NoError(t, err)
 	require.Len(t, files, 1)
@@ -210,12 +210,22 @@ func TestDownloadCachePublishesBodyAndValidatorsTogether(t *testing.T) {
 	body, err = os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, "new", string(body))
-	require.Equal(t, "new-tag", cache.conditionalHeader(link).Get("If-None-Match"))
+	require.Equal(t, "new-tag", cacheTestConditionalHeader(t, cache, link).Get("If-None-Match"))
 	reader, err = cache.serveAndStore(link, &downloadResponse{body: io.NopCloser(strings.NewReader("without validators")), header: http.Header{}})
 	require.NoError(t, err)
 	require.NoError(t, CommitSource(reader))
 	require.NoError(t, reader.Close())
-	require.Empty(t, cache.conditionalHeader(link))
+	require.Empty(t, cacheTestConditionalHeader(t, cache, link))
+}
+
+func cacheTestConditionalHeader(t *testing.T, downloader *cachingDownloader, link string) http.Header {
+	t.Helper()
+	header, cached := downloader.conditionalHeader(link)
+	if cached != nil {
+		require.NoError(t, cached.Close())
+	}
+
+	return header
 }
 
 func TestDownloadCacheDoesNotPublishAfterReadError(t *testing.T) {

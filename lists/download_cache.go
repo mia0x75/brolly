@@ -30,6 +30,7 @@ func openCached(dir, link string) (io.ReadCloser, error) {
 
 // cacheValidators holds the HTTP validators last seen for a source URL.
 type cacheValidators struct {
+	file         os.FileInfo
 	etag         string
 	lastModified string
 }
@@ -52,13 +53,24 @@ func newCachingDownloader(inner *httpDownloader, dir string) *cachingDownloader 
 	}
 }
 
-func (c *cachingDownloader) conditionalHeader(link string) http.Header {
+func (c *cachingDownloader) conditionalHeader(link string) (http.Header, *os.File) {
 	c.mu.Lock()
 	v, ok := c.validators[link]
 	c.mu.Unlock()
 
 	if !ok {
-		return nil
+		return nil, nil
+	}
+	cached, err := os.Open(cacheFilePath(c.dir, link))
+	if err != nil {
+		return nil, nil
+	}
+	info, err := cached.Stat()
+	if err != nil || v.file == nil || !os.SameFile(v.file, info) ||
+		v.file.Size() != info.Size() || !v.file.ModTime().Equal(info.ModTime()) {
+		_ = cached.Close()
+
+		return nil, nil
 	}
 
 	// Entries are stored only when at least one validator is non-empty,
@@ -72,11 +84,17 @@ func (c *cachingDownloader) conditionalHeader(link string) http.Header {
 		h.Set("If-Modified-Since", v.lastModified)
 	}
 
-	return h
+	return h, cached
 }
 
 func (c *cachingDownloader) DownloadFile(ctx context.Context, link string) (io.ReadCloser, error) {
-	resp, err := c.inner.download(ctx, link, c.conditionalHeader(link))
+	header, cached := c.conditionalHeader(link)
+	defer func() {
+		if cached != nil {
+			_ = cached.Close()
+		}
+	}()
+	resp, err := c.inner.download(ctx, link, header)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, err
@@ -105,15 +123,16 @@ func (c *cachingDownloader) DownloadFile(ctx context.Context, link string) (io.R
 	}
 
 	if resp.statusCode == http.StatusNotModified {
-		cached, openErr := openCached(c.dir, link)
-		if openErr == nil {
+		if cached != nil {
 			logger().LogAttrs(ctx, slog.LevelDebug, "source not modified, using cached copy",
 				slog.String("link", util.RedactURL(link)))
+			body := cached
+			cached = nil
 
-			return cached, nil
+			return body, nil
 		}
 
-		// Validators say unchanged but the cache file is gone: force a full download.
+		// No verified body is available for this 304, so retry without validators.
 		resp, err = c.inner.download(ctx, link, nil)
 		if err != nil {
 			return nil, err
@@ -163,6 +182,7 @@ func (c *cachingDownloader) serveAndStore(link string, resp *downloadResponse) (
 		// No fsync: the cache is regenerable disposable state. A torn write after a
 		// crash is tolerated by the parser and corrected by the next refresh, so the
 		// durability cost of fsync-per-download is not worth it.
+		info, statErr := tmp.Stat()
 		_ = tmp.Close()
 
 		c.mu.Lock()
@@ -175,10 +195,10 @@ func (c *cachingDownloader) serveAndStore(link string, resp *downloadResponse) (
 			return
 		}
 
-		if etag == "" && lastModified == "" {
+		if statErr != nil || (etag == "" && lastModified == "") {
 			delete(c.validators, link)
 		} else {
-			c.validators[link] = cacheValidators{etag: etag, lastModified: lastModified}
+			c.validators[link] = cacheValidators{file: info, etag: etag, lastModified: lastModified}
 		}
 	}
 
