@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"testing"
 	"uuid"
 
 	"github.com/mia0x75/brolly/cache/stringcache"
@@ -24,6 +25,53 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+type panicFirstGroupCache struct {
+	stringcache.GroupedStringCache
+
+	failedGroup string
+}
+
+func (c *panicFirstGroupCache) Refresh(group string) stringcache.GroupFactory {
+	if c.failedGroup == "" {
+		c.failedGroup = group
+		panic("group panic")
+	}
+
+	return c.GroupedStringCache.Refresh(group)
+}
+
+func TestGroupPanicIsolation(t *testing.T) {
+	for _, operation := range []string{"refresh", "seed"} {
+		t.Run(operation, func(t *testing.T) {
+			cache := &panicFirstGroupCache{GroupedStringCache: stringcache.NewInMemoryGroupedStringCache()}
+			b := &ListCache{
+				groupedCache: cache,
+				refreshSem:   make(chan struct{}, 1),
+				groupSources: map[string][]config.BytesSource{
+					"a": {config.TextBytesSource("a.example")},
+					"b": {config.TextBytesSource("b.example")},
+				},
+			}
+			b.cfg.Downloads.CachePath = t.TempDir()
+			defer func() {
+				if panicValue := recover(); panicValue != "group panic" {
+					t.Fatalf("unexpected panic: %v", panicValue)
+				}
+				for group := range b.groupSources {
+					if group != cache.failedGroup && cache.ElementCount(group) != 1 {
+						t.Errorf("healthy group %s was not published", group)
+					}
+				}
+			}()
+			if operation == "seed" {
+				b.seedFromDisk(t.Context())
+			} else {
+				_ = b.Refresh(t.Context())
+			}
+		})
+	}
+}
 
 var _ = Describe("ListCache", func() {
 	var (

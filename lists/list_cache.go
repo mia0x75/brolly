@@ -10,10 +10,7 @@ import (
 	"net"
 	"os"
 	"sync"
-	"sync/atomic"
 
-	"github.com/ThinkChaos/parcour"
-	"github.com/ThinkChaos/parcour/jobgroup"
 	"github.com/mia0x75/brolly/cache/stringcache"
 	"github.com/mia0x75/brolly/config"
 	"github.com/mia0x75/brolly/evt"
@@ -22,8 +19,7 @@ import (
 )
 
 const (
-	groupProducersBufferCap = 1000
-	regexWarningThreshold   = 500
+	regexWarningThreshold = 500
 
 	logFieldGroup      = "group"
 	logFieldTotalCount = "total_count"
@@ -229,53 +225,37 @@ func (b *ListCache) refresh(ctx context.Context) error {
 		return ctx.Err()
 	}
 
-	unlimitedGrp, _ := jobgroup.WithContext(ctx)
-	defer unlimitedGrp.Close()
-
-	producersGrp := jobgroup.WithMaxConcurrency(unlimitedGrp, b.cfg.Concurrency)
-	defer producersGrp.Close()
-
-	// Groups are loaded concurrently, up to the configured group concurrency.
-	// Producers and consumers remain outside this limit to avoid stalls.
-	groupsGrp := jobgroup.WithMaxConcurrency(unlimitedGrp, b.groupConcurrency(len(b.groupSources)))
-	defer groupsGrp.Close()
-
-	for group, sources := range b.groupSources {
-		groupsGrp.Go(func(ctx context.Context) error {
-			err := b.createCacheForGroup(producersGrp, unlimitedGrp, group, sources)
-			if err != nil {
-				count := b.groupedCache.ElementCount(group)
-
-				logger := logger().With(slog.Any(logFieldGroup, group), slog.Any(logFieldTotalCount, count))
-
-				if count == 0 {
-					logger.WarnContext(ctx, "Populating of group cache failed, cache will be empty until refresh succeeds")
-				} else {
-					logger.WarnContext(ctx, "Populating of group cache failed, using existing cache, if any")
-				}
-
-				return fmt.Errorf("failed to create cache for group %s: %w", group, err)
-			}
-
+	loader := NewSourceLoader(b.cfg.Concurrency)
+	err := forEachListGroup(ctx, b.groupSources, b.groupConcurrency(len(b.groupSources)), func(ctx context.Context,
+		group string, sources []config.BytesSource,
+	) error {
+		err := b.createCacheForGroup(ctx, loader, group, sources)
+		if err != nil {
 			count := b.groupedCache.ElementCount(group)
 
-			if b.onChange != nil {
-				b.onChange(b.listType, group, count)
+			logger := logger().With(slog.Any(logFieldGroup, group), slog.Any(logFieldTotalCount, count))
+
+			if count == 0 {
+				logger.WarnContext(ctx, "Populating of group cache failed, cache will be empty until refresh succeeds")
+			} else {
+				logger.WarnContext(ctx, "Populating of group cache failed, using existing cache, if any")
 			}
 
-			logger().LogAttrs(
-				ctx,
-				slog.LevelInfo,
-				"group import finished",
-				slog.Any(logFieldGroup, group),
-				slog.Any(logFieldTotalCount, count),
-			)
+			return fmt.Errorf("failed to create cache for group %s: %w", group, err)
+		}
 
-			return nil
-		})
-	}
+		count := b.groupedCache.ElementCount(group)
 
-	if err := groupsGrp.Wait(); err != nil {
+		if b.onChange != nil {
+			b.onChange(b.listType, group, count)
+		}
+
+		logger().LogAttrs(ctx, slog.LevelInfo, "group import finished",
+			slog.Any(logFieldGroup, group), slog.Any(logFieldTotalCount, count))
+
+		return nil
+	})
+	if err != nil {
 		return fmt.Errorf("failed to refresh %s list cache: %w", b.listType, err)
 	}
 
@@ -287,8 +267,7 @@ func (b *ListCache) refresh(ctx context.Context) error {
 //
 // A configured value is used as-is. The default (0) selects a value
 // automatically: one group per source-concurrency slot, capped by the number of
-// groups. The result is never 0, which the job group would interpret as "no
-// limit".
+// groups. The result is never 0, which would mean no concurrency limit.
 func (b *ListCache) groupConcurrency(groupCount int) uint {
 	if b.cfg.GroupConcurrency > 0 {
 		return b.cfg.GroupConcurrency
@@ -304,44 +283,32 @@ func (b *ListCache) groupConcurrency(groupCount int) uint {
 }
 
 func (b *ListCache) createCacheForGroup(
-	producersGrp, consumersGrp jobgroup.JobGroup, group string, sources []config.BytesSource,
+	ctx context.Context, loader *SourceLoader, group string, sources []config.BytesSource,
 ) error {
 	groupFactory := b.groupedCache.Refresh(group)
+	var hasEntries bool
+	read := func(i int, source config.BytesSource, entries chan<- string) error {
+		locInfo := fmt.Sprintf("item #%d of group %s", i, group)
 
-	producers := parcour.NewProducersWithBuffer[string](producersGrp, consumersGrp, groupProducersBufferCap)
-	defer producers.Close()
-
-	for i, source := range sources {
-		producers.GoProduce(func(ctx context.Context, hostsChan chan<- string) error {
-			locInfo := fmt.Sprintf("item #%d of group %s", i, group)
-
-			opener, err := NewSourceOpener(locInfo, source, b.downloader)
-			if err != nil {
-				return fmt.Errorf("failed to create source opener for %s: %w", locInfo, err)
-			}
-
-			return b.parseFile(ctx, opener, hostsChan)
-		})
-	}
-
-	var hasEntries atomic.Bool
-
-	producers.GoConsume(func(ctx context.Context, ch <-chan string) error {
-		for host := range ch {
-			if groupFactory.AddEntry(host) {
-				hasEntries.Store(true)
-			} else {
-				logger().LogAttrs(ctx, slog.LevelWarn, "no list cache was able to use host", slog.Any("host", host))
-			}
+		opener, err := NewSourceOpener(locInfo, source, b.downloader)
+		if err != nil {
+			return fmt.Errorf("failed to create source opener for %s: %w", locInfo, err)
 		}
 
-		return nil
+		return b.parseFile(ctx, opener, entries)
+	}
+	err := LoadSources(ctx, sources, loader, read, func(host string) {
+		if groupFactory.AddEntry(host) {
+			hasEntries = true
+		} else {
+			logger().LogAttrs(ctx, slog.LevelWarn, "no list cache was able to use host", slog.Any("host", host))
+		}
 	})
-
-	err := producers.Wait()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
 	_, loaded := b.loadedGroups.Load(group)
-	if err != nil && (errors.Is(err, errSourceRead) || b.prepared || loaded || !hasEntries.Load()) {
-		// A partial initial load is better than no cache; refreshes must retain every old source.
+	if errors.Is(err, errSourceRead) || (err != nil && (b.prepared || loaded || !hasEntries)) {
 		return fmt.Errorf("failed to load sources for group %s: %w", group, err)
 	}
 
@@ -368,42 +335,23 @@ func (b *ListCache) seedFromDisk(ctx context.Context) {
 		return
 	}
 
-	unlimitedGrp, _ := jobgroup.WithContext(ctx)
-	defer unlimitedGrp.Close()
-
-	producersGrp := jobgroup.WithMaxConcurrency(unlimitedGrp, b.cfg.Concurrency)
-	defer producersGrp.Close()
-
-	groupsGrp := jobgroup.WithMaxConcurrency(unlimitedGrp, b.groupConcurrency(len(localSources)))
-	defer groupsGrp.Close()
-
-	for group, sources := range localSources {
-		groupsGrp.Go(func(ctx context.Context) error {
-			if err := b.createCacheForGroup(producersGrp, unlimitedGrp, group, sources); err != nil {
-				logger().LogAttrs(
-					ctx,
-					slog.LevelDebug,
-					"disk seed: skipping group with no usable local data",
-					slog.Any("error", err),
-					slog.Any(logFieldGroup, group),
-				)
-
-				return nil // best-effort: never fail startup on a seed error
-			}
-
-			logger().LogAttrs(
-				ctx,
-				slog.LevelDebug,
-				"seeded group cache from disk",
-				slog.Any(logFieldGroup, group),
-				slog.Any(logFieldTotalCount, b.groupedCache.ElementCount(group)),
-			)
+	loader := NewSourceLoader(b.cfg.Concurrency)
+	_ = forEachListGroup(ctx, localSources, b.groupConcurrency(len(localSources)), func(ctx context.Context,
+		group string, sources []config.BytesSource,
+	) error {
+		if err := b.createCacheForGroup(ctx, loader, group, sources); err != nil {
+			logger().LogAttrs(ctx, slog.LevelDebug, "disk seed: skipping group with no usable local data",
+				slog.Any("error", err), slog.Any(logFieldGroup, group))
 
 			return nil
-		})
-	}
+		}
 
-	_ = groupsGrp.Wait()
+		logger().LogAttrs(ctx, slog.LevelDebug, "seeded group cache from disk",
+			slog.Any(logFieldGroup, group),
+			slog.Any(logFieldTotalCount, b.groupedCache.ElementCount(group)))
+
+		return nil
+	})
 }
 
 // localSeedSources maps each group's configured sources to the ones loadable without

@@ -79,7 +79,7 @@ func TestListParseCancellationWithFullBuffer(t *testing.T) {
 			Type: config.BytesSourceTypeHttp, From: "https://lists.example/denylist",
 		}, downloader)
 		require.NoError(t, err)
-		entries := make(chan string, groupProducersBufferCap)
+		entries := make(chan string, sourceEntriesBufferCap)
 		for range cap(entries) {
 			entries <- "buffered.example"
 		}

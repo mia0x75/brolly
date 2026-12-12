@@ -26,6 +26,8 @@ import (
 
 type hostsRefreshDownloader func(context.Context, string) (io.ReadCloser, error)
 
+const hostsSourceBufferCap = 1000
+
 func (d hostsRefreshDownloader) DownloadFile(ctx context.Context, source string) (io.ReadCloser, error) {
 	return d(ctx, source)
 }
@@ -68,7 +70,7 @@ func TestHostsParseCancellationWithFullBuffer(t *testing.T) {
 			Type: config.BytesSourceTypeHttp, From: "https://lists.example/hosts",
 		}, downloader)
 		require.NoError(t, err)
-		entries := make(chan *HostsFileEntry, producersBuffCap)
+		entries := make(chan *HostsFileEntry, hostsSourceBufferCap)
 		for range cap(entries) {
 			entries <- &HostsFileEntry{}
 		}
