@@ -103,19 +103,15 @@ func revertRewritesInResponse(response *dns.Msg, originalNames map[string]string
 		return
 	}
 
-	n := max(len(response.Question), len(response.Answer))
-	for i := range n {
-		if i < len(response.Question) {
-			original, ok := originalNames[dns.CanonicalName(response.Question[i].Name)]
-			if ok {
-				response.Question[i].Name = original
-			}
+	for i := range response.Question {
+		if original, ok := originalNames[dns.CanonicalName(response.Question[i].Name)]; ok {
+			response.Question[i].Name = original
 		}
-
-		if i < len(response.Answer) {
-			original, ok := originalNames[dns.CanonicalName(response.Answer[i].Header().Name)]
-			if ok {
-				response.Answer[i].Header().Name = original
+	}
+	for _, section := range [][]dns.RR{response.Answer, response.Ns, response.Extra} {
+		for _, rr := range section {
+			if original, ok := originalNames[dns.CanonicalName(rr.Header().Name)]; ok {
+				rr.Header().Name = original
 			}
 		}
 	}
