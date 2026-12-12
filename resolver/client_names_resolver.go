@@ -183,19 +183,17 @@ type clientNamesResult struct {
 	interrupted bool
 }
 
-func extractClientNamesFromAnswer(answer []dns.RR, fallbackIP net.IP) (clientNames []string) {
+func extractClientNamesFromAnswer(answer []dns.RR) (clientNames []string, ttl time.Duration) {
+	ttl = time.Hour
 	for _, answer := range answer {
+		ttl = min(ttl, time.Duration(answer.Header().Ttl)*time.Second)
 		if t, ok := answer.(*dns.PTR); ok {
 			hostName := strings.TrimSuffix(t.Ptr, ".")
 			clientNames = append(clientNames, hostName)
 		}
 	}
 
-	if len(clientNames) == 0 {
-		clientNames = []string{fallbackIP.String()}
-	}
-
-	return clientNames
+	return clientNames, ttl
 }
 
 // Resolve external names only; local sources must be read before the cache on every request.
@@ -229,7 +227,10 @@ func (r *ClientNamesResolver) resolveClientNames(ctx context.Context, ip net.IP)
 		return []string{ip.String()}, 0
 	}
 
-	clientNames := extractClientNamesFromAnswer(resp.Res.Answer, ip)
+	clientNames, ttl := extractClientNamesFromAnswer(resp.Res.Answer)
+	if len(clientNames) == 0 {
+		return []string{ip.String()}, clientNamesNegativeTTL(resp.Res)
+	}
 	result = applySingleNameOrder(clientNames, r.cfg.SingleNameOrder)
 
 	logger.LogAttrs(
@@ -239,7 +240,7 @@ func (r *ClientNamesResolver) resolveClientNames(ctx context.Context, ip net.IP)
 		slog.Any("client_names", strings.Join(result, "; ")),
 	)
 
-	return result, time.Hour
+	return result, ttl
 }
 
 func clientNamesNegativeTTL(message *dns.Msg) time.Duration {

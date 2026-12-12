@@ -33,7 +33,7 @@ func TestClientNamesCoalesceColdLookups(t *testing.T) {
 			calls.Add(1)
 			<-release
 			msg := new(dns.Msg).SetReply(req.Req)
-			msg.Answer = []dns.RR{&dns.PTR{Ptr: "client.example."}}
+			msg.Answer = []dns.RR{&dns.PTR{Hdr: dns.RR_Header{Ttl: 60}, Ptr: "client.example."}}
 
 			return &Response{Res: msg}, nil
 		}}
@@ -83,7 +83,7 @@ func TestClientNamesRecoverPolicyAfterFailedLookup(t *testing.T) {
 						return &Response{Res: msg}, nil
 					}
 				}
-				msg.Answer = []dns.RR{&dns.PTR{Ptr: "restricted-client."}}
+				msg.Answer = []dns.RR{&dns.PTR{Hdr: dns.RR_Header{Ttl: 60}, Ptr: "restricted-client."}}
 
 				return &Response{Res: msg}, nil
 			}}
@@ -142,7 +142,7 @@ func TestClientNamesConcurrentCancellation(t *testing.T) {
 						return nil, ctx.Err()
 					case <-release:
 						msg := new(dns.Msg).SetReply(req.Req)
-						msg.Answer = []dns.RR{&dns.PTR{Ptr: "client.example."}}
+						msg.Answer = []dns.RR{&dns.PTR{Hdr: dns.RR_Header{Ttl: 60}, Ptr: "client.example."}}
 
 						return &Response{Res: msg}, nil
 					}
@@ -199,7 +199,7 @@ func TestClientNamesLocalOverridesExternalCache(t *testing.T) {
 					calls++
 					msg := new(dns.Msg).SetReply(req.Req)
 					if kind == "positive" {
-						msg.Answer = []dns.RR{&dns.PTR{Ptr: "external.example."}}
+						msg.Answer = []dns.RR{&dns.PTR{Hdr: dns.RR_Header{Ttl: 60}, Ptr: "external.example."}}
 					} else {
 						msg.Rcode = dns.RcodeNameError
 						msg.Ns = []dns.RR{&dns.SOA{Hdr: dns.RR_Header{Ttl: 60}, Minttl: 60}}
