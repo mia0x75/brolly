@@ -77,11 +77,12 @@ func TestBlockingClientIdentifierWhitespace(t *testing.T) {
 	}
 }
 
-func TestBlockingResponseAddressHints(t *testing.T) {
+func TestBlockingResponseTargetsAndAddressHints(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		record  string
 		allowed string
+		reason  string
 		blocked bool
 	}{
 		{name: "A", record: "A 192.0.2.123", blocked: true},
@@ -93,10 +94,20 @@ func TestBlockingResponseAddressHints(t *testing.T) {
 		{name: "allowed hint", record: "HTTPS 1 . ipv4hint=192.0.2.123", allowed: "192.0.2.123"},
 		{name: "allowed hint does not hide denied hint", record: "HTTPS 1 . ipv4hint=192.0.2.123 ipv6hint=2001:db8::123", allowed: "192.0.2.123", blocked: true},
 		{name: "no hints", record: "HTTPS 1 . alpn=h2"},
+		{name: "root alias", record: "SVCB 0 ."},
+		{name: "permitted target", record: "HTTPS 1 target.example."},
+		{name: "HTTPS service target", record: "HTTPS 1 blocked.example. ipv4hint=192.0.2.1", reason: "HTTPS", blocked: true},
+		{name: "HTTPS alias target", record: "HTTPS 0 blocked.example.", reason: "HTTPS", blocked: true},
+		{name: "SVCB service target", record: "SVCB 1 blocked.example. ipv6hint=2001:db8::1", reason: "SVCB", blocked: true},
+		{name: "SVCB alias target", record: "SVCB 0 blocked.example.", reason: "SVCB", blocked: true},
+		{name: "mixed case target", record: "HTTPS 1 BLOCKED.EXAMPLE.", reason: "HTTPS", blocked: true},
+		{name: "allowed target", record: "HTTPS 1 blocked.example. ipv4hint=192.0.2.1", allowed: "blocked.example"},
+		{name: "allowed target does not hide denied hint", record: "HTTPS 1 blocked.example. ipv4hint=192.0.2.123", allowed: "blocked.example", blocked: true},
+		{name: "allowed hint does not hide denied target", record: "SVCB 1 blocked.example. ipv4hint=192.0.2.123", allowed: "192.0.2.123", reason: "SVCB", blocked: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := config.Blocking{
-				Denylists:         map[string][]config.BytesSource{"default": {config.TextBytesSource("192.0.2.123\n2001:db8::123")}},
+				Denylists:         map[string][]config.BytesSource{"default": {config.TextBytesSource("blocked.example\n192.0.2.123\n2001:db8::123")}},
 				Allowlists:        map[string][]config.BytesSource{"default": {config.TextBytesSource(tc.allowed)}},
 				ClientGroupsBlock: map[string][]string{"default": {"default"}},
 				Loading:           config.SourceLoading{Init: config.Init{Strategy: config.InitStrategyFailOnError}, Concurrency: 1},
@@ -116,6 +127,11 @@ func TestBlockingResponseAddressHints(t *testing.T) {
 			require.NoError(t, err)
 			if tc.blocked {
 				require.Equal(t, ResponseTypeBLOCKED, response.RType)
+				reason := tc.reason
+				if reason == "" {
+					reason = "IP"
+				}
+				require.Contains(t, response.Reason, "BLOCKED "+reason+" (")
 			} else {
 				require.Equal(t, ResponseTypeRESOLVED, response.RType)
 			}

@@ -128,6 +128,18 @@ for (const sample of [
     detail: "ads",
   },
   {
+    name: "HTTPS target",
+    reason: "BLOCKED HTTPS (ads: tracker.example.test)",
+    responseType: "BLOCKED",
+    detail: "ads",
+  },
+  {
+    name: "SVCB target",
+    reason: "BLOCKED SVCB (ads: tracker.example.test)",
+    responseType: "BLOCKED",
+    detail: "ads",
+  },
+  {
     name: "empty reason",
     reason: "",
     responseType: "BLOCKED",

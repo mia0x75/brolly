@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"log/slog"
 	"maps"
 	"math"
@@ -495,7 +496,7 @@ func (r *BlockingResolver) handleBlocked(
 	question dns.Question,
 	reason, reasonLabel string,
 	field slog.Attr,
-) (*model.Response, error) {
+) *model.Response {
 	modelResp := model.NewResponseWithReason(request, model.ResponseTypeBLOCKED, reason)
 	modelResp.ReasonLabel = reasonLabel
 	r.blockHandler.handleBlock(question, modelResp.Res)
@@ -504,7 +505,7 @@ func (r *BlockingResolver) handleBlocked(
 		logger.LogAttrs(ctx, slog.LevelDebug, fmt.Sprintf("blocking request '%s'", logReason(reason, reasonLabel)), field)
 	}
 
-	return modelResp, nil
+	return modelResp
 }
 
 // LogConfig implements `config.Configurable`.
@@ -518,7 +519,6 @@ func (r *BlockingResolver) LogConfig(logger *slog.Logger) {
 	log.WithIndent(logger, "  ", r.allowlistMatcher.LogConfig)
 }
 
-//nolint:funlen // multiline, guarded logging keeps allowlist and denylist decisions in their original order
 func (r *BlockingResolver) handleDenylist(ctx context.Context, groupsToCheck []string, allowlistOnly bool,
 	request *model.Request, logger *slog.Logger,
 ) (bool, *model.Response, error) {
@@ -554,32 +554,25 @@ func (r *BlockingResolver) handleDenylist(ctx context.Context, groupsToCheck []s
 		}
 
 		if allowlistOnly {
-			resp, err := r.handleBlocked(
+			return true, r.handleBlocked(
 				ctx,
 				logger,
 				request,
 				question,
 				"BLOCKED (ALLOWLIST ONLY)", "",
 				slog.Any(logFieldDomain, util.Obfuscated(domain)),
-			)
-			if err != nil {
-				err = fmt.Errorf("failed to handle allowlist-only block for %s: %w", domain, err)
-			}
-
-			return true, resp, err
+			), nil
 		}
 
 		if matches := r.matches(groupsToCheck, r.denylistMatcher, domain); len(matches) > 0 {
-			resp, err := r.handleBlocked(
+			return true, r.handleBlocked(
 				ctx,
 				logger,
 				request,
 				question,
 				formatBlockReason(matches, ""), formatBlockReasonLabel(matches, ""),
 				slog.Any(logFieldDomain, util.Obfuscated(domain)),
-			)
-
-			return true, resp, err
+			), nil
 		}
 	}
 
@@ -613,8 +606,7 @@ func (r *BlockingResolver) Resolve(ctx context.Context, request *model.Request) 
 
 	for _, section := range [][]dns.RR{respFromNext.Res.Answer, respFromNext.Res.Ns, respFromNext.Res.Extra} {
 		for _, rr := range section {
-			entries, tName := extractEntriesToCheckFromResponse(rr)
-			for _, entryToCheck := range entries {
+			for entryToCheck, tName := range extractEntriesToCheckFromResponse(rr) {
 				if entryToCheck == "" {
 					continue
 				}
@@ -635,7 +627,7 @@ func (r *BlockingResolver) Resolve(ctx context.Context, request *model.Request) 
 				if matches := r.matches(groupsToCheck, r.denylistMatcher, entryToCheck); len(matches) > 0 {
 					return r.handleBlocked(ctx, logger, request, request.Req.Question[0],
 						formatBlockReason(matches, tName), formatBlockReasonLabel(matches, tName),
-						slog.Any("response_entry", util.Obfuscated(entryToCheck)))
+						slog.Any("response_entry", util.Obfuscated(entryToCheck))), nil
 				}
 			}
 		}
@@ -644,35 +636,48 @@ func (r *BlockingResolver) Resolve(ctx context.Context, request *model.Request) 
 	return respFromNext, err
 }
 
-func extractEntriesToCheckFromResponse(rr dns.RR) (entries []string, tName string) {
-	var values []dns.SVCBKeyValue
-	switch v := rr.(type) {
-	case *dns.A:
-		return []string{v.A.String()}, "IP"
-	case *dns.AAAA:
-		// net.IP.String already emits lower-case hex, so no ToLower is needed.
-		return []string{v.AAAA.String()}, "IP"
-	case *dns.CNAME:
-		return []string{util.ExtractDomainOnly(v.Target)}, "CNAME"
-	case *dns.HTTPS:
-		values = v.Value
-	case *dns.SVCB:
-		values = v.Value
-	}
-	for _, value := range values {
-		var hints []net.IP
-		switch hint := value.(type) {
-		case *dns.SVCBIPv4Hint:
-			hints = hint.Hint
-		case *dns.SVCBIPv6Hint:
-			hints = hint.Hint
-		}
-		for _, ip := range hints {
-			entries = append(entries, ip.String())
-		}
-	}
+func extractEntriesToCheckFromResponse(rr dns.RR) iter.Seq2[string, string] {
+	return func(yield func(string, string) bool) {
+		var binding *dns.SVCB
+		var typeName string
+		switch v := rr.(type) {
+		case *dns.A:
+			yield(v.A.String(), "IP")
 
-	return entries, "IP"
+			return
+		case *dns.AAAA:
+			yield(v.AAAA.String(), "IP")
+
+			return
+		case *dns.CNAME:
+			yield(util.ExtractDomainOnly(v.Target), "CNAME")
+
+			return
+		case *dns.HTTPS:
+			binding, typeName = &v.SVCB, "HTTPS"
+		case *dns.SVCB:
+			binding, typeName = v, "SVCB"
+		default:
+			return
+		}
+		if target := util.ExtractDomainOnly(binding.Target); target != "" && !yield(target, typeName) {
+			return
+		}
+		for _, value := range binding.Value {
+			var hints []net.IP
+			switch hint := value.(type) {
+			case *dns.SVCBIPv4Hint:
+				hints = hint.Hint
+			case *dns.SVCBIPv6Hint:
+				hints = hint.Hint
+			}
+			for _, ip := range hints {
+				if !yield(ip.String(), "IP") {
+					return
+				}
+			}
+		}
+	}
 }
 
 // groupsToCheckForClient returns the groups which should be checked for the client's

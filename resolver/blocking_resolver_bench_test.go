@@ -80,3 +80,26 @@ func BenchmarkBlockingGroupsToCheckGlobName(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkBlockingResponseEntries(b *testing.B) {
+	for _, record := range []string{
+		"A 192.0.2.1",
+		"AAAA 2001:db8::1",
+		"CNAME target.example.",
+		"HTTPS 1 . ipv4hint=192.0.2.1 ipv6hint=2001:db8::1",
+		"HTTPS 1 target.example. ipv4hint=192.0.2.1 ipv6hint=2001:db8::1",
+		"SVCB 0 target.example.",
+	} {
+		b.Run(record, func(b *testing.B) {
+			rr, err := dns.NewRR("host.example. 60 IN " + record)
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				for range extractEntriesToCheckFromResponse(rr) {
+				}
+			}
+		})
+	}
+}
