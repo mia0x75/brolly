@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -37,6 +38,7 @@ func refreshList(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
+	client.httpClient.Timeout = 2 * time.Minute
 
 	resp, err := client.ListRefreshWithResponse(cmd.Context())
 	if err != nil {
