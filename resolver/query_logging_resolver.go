@@ -47,9 +47,7 @@ type QueryLoggingResolver struct {
 
 // ignoredClients matches queryLog.ignore.clients entries against a request's client.
 type ignoredClients struct {
-	exact map[string]struct{}
-	cidrs []*net.IPNet
-	globs []string
+	idx clientIndex[struct{}]
 }
 
 func newIgnoredClients(clients []string, logger *slog.Logger) *ignoredClients {
@@ -57,7 +55,7 @@ func newIgnoredClients(clients []string, logger *slog.Logger) *ignoredClients {
 		return nil
 	}
 
-	m := &ignoredClients{exact: make(map[string]struct{}, len(clients))}
+	byID := make(map[string]struct{}, len(clients))
 
 	for _, c := range clients {
 		id := strings.ToLower(strings.TrimSpace(c))
@@ -73,16 +71,6 @@ func newIgnoredClients(clients []string, logger *slog.Logger) *ignoredClients {
 
 				continue
 			}
-
-			m.globs = append(m.globs, id)
-
-			continue
-		}
-
-		if _, ipNet, err := net.ParseCIDR(id); err == nil {
-			m.cidrs = append(m.cidrs, ipNet)
-
-			continue
 		}
 
 		// Normalize IPs so IPv4-mapped IPv6 addresses match IPv4 entries.
@@ -90,39 +78,14 @@ func newIgnoredClients(clients []string, logger *slog.Logger) *ignoredClients {
 			id = ip.String()
 		}
 
-		m.exact[id] = struct{}{}
+		byID[id] = struct{}{}
 	}
 
-	return m
+	return &ignoredClients{idx: newClientIndex(byID)}
 }
 
 func (m *ignoredClients) matches(request *model.Request) bool {
-	if request.ClientIP != nil {
-		if _, ok := m.exact[request.ClientIP.String()]; ok {
-			return true
-		}
-
-		for _, ipNet := range m.cidrs {
-			if ipNet.Contains(request.ClientIP) {
-				return true
-			}
-		}
-	}
-
-	for _, name := range request.ClientNames {
-		name = strings.ToLower(name)
-		if _, ok := m.exact[name]; ok {
-			return true
-		}
-
-		for _, pattern := range m.globs {
-			if matched, _ := filepath.Match(pattern, name); matched {
-				return true
-			}
-		}
-	}
-
-	return false
+	return m.idx.matchesAny(request.ClientNames, request.ClientIP)
 }
 
 func GetQueryLoggingWriter(ctx context.Context, cfg config.QueryLog, instanceID string) (querylog.Writer, error) {

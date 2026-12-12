@@ -1,6 +1,7 @@
 package resolver
 
 import (
+	"log/slog"
 	"net"
 	"testing"
 	"time"
@@ -11,6 +12,28 @@ import (
 	"github.com/miekg/dns"
 	"github.com/stretchr/testify/require"
 )
+
+func BenchmarkIgnoredClients(b *testing.B) {
+	matcher := newIgnoredClients([]string{"laptop", "*-ap", "192.0.2.10", "192.0.2.64/28", "host.example"},
+		slog.New(slog.DiscardHandler))
+	for _, tc := range []struct {
+		name string
+		req  model.Request
+	}{
+		{name: "name", req: model.Request{ClientNames: []string{"LAPTOP"}, ClientIP: net.ParseIP("198.51.100.1")}},
+		{name: "glob", req: model.Request{ClientNames: []string{"office-ap"}, ClientIP: net.ParseIP("198.51.100.1")}},
+		{name: "address", req: model.Request{ClientIP: net.ParseIP("192.0.2.10")}},
+		{name: "network", req: model.Request{ClientIP: net.ParseIP("192.0.2.70")}},
+		{name: "unknown", req: model.Request{ClientNames: []string{"phone"}, ClientIP: net.ParseIP("198.51.100.1")}},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				matcher.matches(&tc.req)
+			}
+		})
+	}
+}
 
 func BenchmarkQueryLogEntryAnswers(b *testing.B) {
 	privacy := util.LogPrivacy.Load()

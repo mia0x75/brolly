@@ -92,6 +92,34 @@ func (idx *clientIndex[T]) forEachMatch(clientNames []string, clientIP net.IP, f
 	}
 }
 
+// matchesAny stops at the first name, IP or network match.
+func (idx *clientIndex[T]) matchesAny(clientNames []string, clientIP net.IP) bool {
+	for _, name := range clientNames {
+		lowerName := strings.ToLower(name)
+		if _, found := idx.byID[lowerName]; found {
+			return true
+		}
+		for _, glob := range idx.names {
+			if matched, _ := filepath.Match(glob.pattern, lowerName); matched {
+				return true
+			}
+		}
+	}
+	if clientIP == nil {
+		return false
+	}
+	if _, found := idx.byID[clientIP.String()]; found {
+		return true
+	}
+	for _, cidr := range idx.cidrs {
+		if cidr.ipNet.Contains(clientIP) {
+			return true
+		}
+	}
+
+	return false
+}
+
 // mostSpecific chooses a literal name, then IP, glob, or longest-prefix CIDR.
 // Literal names follow request order; equal-precedence globs and CIDRs follow identifier order.
 func (idx *clientIndex[T]) mostSpecific(clientNames []string, clientIP net.IP) (value T, found bool) {

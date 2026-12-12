@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -27,6 +28,33 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+func TestIgnoredClientsMatchesClientIdentifiers(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, ip string
+		names    []string
+		want     bool
+	}{
+		{name: "literal name", names: []string{"LAPTOP"}, want: true},
+		{name: "glob", names: []string{"office-ap"}, want: true},
+		{name: "address", ip: "192.0.2.10", want: true},
+		{name: "mapped address", ip: "::ffff:192.0.2.10", want: true},
+		{name: "network", ip: "192.0.2.70", want: true},
+		{name: "network as literal name", ip: "198.51.100.1", names: []string{"192.0.2.64/28"}, want: true},
+		{name: "FQDN", names: []string{"HOST.EXAMPLE"}, want: true},
+		{name: "unknown", ip: "198.51.100.1", names: []string{"phone"}},
+		{name: "no identity"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			logger, hook := log.NewMockLogger()
+			matcher := newIgnoredClients([]string{"laptop", "*-ap", "192.0.2.10", "192.0.2.64/28", "host.example", "[", " "}, logger)
+			require.Equal(t, tc.want, matcher.matches(&Request{ClientIP: net.ParseIP(tc.ip), ClientNames: tc.names}))
+			require.Len(t, hook.Messages(), 2)
+		})
+	}
+}
 
 func TestNewQueryLoggingResolverCanceledContext(t *testing.T) {
 	canceled, cancel := context.WithCancel(t.Context())
