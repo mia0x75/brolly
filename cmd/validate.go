@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"fmt"
-	"log/slog"
 
 	"github.com/mia0x75/brolly/config"
 	"github.com/mia0x75/brolly/log"
@@ -30,9 +29,6 @@ func validateConfiguration(cmd *cobra.Command, _ []string) error {
 
 	cfg, err := loadConfig(true, func(cfg *config.Config) {
 		logCfg := commandLogConfig(cfg)
-
-		// validate reports what loading the config logs, so log.level must not hide it
-		logCfg.Level = min(logCfg.Level, log.Level(slog.LevelInfo))
 
 		log.Configure(&logCfg)
 	})

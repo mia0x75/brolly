@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -222,13 +223,14 @@ func initConfig() (*config.Config, error) {
 	return cfg, nil
 }
 
-// commandLogConfig returns the log settings a command logs with. A command answers in
-// the terminal, so it never logs to syslog.
+// commandLogConfig keeps command results visible in the terminal, including when
+// server logging is quieter than INFO or targets syslog.
 func commandLogConfig(cfg *config.Config) log.Config {
 	logCfg := cfg.Log
 	if logCfg.Target == log.TargetTypeSyslog {
 		logCfg.Target = log.TargetTypeStdout
 	}
+	logCfg.Level = min(logCfg.Level, log.Level(slog.LevelInfo))
 
 	return logCfg
 }

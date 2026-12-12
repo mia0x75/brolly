@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -216,6 +217,60 @@ func TestManagementRequestsHonorCallerDeadline(t *testing.T) {
 				require.Equal(t, time.Millisecond, time.Since(start))
 			})
 		})
+	}
+}
+
+func TestManagementCommandsKeepResultsAtQuietLogLevels(t *testing.T) {
+	saveCommandGlobals(t)
+	t.Cleanup(log.SaveSettings(log.Log()))
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/blocking/status" {
+			_, _ = io.WriteString(w, `{"enabled":true}`)
+
+			return
+		}
+		_, _ = io.WriteString(w, `{"reason":"synthetic","responseType":"RESOLVED","response":"192.0.2.1","returnCode":"NOERROR"}`)
+	}))
+	server.Config.ErrorLog = stdlog.New(io.Discard, "", 0)
+	t.Cleanup(server.Close)
+	endpoint, err := url.Parse(server.URL)
+	require.NoError(t, err)
+	originalTransport := http.DefaultTransport
+	http.DefaultTransport = server.Client().Transport
+	t.Cleanup(func() { http.DefaultTransport = originalTransport })
+
+	for _, level := range []string{"trace", "debug", "info", "warn", "error", "fatal", "panic"} {
+		for _, tc := range []struct {
+			name string
+			args []string
+			want string
+		}{
+			{name: "blocking status", args: []string{"blocking", "status"}, want: "blocking enabled"},
+			{name: "query", args: []string{"query", "example.test"}, want: "Query result for 'example.test'"},
+		} {
+			t.Run(level+"/"+tc.name, func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), "config.yml")
+				data := "ports: {admin: '" + endpoint.Host + "'}\nlog: {level: " + level + ", timestamp: false}\n"
+				require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+				hook, cleanup := log.Capture(log.Log())
+				t.Cleanup(cleanup)
+
+				root := NewRootCommand()
+				root.SetOut(io.Discard)
+				root.SetErr(io.Discard)
+				root.SetContext(t.Context())
+				root.SetArgs(append([]string{"--config", path, "--insecure"}, tc.args...))
+				require.NoError(t, root.Execute())
+				require.Contains(t, strings.Join(hook.Messages(), "\n"), tc.want)
+				log.Log().Debug("command debug details")
+				if level == "trace" || level == "debug" {
+					require.Contains(t, hook.Messages(), "command debug details")
+				} else {
+					require.NotContains(t, hook.Messages(), "command debug details")
+				}
+			})
+		}
 	}
 }
 
