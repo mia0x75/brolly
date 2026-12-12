@@ -13,6 +13,11 @@ import (
 
 const exampleDomain = "example.com."
 
+const (
+	loopbackV4ReverseName = "1.0.0.127.in-addr.arpa."
+	loopbackV6ReverseName = "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa."
+)
+
 type sudnHandler = func(request *model.Request, cfg *config.SUDN) *model.Response
 
 //nolint:gochecknoglobals
@@ -25,11 +30,13 @@ var (
 	sudnHandlers = map[string]sudnHandler{
 		// RFC 6303: reverse zones served locally by recursive resolvers.
 		"0.in-addr.arpa.":               sudnNXDomain,
+		"127.in-addr.arpa.":             sudnLocalhostPTR,
 		"2.0.192.in-addr.arpa.":         sudnNXDomain,
 		"100.51.198.in-addr.arpa.":      sudnNXDomain,
 		"113.0.203.in-addr.arpa.":       sudnNXDomain,
 		"255.255.255.255.in-addr.arpa.": sudnNXDomain,
 		"0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa.": sudnNXDomain,
+		loopbackV6ReverseName:       sudnLocalhostPTR,
 		"d.f.ip6.arpa.":             sudnNXDomain,
 		"8.b.d.0.1.0.0.2.ip6.arpa.": sudnNXDomain,
 
@@ -247,6 +254,27 @@ func sudnLocalhost(request *model.Request, cfg *config.SUDN) *model.Response {
 
 	response := newSUDNResponse(request, dns.RcodeSuccess)
 	response.Res.Answer = []dns.RR{rr}
+
+	return response
+}
+
+// sudnLocalhostPTR answers the reverse zones of the loopback addresses (RFC
+// 6303 Sections 4.2 and 4.3): the reverse names of the addresses of `localhost.`
+// hold `PTR localhost.`, their parent names return NODATA, and other names are
+// NXDOMAIN.
+func sudnLocalhostPTR(request *model.Request, cfg *config.SUDN) *model.Response {
+	q := request.Req.Question[0]
+	if !dns.IsSubDomain(q.Name, loopbackV4ReverseName) && !dns.IsSubDomain(q.Name, loopbackV6ReverseName) {
+		return sudnNXDomain(request, cfg)
+	}
+
+	isAddress := strings.EqualFold(q.Name, loopbackV4ReverseName) || strings.EqualFold(q.Name, loopbackV6ReverseName)
+	if !isAddress || q.Qtype != dns.TypePTR {
+		return sudnNoData(request, cfg)
+	}
+
+	response := newSUDNResponse(request, dns.RcodeSuccess)
+	response.Res.Answer = []dns.RR{&dns.PTR{Hdr: util.CreateHeader(q, 0), Ptr: "localhost."}}
 
 	return response
 }

@@ -70,3 +70,40 @@ func TestSUDNReverseZonesRespectForwarding(t *testing.T) {
 		})
 	}
 }
+
+func TestSUDNLoopbackReverseNames(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		qtype  dns.Type
+		rcode  int
+		answer string
+	}{
+		{name: "1.0.0.127.in-addr.arpa.", qtype: dns.Type(dns.TypePTR), rcode: dns.RcodeSuccess, answer: "localhost."},
+		{name: "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa.", qtype: dns.Type(dns.TypePTR), rcode: dns.RcodeSuccess, answer: "localhost."},
+		{name: "1.0.0.127.IN-ADDR.ARPA.", qtype: dns.Type(dns.TypePTR), rcode: dns.RcodeSuccess, answer: "localhost."},
+		{name: "1.0.0.127.in-addr.arpa.", qtype: dns.Type(dns.TypeAAAA), rcode: dns.RcodeSuccess},
+		{name: "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa.", qtype: dns.Type(dns.TypeA), rcode: dns.RcodeSuccess},
+		{name: "127.in-addr.arpa.", qtype: dns.Type(dns.TypePTR), rcode: dns.RcodeSuccess},
+		{name: "0.0.127.in-addr.arpa.", qtype: dns.Type(dns.TypePTR), rcode: dns.RcodeSuccess},
+		{name: "2.0.0.127.in-addr.arpa.", qtype: dns.Type(dns.TypePTR), rcode: dns.RcodeNameError},
+	} {
+		t.Run(tc.name+"/"+dns.TypeToString[uint16(tc.qtype)], func(t *testing.T) {
+			resolver := NewSpecialUseDomainNamesResolver(config.SUDN{Enable: true})
+			upstream := &mockResolver{ResolveFn: func(_ context.Context, request *model.Request) (*model.Response, error) {
+				return &model.Response{Res: new(dns.Msg).SetReply(request.Req)}, nil
+			}}
+			upstream.On("Resolve", mock.Anything).Return(nil, nil)
+			resolver.Next(upstream)
+			response, err := resolver.Resolve(t.Context(), newRequest(tc.name, tc.qtype))
+			require.NoError(t, err)
+			require.Equal(t, tc.rcode, response.Res.Rcode)
+			if tc.answer == "" {
+				require.Empty(t, response.Res.Answer)
+
+				return
+			}
+			require.Len(t, response.Res.Answer, 1)
+			require.Equal(t, tc.answer, response.Res.Answer[0].(*dns.PTR).Ptr)
+		})
+	}
+}

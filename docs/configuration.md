@@ -1597,8 +1597,9 @@ Warning! You should only disable this if your upstream DNS server is local, as i
 
 Reverse zones for RFC 6303 locally served zones, including the documentation ranges, the IPv6 documentation
 prefix, the IPv6 unique-local and link-local ranges, and the unspecified and limited-broadcast addresses,
-are answered locally with NXDOMAIN instead of being forwarded to public upstreams. Other reverse zones
-continue through the resolver chain.
+are answered locally with NXDOMAIN instead of being forwarded to public upstreams. The loopback addresses
+`127.0.0.1` and `::1` return PTR `localhost.`; other names in their reverse zones return NODATA for
+the zone and NXDOMAIN outside the zone. Other reverse zones continue through the resolver chain.
 
 `home.arpa.` and `service.arpa.` are locally served empty zones. Queries at the zone apex return NODATA;
 names below it return NXDOMAIN. Only an exact-apex DS query is forwarded for the parent's delegation proof.
