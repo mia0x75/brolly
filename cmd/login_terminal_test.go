@@ -24,15 +24,34 @@ func TestLoginTerminalChild(t *testing.T) {
 		return
 	}
 	cmd := &cobra.Command{}
-	password, err := readLoginPassword(cmd, false)
+	var password []byte
+	var err error
+	if os.Getenv("BROLLY_TEST_AUTH_TERMINAL") == "1" {
+		password, err = readAuthPassword(cmd, false)
+	} else {
+		password, err = readLoginPassword(cmd, false)
+	}
 	defer clear(password)
 	require.NoError(t, err)
 	require.True(t, bytes.Equal(password, []byte("MOCK_PASSWORD")))
 }
 
 func TestLoginTerminal(t *testing.T) {
-	for _, name := range []string{"backspace", "interrupt"} {
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		signal       syscall.Signal
+		auth         bool
+		confirmation bool
+	}{
+		{name: "backspace"},
+		{name: "interrupt", signal: syscall.SIGINT},
+		{name: "auth backspace", auth: true, confirmation: true},
+		{name: "auth interrupt password", auth: true, signal: syscall.SIGINT},
+		{name: "auth terminate password", auth: true, signal: syscall.SIGTERM},
+		{name: "auth interrupt confirmation", auth: true, confirmation: true, signal: syscall.SIGINT},
+		{name: "auth terminate confirmation", auth: true, confirmation: true, signal: syscall.SIGTERM},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)
 			require.NoError(t, err)
 			t.Cleanup(func() { master.Close() })
@@ -46,35 +65,51 @@ func TestLoginTerminal(t *testing.T) {
 			require.NoError(t, err)
 			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestLoginTerminalChild$")
 			cmd.Env = append(os.Environ(), "BROLLY_TEST_LOGIN_TERMINAL=1")
+			if tc.auth {
+				cmd.Env = append(cmd.Env, "BROLLY_TEST_AUTH_TERMINAL=1")
+			}
 			cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
 			require.NoError(t, cmd.Start())
 			finished := make(chan error, 1)
 			go func() { finished <- cmd.Wait() }()
 			t.Cleanup(func() { _ = cmd.Process.Kill() })
-			deadline := time.Now().Add(5 * time.Second)
-			var output []byte
-			for !bytes.Contains(output, []byte("Password: ")) && time.Now().Before(deadline) {
-				output = append(output, readTerminalOutput(t, master, 100)...)
-			}
-			require.Contains(t, string(output), "Password: ")
-			require.Eventually(t, func() bool {
-				state, err := unix.IoctlGetTermios(int(slave.Fd()), unix.TCGETS)
+			waitPrompt := func(prompt string) {
+				t.Helper()
+				deadline := time.Now().Add(5 * time.Second)
+				var output []byte
+				for !bytes.Contains(output, []byte(prompt)) && time.Now().Before(deadline) {
+					output = append(output, readTerminalOutput(t, master, 100)...)
+				}
+				require.Contains(t, string(output), prompt)
+				require.Eventually(t, func() bool {
+					state, stateErr := unix.IoctlGetTermios(int(slave.Fd()), unix.TCGETS)
 
-				return err == nil && state.Lflag&unix.ECHO == 0
-			}, time.Second, time.Millisecond)
+					return stateErr == nil && state.Lflag&unix.ECHO == 0
+				}, time.Second, time.Millisecond)
+			}
+			waitPrompt("Password: ")
+			if tc.confirmation {
+				_, err = io.WriteString(master, "MOCK_PASSWORD\n")
+				require.NoError(t, err)
+				waitPrompt("Confirm password: ")
+			}
 			_, err = io.WriteString(master, "MOCK_PASSWORDX")
 			require.NoError(t, err)
 			assert.Empty(t, readTerminalOutput(t, master, 100), "password characters must not be echoed")
 			input := []byte{before.Cc[unix.VERASE], '\n'}
-			if name == "interrupt" {
+			if tc.signal == syscall.SIGINT {
 				input = []byte{3}
 			}
-			_, err = master.Write(input)
+			if tc.signal == syscall.SIGTERM {
+				err = cmd.Process.Signal(tc.signal)
+			} else {
+				_, err = master.Write(input)
+			}
 			require.NoError(t, err)
 			select {
 			case err := <-finished:
-				if name == "interrupt" {
+				if tc.signal != 0 {
 					require.Error(t, err)
 				} else {
 					require.NoError(t, err)

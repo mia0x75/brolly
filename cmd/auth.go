@@ -90,7 +90,7 @@ func readAuthPassword(cmd *cobra.Command, fromStdin bool) ([]byte, error) {
 	}
 
 	return promptAuthPassword(cmd.ErrOrStderr(), func() ([]byte, error) {
-		return term.ReadPassword(int(input.Fd()))
+		return readTerminalLoginPassword(input)
 	})
 }
 
