@@ -4,6 +4,7 @@ import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryProvider } from "~/components/query-provider";
+import { TestBroadcastChannel } from "~/lib/broadcast-channel.test-utils";
 import {
   apiFetch,
   fetchAuthStatus,
@@ -20,26 +21,6 @@ let requests: { url: string; options?: RequestInit }[] = [];
 let response = new Response();
 let pathname = "/";
 let fetchError: Error | undefined;
-
-class TestBroadcastChannel {
-  static peers = new Set<TestBroadcastChannel>();
-  onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
-
-  constructor(readonly name: string) {
-    TestBroadcastChannel.peers.add(this);
-  }
-
-  postMessage(data: unknown) {
-    for (const peer of TestBroadcastChannel.peers) {
-      if (peer !== this && peer.name === this.name)
-        peer.onmessage?.(new MessageEvent("message", { data }));
-    }
-  }
-
-  close() {
-    TestBroadcastChannel.peers.delete(this);
-  }
-}
 
 beforeEach(() => {
   redirects = [];
@@ -403,6 +384,9 @@ for (const failure of ["response", "body", "network", "server"] as const) {
 }
 
 test("logout checks that the shared session is revoked before redirecting", async () => {
+  const peer = new TestBroadcastChannel("brolly-session");
+  const messages: unknown[] = [];
+  peer.onmessage = ({ data }) => messages.push(data);
   globalThis.fetch = async (input, options) => {
     requests.push({ url: String(input), options });
     return String(input) === "/api/logout"
@@ -414,7 +398,46 @@ test("logout checks that the shared session is revoked before redirecting", asyn
     requests.map(({ url }) => url),
     ["/api/logout", "/api/login"],
   );
+  assert.deepEqual(messages, ["changed"]);
   assert.deepEqual(redirects, ["/login/"]);
+  peer.close();
+});
+
+test("logout notifies peers after a queued login notification arrives during revocation", async () => {
+  const peer = new TestBroadcastChannel("brolly-session");
+  const revocation = Promise.withResolvers<Response>();
+  const refreshes: Promise<void>[] = [];
+  let authenticated = true;
+  let peerAuthenticated = true;
+  let writes = 0;
+  peer.onmessage = ({ data }) => {
+    if (data !== "changed") return;
+    refreshes.push(
+      fetchAuthStatus().then((status) => {
+        peerAuthenticated = status.authenticated;
+      }),
+    );
+  };
+  globalThis.fetch = async (input) => {
+    if (String(input) === "/api/logout") {
+      writes++;
+      return revocation.promise;
+    }
+    return Response.json({ enabled: true, authenticated });
+  };
+  try {
+    const pending = logout();
+    peer.postMessage("changed");
+    authenticated = false;
+    revocation.resolve(new Response(null, { status: 204 }));
+    await pending;
+    await Promise.all(refreshes);
+    assert.equal(peerAuthenticated, false);
+    assert.equal(writes, 1);
+    assert.deepEqual(redirects, []);
+  } finally {
+    peer.close();
+  }
 });
 
 for (const newerLogin of ["this tab", "another tab"] as const) {

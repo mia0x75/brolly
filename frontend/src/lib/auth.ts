@@ -1,5 +1,6 @@
 let sessionVersion = 0;
 let sessionChanges: BroadcastChannel | undefined;
+const sessionChangeListeners = new Set<() => void>();
 
 function currentSessionVersion(): number {
   if (
@@ -9,10 +10,21 @@ function currentSessionVersion(): number {
   ) {
     sessionChanges = new window.BroadcastChannel("brolly-session");
     sessionChanges.onmessage = ({ data }: MessageEvent<unknown>) => {
-      if (data === "changed") sessionVersion++;
+      if (data !== "changed") return;
+      sessionVersion++;
+      for (const listener of sessionChangeListeners) listener();
     };
   }
   return sessionVersion;
+}
+
+export function subscribeSessionChanges(listener: () => void): () => void {
+  currentSessionVersion();
+  sessionChangeListeners.add(listener);
+
+  return () => {
+    sessionChangeListeners.delete(listener);
+  };
 }
 
 export class UnauthorizedError extends Error {
@@ -164,7 +176,10 @@ export async function login(username: string, password: string): Promise<void> {
 export async function logout(): Promise<void> {
   const version = currentSessionVersion();
   await apiFetch("/api/logout", { method: "POST" });
+  sessionChanges?.postMessage("changed");
   if (version !== sessionVersion) return;
+  const logoutVersion = ++sessionVersion;
   const status = await fetchAuthStatus();
-  if (version === sessionVersion && shouldSignOut(status)) redirectToLogin();
+  if (logoutVersion === sessionVersion && shouldSignOut(status))
+    redirectToLogin();
 }

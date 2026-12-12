@@ -1,8 +1,8 @@
 "use client";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
-import { UnauthorizedError } from "~/lib/auth";
+import { type ReactNode, useEffect, useState } from "react";
+import { subscribeSessionChanges, UnauthorizedError } from "~/lib/auth";
 
 export function QueryProvider({ children }: { children: ReactNode }) {
   const [queryClient] = useState(
@@ -21,6 +21,14 @@ export function QueryProvider({ children }: { children: ReactNode }) {
           },
         },
       }),
+  );
+
+  useEffect(
+    () =>
+      subscribeSessionChanges(() => {
+        void queryClient.invalidateQueries({ queryKey: ["authentication"] });
+      }),
+    [queryClient],
   );
 
   return (
