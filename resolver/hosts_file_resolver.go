@@ -181,7 +181,11 @@ func (r *HostsFileResolver) loadSources(ctx context.Context) error {
 	logger.DebugContext(ctx, "loading hosts files")
 
 	newHosts := newSplitHostsDataWithSameCapacity(*r.hosts.Load())
-	read := func(i int, source config.BytesSource, entries chan<- *HostsFileEntry) error {
+	type sourceEntry struct {
+		entry *HostsFileEntry
+		index int
+	}
+	read := func(i int, source config.BytesSource, entries chan<- sourceEntry) error {
 		locInfo := fmt.Sprintf("item #%d", i)
 
 		opener, err := lists.NewSourceOpener(locInfo, source, r.downloader)
@@ -189,13 +193,33 @@ func (r *HostsFileResolver) loadSources(ctx context.Context) error {
 			return fmt.Errorf("failed to create source opener for %s: %w", locInfo, err)
 		}
 
-		if err := r.parseFile(ctx, opener, entries); err != nil {
+		if err := r.parseFile(ctx, opener, func(entry *HostsFileEntry) error {
+			select {
+			case entries <- sourceEntry{entry: entry, index: i}:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}); err != nil {
 			return fmt.Errorf("error parsing %s: %w", opener, err)
 		}
 
 		return nil
 	}
-	err := lists.LoadSources(ctx, r.cfg.Sources, lists.NewSourceLoader(r.cfg.Loading.Concurrency), read, newHosts.add)
+	primary4, aliases4 := make(map[string]int), make(map[string]int)
+	primary6, aliases6 := make(map[string]int), make(map[string]int)
+	err := lists.LoadSources(ctx, r.cfg.Sources, lists.NewSourceLoader(r.cfg.Loading.Concurrency), read,
+		func(source sourceEntry) {
+			entry := source.entry
+			hosts, primary, aliases := newHosts.v4, primary4, aliases4
+			if entry.IP.To4() == nil {
+				hosts, primary, aliases = newHosts.v6, primary6, aliases6
+			}
+			setSourceHost(hosts.hosts, primary, entry.Name, entry.IP, source.index)
+			for _, alias := range entry.Aliases {
+				setSourceHost(hosts.aliases, aliases, alias, entry.IP, source.index)
+			}
+		})
 	if err != nil {
 		return fmt.Errorf("failed to load hosts file sources: %w", err)
 	}
@@ -208,8 +232,15 @@ func (r *HostsFileResolver) loadSources(ctx context.Context) error {
 	return nil
 }
 
+func setSourceHost(hosts map[string]net.IP, priorities map[string]int, name string, ip net.IP, source int) {
+	name = strings.ToLower(name)
+	if source >= priorities[name] {
+		hosts[name], priorities[name] = ip, source
+	}
+}
+
 func (r *HostsFileResolver) parseFile(
-	ctx context.Context, opener lists.SourceOpener, hostsChan chan<- *HostsFileEntry,
+	ctx context.Context, opener lists.SourceOpener, add func(*HostsFileEntry) error,
 ) error {
 	reader, err := opener.Open(ctx)
 	if err != nil {
@@ -239,12 +270,7 @@ func (r *HostsFileResolver) parseFile(
 			return nil
 		}
 
-		select {
-		case hostsChan <- entry:
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+		return add(entry)
 	})
 	if err != nil {
 		return err

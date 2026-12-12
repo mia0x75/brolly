@@ -76,7 +76,16 @@ func TestHostsParseCancellationWithFullBuffer(t *testing.T) {
 		}
 		done := make(chan error, 1)
 		r := &HostsFileResolver{configurable: withConfig(&config.HostsFile{})}
-		go func() { done <- r.parseFile(ctx, opener, entries) }()
+		go func() {
+			done <- r.parseFile(ctx, opener, func(entry *HostsFileEntry) error {
+				select {
+				case entries <- entry:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			})
+		}()
 		synctest.Wait()
 		select {
 		case err = <-done:
