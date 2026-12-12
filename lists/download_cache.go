@@ -217,15 +217,25 @@ type cacheFinalizer struct {
 	tmp      *os.File
 	finalize func()
 	done     bool
+	readErr  error // A later EOF cannot make an interrupted download complete.
 }
 
 func (f *cacheFinalizer) Read(p []byte) (int, error) {
-	return f.tee.Read(p)
+	if f.readErr != nil {
+		return 0, f.readErr
+	}
+
+	n, err := f.tee.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		f.readErr = err
+	}
+
+	return n, err
 }
 
 func (f *cacheFinalizer) Commit() error {
 	if !f.done {
-		if _, err := io.Copy(io.Discard, f.tee); err != nil {
+		if _, err := io.Copy(io.Discard, f); err != nil {
 			return err
 		}
 		f.done = true

@@ -31,6 +31,36 @@ type cancelListReader struct {
 	cancel context.CancelFunc
 }
 
+type failingListReader struct {
+	io.Reader
+
+	readErr   error
+	cancel    context.CancelFunc
+	committed bool
+}
+
+func (r *failingListReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if err == io.EOF && r.cancel != nil {
+		r.cancel()
+
+		return n, io.EOF
+	}
+	if err == io.EOF && r.readErr != nil {
+		return n, r.readErr
+	}
+
+	return n, err
+}
+
+func (r *failingListReader) Close() error { return nil }
+
+func (r *failingListReader) Commit() error {
+	r.committed = true
+
+	return nil
+}
+
 func (r cancelListReader) Read(p []byte) (int, error) {
 	n, err := r.Reader.Read(p)
 	r.cancel()
@@ -92,6 +122,41 @@ func TestListRefreshAfterCancellation(t *testing.T) {
 		require.NotEmpty(t, cache.Match("version3.example", []string{"ads"}))
 		require.Empty(t, cache.Match("version1.example", []string{"ads"}))
 	})
+}
+
+func TestListRefreshCancellationAtEOF(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var refreshing bool
+	partial := &failingListReader{Reader: strings.NewReader("discarded.example\n"), cancel: cancel}
+	downloader := refreshTestDownloader(func(context.Context, string) (io.ReadCloser, error) {
+		if refreshing {
+			return partial, nil
+		}
+
+		return io.NopCloser(strings.NewReader("old.example\n")), nil
+	})
+	cfg := config.SourceLoading{Strategy: config.InitStrategyFailOnError, RefreshPeriod: -1}
+	cache, err := NewListCache(t.Context(), ListCacheTypeDenylist, cfg,
+		map[string][]config.BytesSource{"ads": config.NewBytesSources("https://lists.example/denylist")}, downloader)
+	require.NoError(t, err)
+	refreshing = true
+	require.ErrorIs(t, cache.Refresh(ctx), context.Canceled)
+	require.NotEmpty(t, cache.Match("old.example", []string{"ads"}))
+	require.Empty(t, cache.Match("discarded.example", []string{"ads"}))
+	require.False(t, partial.committed)
+}
+
+func TestListInitialReadErrorRejectsPrefix(t *testing.T) {
+	partial := &failingListReader{Reader: strings.NewReader("partial.example\n"), readErr: io.ErrUnexpectedEOF}
+	downloader := refreshTestDownloader(func(context.Context, string) (io.ReadCloser, error) {
+		return partial, nil
+	})
+	cfg := config.SourceLoading{Strategy: config.InitStrategyFailOnError, RefreshPeriod: -1}
+	_, err := NewListCache(t.Context(), ListCacheTypeDenylist, cfg,
+		map[string][]config.BytesSource{"ads": config.NewBytesSources("https://lists.example/denylist")}, downloader)
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	require.False(t, partial.committed)
 }
 
 func TestListRefreshRejectsSourcesWithoutValidEntries(t *testing.T) {

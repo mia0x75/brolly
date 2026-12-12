@@ -218,6 +218,48 @@ func TestDownloadCachePublishesBodyAndValidatorsTogether(t *testing.T) {
 	require.Empty(t, cache.conditionalHeader(link))
 }
 
+func TestDownloadCacheDoesNotPublishAfterReadError(t *testing.T) {
+	dir := t.TempDir()
+	cache := newCachingDownloader(nil, dir)
+	const link = "https://lists.example/interrupted"
+	path := cacheFilePath(dir, link)
+	require.NoError(t, os.WriteFile(path, []byte("accepted.example\n"), 0o600))
+
+	reader, err := cache.serveAndStore(link, &downloadResponse{
+		body:   &readErrorThenEOF{},
+		header: http.Header{},
+	})
+	require.NoError(t, err)
+	_, err = io.ReadAll(reader)
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	require.ErrorIs(t, CommitSource(reader), io.ErrUnexpectedEOF)
+	require.NoError(t, reader.Close())
+
+	body, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, "accepted.example\n", string(body))
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+}
+
+type readErrorThenEOF struct {
+	read bool
+}
+
+func (r *readErrorThenEOF) Read(p []byte) (int, error) {
+	if r.read {
+		return 0, io.EOF
+	}
+	r.read = true
+	data := []byte("partial.example\n")
+	copy(p, data)
+
+	return len(data), io.ErrUnexpectedEOF
+}
+
+func (r *readErrorThenEOF) Close() error { return nil }
+
 var _ = Describe("Download cache helpers", func() {
 	Describe("cacheFilePath", func() {
 		It("is deterministic and hex-encoded per URL", func() {

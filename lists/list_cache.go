@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -339,7 +340,7 @@ func (b *ListCache) createCacheForGroup(
 
 	err := producers.Wait()
 	_, loaded := b.loadedGroups.Load(group)
-	if err != nil && (b.prepared || loaded || !hasEntries.Load()) {
+	if err != nil && (errors.Is(err, errSourceRead) || b.prepared || loaded || !hasEntries.Load()) {
 		// A partial initial load is better than no cache; refreshes must retain every old source.
 		return fmt.Errorf("failed to load sources for group %s: %w", group, err)
 	}
@@ -460,8 +461,9 @@ func (b *ListCache) parseFile(ctx context.Context, opener SourceOpener, resultCh
 	}
 	defer r.Close()
 
+	source := &sourceReader{r: r}
 	parseErrors := 0
-	p := parsers.AllowErrors(parsers.Hosts(r), b.cfg.MaxErrorsPerSource)
+	p := parsers.AllowErrors(parsers.Hosts(source), b.cfg.MaxErrorsPerSource)
 	p.OnErr(func(err error) {
 		parseErrors++
 		logger().WarnContext(ctx, fmt.Sprintf("parse error: %s, trying to continue", err))
@@ -489,6 +491,9 @@ func (b *ListCache) parseFile(ctx context.Context, opener SourceOpener, resultCh
 			}
 		})
 	})
+	if err := sourceReadError(ctx, source, opener); err != nil {
+		return err
+	}
 	if err != nil {
 		// Don't log cancelation: it was caused by another goroutine failing
 		if !errors.Is(err, context.Canceled) {
@@ -505,4 +510,31 @@ func (b *ListCache) parseFile(ctx context.Context, opener SourceOpener, resultCh
 	logger().InfoContext(ctx, "import succeeded")
 
 	return CommitSource(r)
+}
+
+var errSourceRead = errors.New("list source read failed")
+
+type sourceReader struct {
+	r   io.Reader
+	err error
+}
+
+func (s *sourceReader) Read(p []byte) (int, error) {
+	n, err := s.r.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		s.err = err
+	}
+
+	return n, err
+}
+
+func sourceReadError(ctx context.Context, source *sourceReader, opener SourceOpener) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if source.err != nil {
+		return fmt.Errorf("%w for %s: %w", errSourceRead, opener, source.err)
+	}
+
+	return nil
 }
