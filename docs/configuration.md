@@ -456,8 +456,11 @@ DNS errors. At startup, SERVFAIL fails the test query; REFUSED does not, since a
 a local zone may refuse `example.com` while working correctly for its own zone.
 
 An upstream filter that blocks with REFUSED can therefore be bypassed by another upstream
-that answers. To keep the filter's decision final, use it as the only upstream in its group,
-configure it to block with NXDOMAIN or a zero address, or block the name in Brolly.
+that answers. If it blocks with an answer (NXDOMAIN or a zero address), that decision is final
+beside another upstream only with `strict`, only when the filter is first, and only while it
+responds. `parallel_best` returns the faster selected reply, and `random` selects the filter
+for only some queries. To keep a filter final under every strategy, make it the only upstream
+in its group or block the name in Brolly.
 
 !!! example
 
