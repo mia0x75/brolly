@@ -3,6 +3,7 @@ package resolver
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 	"testing"
 
 	"github.com/mia0x75/brolly/config"
@@ -37,15 +38,14 @@ func (benchBackend) Resolve(_ context.Context, req *model.Request) (*model.Respo
 //
 //	go test -run=^$ -bench=BenchmarkCachingResolverResolve -benchmem -cpu=1,2,4,8 ./resolver/
 func BenchmarkCachingResolverResolve(b *testing.B) {
-	// Working set must stay well under the cache capacity (default 10,000) so that no
-	// shard overflows and evicts — otherwise N>1 would turn warmed keys into misses and
-	// the benchmark would measure eviction artifacts instead of the all-hits path.
+	// The working set must fit so this measures hits rather than capacity evictions.
 	const numDomains = 5_000
 
 	cfg := config.Caching{}
 	if err := defaults.Set(&cfg); err != nil {
 		b.Fatal(err)
 	}
+	cfg.MaxItemsCount = numDomains * 2
 
 	ctx := b.Context()
 
@@ -71,14 +71,18 @@ func BenchmarkCachingResolverResolve(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 
+	var misses atomic.Int64
 	b.RunParallel(func(pb *testing.PB) {
 		i := 0
 		for pb.Next() {
-			// Resolve is validated during warm-up above; the parallel loop is all
-			// cache hits, so skip the error check (and a branch) on the measured path.
-			// b.Fatal must not be called from RunParallel's worker goroutines anyway.
-			_, _ = sut.Resolve(ctx, reqs[i%numDomains])
+			response, err := sut.Resolve(ctx, reqs[i%numDomains])
+			if err != nil || response == nil || response.RType != model.ResponseTypeCACHED {
+				misses.Add(1)
+			}
 			i++
 		}
 	})
+	if count := misses.Load(); count != 0 {
+		b.Fatalf("measured %d misses in a cache-hit benchmark", count)
+	}
 }

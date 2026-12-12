@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mia0x75/brolly/log"
@@ -43,7 +44,8 @@ type CachingResolver struct {
 	resultCache cache.ExpiringCache[[]byte]
 
 	compiledExclusions []*regexp.Regexp
-	misses             singleflight.Group
+	missesMu           sync.RWMutex
+	misses             *singleflight.Group
 }
 
 // NewCachingResolver creates a new resolver instance
@@ -59,6 +61,7 @@ func newCachingResolver(ctx context.Context,
 		configurable: withConfig(&cfg),
 		typed:        withType("caching"),
 		prefetchDO:   dnssecCfg.Validate,
+		misses:       new(singleflight.Group),
 	}
 
 	configureCaches(ctx, c, &cfg)
@@ -241,20 +244,31 @@ type cacheMissResult struct {
 	interrupted bool
 }
 
+func (r *CachingResolver) cacheMissGroup() *singleflight.Group {
+	r.missesMu.Lock()
+	defer r.missesMu.Unlock()
+	if r.misses == nil {
+		r.misses = new(singleflight.Group)
+	}
+
+	return r.misses
+}
+
 func (r *CachingResolver) resolveCacheMiss(
 	ctx context.Context,
 	logger *slog.Logger,
 	request *model.Request,
 	cacheKey, domain string,
 ) (*model.Response, error) {
+	misses := r.cacheMissGroup()
 	// Validation retries must obtain a fresh answer, even while a first ask is in flight.
 	if request.AskedAgain || len(request.Req.Question) != 1 || request.Req.IsTsig() != nil {
-		return r.resolveUncached(ctx, logger, request, cacheKey, domain)
+		return r.resolveUncached(ctx, logger, request, cacheKey, domain, misses)
 	}
 
 	owned, key, err := prepareCacheMiss(request)
 	if err != nil {
-		return r.resolveUncached(ctx, logger, request, cacheKey, domain)
+		return r.resolveUncached(ctx, logger, request, cacheKey, domain, misses)
 	}
 	id := owned.Req.Id
 
@@ -262,7 +276,7 @@ func (r *CachingResolver) resolveCacheMiss(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		done := r.misses.DoChan(key, func() (value any, err error) {
+		done := misses.DoChan(key, func() (value any, err error) {
 			// The server's panic boundary cannot recover a panic on this worker goroutine.
 			defer func() {
 				if recovered := recover(); recovered != nil {
@@ -270,7 +284,7 @@ func (r *CachingResolver) resolveCacheMiss(
 					err = fmt.Errorf("cache miss resolution panicked: %v", recovered)
 				}
 			}()
-			response, err := r.resolveUncached(ctx, logger, &owned, cacheKey, domain)
+			response, err := r.resolveUncached(ctx, logger, &owned, cacheKey, domain, misses)
 
 			return cacheMissResult{response: response, owner: &owned, interrupted: err != nil && ctx.Err() != nil}, err
 		})
@@ -292,7 +306,7 @@ func (r *CachingResolver) resolveCacheMiss(
 			if result.Err != nil {
 				// Upstream errors can contain DNS messages that the server normalizes in place.
 				if shared.owner != &owned {
-					return r.resolveUncached(ctx, logger, request, cacheKey, domain)
+					return r.resolveUncached(ctx, logger, request, cacheKey, domain, misses)
 				}
 
 				return shared.response, result.Err
@@ -331,6 +345,7 @@ func (r *CachingResolver) resolveUncached(
 	logger *slog.Logger,
 	request *model.Request,
 	cacheKey, domain string,
+	misses *singleflight.Group,
 ) (*model.Response, error) {
 	if logger.Enabled(ctx, log.LevelTrace) {
 		logger.LogAttrs(
@@ -350,7 +365,11 @@ func (r *CachingResolver) resolveUncached(
 	owned := *response
 	owned.Res = response.Res.Copy()
 	response = &owned
-	r.putInCache(ctx, logger, cacheKey, request, response)
+	r.missesMu.RLock()
+	defer r.missesMu.RUnlock()
+	if r.misses == misses {
+		r.putInCache(ctx, logger, cacheKey, request, response)
+	}
 
 	return response, nil
 }
@@ -664,5 +683,8 @@ func (r *CachingResolver) FlushCaches(ctx context.Context) {
 	_, logger := r.log(ctx)
 
 	logger.DebugContext(ctx, "flush caches")
+	r.missesMu.Lock()
+	defer r.missesMu.Unlock()
 	r.resultCache.Clear()
+	r.misses = new(singleflight.Group)
 }
