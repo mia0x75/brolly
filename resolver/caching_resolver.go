@@ -590,7 +590,7 @@ func hasCacheSignatures(msg *dns.Msg) bool {
 // lifetime. Signed proofs keep their aging bounds so cached hits can be revalidated.
 func (r *CachingResolver) prepareCacheTTLs(msg *dns.Msg) time.Duration {
 	signed := hasCacheSignatures(msg)
-	negative := isNegativeCacheResponse(msg)
+	negative := util.IsNegativeResponse(msg)
 
 	for _, rr := range msg.Answer {
 		h := rr.Header()
@@ -630,31 +630,11 @@ func (r *CachingResolver) prepareCacheTTLs(msg *dns.Msg) time.Duration {
 	return r.cacheLifetime(msg, signed)
 }
 
-func isNegativeCacheResponse(msg *dns.Msg) bool {
-	if msg.Rcode != dns.RcodeSuccess || len(msg.Answer) == 0 {
-		return true
-	}
-	if len(msg.Question) > 0 {
-		qtype := msg.Question[0].Qtype
-		if qtype == dns.TypeANY || slices.ContainsFunc(msg.Answer, func(rr dns.RR) bool {
-			return rr.Header().Rrtype == qtype
-		}) {
-			return false
-		}
-	}
-
-	return slices.ContainsFunc(msg.Ns, func(rr dns.RR) bool {
-		_, ok := rr.(*dns.SOA)
-
-		return ok
-	})
-}
-
 // cacheLifetime derives the insertion and aging baseline from the packed record TTLs.
 func (r *CachingResolver) cacheLifetime(msg *dns.Msg, signed bool) time.Duration {
 	ttl := time.Duration(math.MaxInt32) * time.Second
 
-	if isNegativeCacheResponse(msg) {
+	if util.IsNegativeResponse(msg) {
 		ttl = r.cfg.CacheTimeNegative.ToDuration()
 		if r.cfg.MaxCachingTime.IsAboveZero() {
 			ttl = min(ttl, r.cfg.MaxCachingTime.ToDuration())

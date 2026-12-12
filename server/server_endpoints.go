@@ -248,6 +248,18 @@ func getSmallestTTLFromAnswer(msg *dns.Msg) uint32 {
 	for _, a := range msg.Answer[1:] {
 		ttl = min(ttl, a.Header().Ttl)
 	}
+	if util.IsNegativeResponse(msg) {
+		hasSOA := false
+		for _, rr := range msg.Ns {
+			if soa, ok := rr.(*dns.SOA); ok {
+				hasSOA = true
+				ttl = min(ttl, soa.Hdr.Ttl, soa.Minttl)
+			}
+		}
+		if !hasSOA {
+			return 0
+		}
+	}
 
 	return ttl
 }
