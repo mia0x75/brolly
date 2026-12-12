@@ -103,7 +103,7 @@ func (q clientQuery) normalizeResponse(res *dns.Msg) {
 	if q.asked(res) {
 		res.Question[0] = q.question
 	}
-	res.RecursionAvailable = q.recursionDesired
+	res.RecursionAvailable = true
 	res.CheckingDisabled = q.checkingDisabled
 
 	if !q.wantsAD {

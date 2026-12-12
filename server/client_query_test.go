@@ -111,6 +111,45 @@ func TestClientQueryCDEchoAfterRequestMutation(t *testing.T) {
 	}
 }
 
+func TestClientQueryRecursionAvailableOnWire(t *testing.T) {
+	for _, mode := range []string{"success", "cached", "upstream failure", "resolution error"} {
+		for _, rd := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/RD=%t", mode, rd), func(t *testing.T) {
+				backend := NewMockChainedResolver(t)
+				backend.EXPECT().Resolve(mock.Anything, mock.Anything).RunAndReturn(
+					func(_ context.Context, req *model.Request) (*model.Response, error) {
+						req.Req.RecursionDesired = !rd
+						if mode == "resolution error" {
+							return nil, errors.New("synthetic resolution failure")
+						}
+						reply := new(dns.Msg).SetReply(req.Req)
+						reply.RecursionAvailable = false
+						if mode == "upstream failure" {
+							reply.Rcode = dns.RcodeServerFailure
+						}
+						responseType := model.ResponseTypeRESOLVED
+						if mode == "cached" {
+							responseType = model.ResponseTypeCACHED
+						}
+
+						return &model.Response{Res: reply, RType: responseType}, nil
+					})
+				srv := &Server{cfg: &config.Config{Upstreams: config.Upstreams{
+					Timeout: config.Duration(time.Second),
+				}}, queryResolver: backend}
+				query := new(dns.Msg).SetQuestion("recursion.example.", dns.TypeA)
+				query.RecursionDesired = rd
+				reply := clientQueryWireReply(t, srv, query)
+				require.True(t, reply.RecursionAvailable)
+				require.Equal(t, rd, reply.RecursionDesired)
+				if mode == "upstream failure" || mode == "resolution error" {
+					require.Equal(t, dns.RcodeServerFailure, reply.Rcode)
+				}
+			})
+		}
+	}
+}
+
 func clientQueryWireReply(t *testing.T, srv *Server, query *dns.Msg) *dns.Msg {
 	t.Helper()
 	raw, err := query.Pack()

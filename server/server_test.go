@@ -2317,7 +2317,7 @@ var _ = Describe("Running DNS server", func() {
 			reply := new(dns.Msg)
 			Expect(reply.Unpack(writer.Body.Bytes())).Should(Succeed())
 			Expect(reply.Rcode).Should(Equal(dns.RcodeServerFailure))
-			Expect(reply.RecursionAvailable).Should(Equal(rd))
+			Expect(reply.RecursionAvailable).Should(BeTrue())
 			Expect(reply.AuthenticatedData).Should(BeFalse())
 			if edns {
 				Expect(reply.IsEdns0()).ShouldNot(BeNil())
