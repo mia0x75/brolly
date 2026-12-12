@@ -86,17 +86,24 @@ check-docker:
 
 all: build test lint ## Build binary (with tests)
 
+# Capture a sentinel after pwd so path newlines survive; remove it and pwd's newline.
 clean: export BIN_OUT_DIR := $(BIN_OUT_DIR)
 clean: ## cleans output directory
-	@output_dir="$$BIN_OUT_DIR"; \
+	@start_dir=$$(pwd -P && printf .) || exit 1; \
+	start_dir=$${start_dir%??}; \
+	output_dir="$$BIN_OUT_DIR"; \
 	if [ -z "$$output_dir" ]; then \
 		printf '%s\n' 'BIN_OUT_DIR must not be empty' >&2; exit 1; \
 	fi; \
 	if [ ! -d "$$output_dir" ]; then exit 0; fi; \
 	CDPATH= cd -- "$$output_dir" || exit 1; \
-	output_dir=$$(pwd -P) || exit 1; \
+	output_dir=$$(pwd -P && printf .) || exit 1; \
+	output_dir=$${output_dir%??}; \
 	case "$$output_dir" in /|//) \
 		printf '%s\n' 'Refusing to clean the filesystem root' >&2; exit 1;; \
+	esac; \
+	case "$$start_dir" in "$$output_dir"|"$$output_dir"/*) \
+		printf '%s\n' 'Refusing to clean the working directory or its ancestors' >&2; exit 1;; \
 	esac; \
 	rm -rf -- ./*
 
