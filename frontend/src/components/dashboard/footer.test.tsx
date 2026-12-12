@@ -4,7 +4,7 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-test("footer shows the running version, release links, and unavailable states", async () => {
+test("footer keeps documentation and version links across version states", async () => {
   const browser = new Window({ url: "https://localhost/" });
   const globals = {
     window: browser,
@@ -107,6 +107,13 @@ test("footer shows the running version, release links, and unavailable states", 
             link.textContent?.includes("GitHub"),
         ),
       );
+      const documentation = links.find((link) =>
+        link.textContent?.includes("Documentation"),
+      );
+      assert.ok(documentation, "the footer must link to Documentation");
+      assert.equal(documentation.href, "https://mia0x75.github.io/brolly/");
+      assert.equal(documentation.target, "_blank");
+      assert.ok(documentation.relList.contains("noreferrer"));
       const release = links.find((link) =>
         link.href.includes("/releases/tag/"),
       );

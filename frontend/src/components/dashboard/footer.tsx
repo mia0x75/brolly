@@ -41,14 +41,24 @@ export function Footer() {
             versionLabel
           )}
         </span>
-        <a
-          href={REPOSITORY_URL}
-          target="_blank"
-          rel="noreferrer"
-          className="text-foreground underline-offset-4 hover:underline"
-        >
-          GitHub ↗
-        </a>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <a
+            href="https://mia0x75.github.io/brolly/"
+            target="_blank"
+            rel="noreferrer"
+            className="text-foreground underline-offset-4 hover:underline"
+          >
+            Documentation ↗
+          </a>
+          <a
+            href={REPOSITORY_URL}
+            target="_blank"
+            rel="noreferrer"
+            className="text-foreground underline-offset-4 hover:underline"
+          >
+            GitHub ↗
+          </a>
+        </div>
       </div>
     </footer>
   );
