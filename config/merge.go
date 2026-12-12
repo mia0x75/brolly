@@ -34,6 +34,10 @@ func mergeConfigFiles(files []configFile) ([]byte, error) {
 		}
 
 		for _, doc := range docs {
+			if err := resolveMergeKeys(doc); err != nil {
+				return nil, fmt.Errorf("can't parse config file %s: %w", file.path, err)
+			}
+
 			if merged == nil {
 				merged = doc
 
@@ -180,6 +184,47 @@ func resolveNode(node *yaml.Node, state *resolveState) (*yaml.Node, error) {
 	}
 
 	return &clone, nil
+}
+
+// resolveMergeKeys applies YAML map inheritance before documents are overlaid.
+// Explicit keys always win, regardless of whether they appear before or after
+// the merge key, and earlier maps in a merge sequence take precedence.
+func resolveMergeKeys(node *yaml.Node) error {
+	for _, child := range node.Content {
+		if err := resolveMergeKeys(child); err != nil {
+			return err
+		}
+	}
+	if node.Kind != yaml.MappingNode {
+		return nil
+	}
+
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Tag != "!!merge" {
+			continue
+		}
+
+		source := node.Content[i+1]
+		node.Content = append(node.Content[:i], node.Content[i+2:]...)
+		sources := []*yaml.Node{source}
+		if source.Kind == yaml.SequenceNode {
+			sources = source.Content
+		}
+		for _, mapping := range sources {
+			if mapping.Kind != yaml.MappingNode {
+				return errors.New("map merge requires map or sequence of maps as the value")
+			}
+			for j := 0; j+1 < len(mapping.Content); j += 2 {
+				if mappingValueIndex(node, mapping.Content[j]) < 0 {
+					node.Content = append(node.Content, mapping.Content[j], mapping.Content[j+1])
+				}
+			}
+		}
+
+		break
+	}
+
+	return nil
 }
 
 // checkDuplicateKeys rejects duplicate scalar keys within any mapping in the

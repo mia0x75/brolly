@@ -220,6 +220,49 @@ var _ = Describe("Config file merging", func() {
 	})
 
 	Describe("mergeConfigFiles", func() {
+		DescribeTable("applies YAML merge keys before later file overrides",
+			func(base, overlay string, expected map[any]any) {
+				Expect(merge2(base, overlay)).Should(Equal(expected))
+			},
+			Entry("explicit values before merge key", "base: &base {start: '12:00', end: '18:00'}\ntarget: {start: '09:00', <<: *base}", "target: {start: '10:00'}",
+				yamlMap("base: {start: '12:00', end: '18:00'}\ntarget: {start: '10:00', end: '18:00'}")),
+			Entry("explicit values after merge key", "base: &base {start: '12:00', end: '18:00'}\ntarget: {<<: *base, start: '09:00'}", "target: {start: '10:00'}",
+				yamlMap("base: {start: '12:00', end: '18:00'}\ntarget: {start: '10:00', end: '18:00'}")),
+			Entry("first mapping wins in a merge sequence", "target: {<<: [{start: '09:00'}, {start: '12:00', end: '18:00'}]}", "target: {extra: kept}",
+				yamlMap("target: {start: '09:00', end: '18:00', extra: kept}")),
+			Entry("later file recursively overlays inherited mappings", "<<: {target: {start: '12:00', end: '18:00'}}", "target: {start: '10:00'}",
+				yamlMap("target: {start: '10:00', end: '18:00'}")),
+			Entry("nested merge keys inside sequences", "targets: [{<<: {start: '12:00', end: '18:00'}, start: '09:00'}]", "extra: kept",
+				yamlMap("targets: [{start: '09:00', end: '18:00'}]\nextra: kept")),
+			Entry("explicit mappings replace inherited mappings within a document", "<<: {target: {start: '12:00', end: '18:00'}}\ntarget: {start: '09:00'}", "target: {start: '10:00'}",
+				yamlMap("target: {start: '10:00'}")),
+		)
+
+		DescribeTable("rejects invalid merge keys before overlays can hide them", func(source string) {
+			_, err := mergeConfigFiles([]configFile{
+				{path: "invalid.yaml", data: []byte(source)},
+				{path: "overlay.yaml", data: []byte("target: replaced")},
+			})
+			Expect(err).Should(HaveOccurred())
+			Expect(err.Error()).Should(ContainSubstring("invalid.yaml"))
+		},
+			Entry("scalar merge source", "target: {<<: value}"),
+			Entry("non-mapping sequence member", "target: {<<: [{start: '12:00'}, value]}"),
+			Entry("duplicate merge keys", "target: {<<: {start: '12:00'}, <<: {end: '18:00'}}"),
+			Entry("duplicate inherited keys", "target: {<<: {start: '12:00', start: '09:00'}}"),
+		)
+
+		It("resolves merge keys before applying later document overlays", func() {
+			merged, err := mergeConfigFiles([]configFile{
+				{path: "00_base.yaml", data: []byte("blocking:\n  schedules:\n    source: &source\n      start: '12:00'\n      end: '18:00'\n      weekdays: [mon]\n    target:\n      start: '09:00'\n      <<: *source\n")},
+				{path: "10_overlay.yaml", data: []byte("blocking:\n  schedules:\n    target: {start: '10:00'}\n")},
+			})
+
+			Expect(err).Should(Succeed())
+			Expect(roundtrip(merged)).Should(Equal(yamlMap(
+				"blocking: {schedules: {source: {start: '12:00', end: '18:00', weekdays: [mon]}, target: {start: '10:00', end: '18:00', weekdays: [mon]}}}")))
+		})
+
 		It("merges disjoint upstream groups", func() {
 			merged, err := mergeConfigFiles([]configFile{
 				{path: "00_default.yaml", data: []byte("upstreams:\n  groups:\n    default: [8.8.8.8]\n  strategy: parallel_best\n")},

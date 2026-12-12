@@ -314,7 +314,7 @@ func TestSetAuthTargets(t *testing.T) {
 	})
 }
 
-func TestSetAuthRefusesShadowedDirectoryCredentials(t *testing.T) {
+func TestSetAuthPreservesDirectoryCredentialsAcrossMergeKeys(t *testing.T) {
 	t.Parallel()
 	for _, merge := range []string{
 		"<<: {auth: {username: previous-admin, passwordHash: '%s'}}\n",
@@ -326,15 +326,20 @@ func TestSetAuthRefusesShadowedDirectoryCredentials(t *testing.T) {
 			last := []byte("# keep the last file\nlog: {level: info}\n")
 			require.NoError(t, os.WriteFile(filepath.Join(path, "a.yml"), first, 0o600))
 			require.NoError(t, os.WriteFile(filepath.Join(path, "z.yml"), last, 0o644))
-			require.ErrorContains(t, SetAuth(path, testAuth()), "effective credentials")
-			for name, expected := range map[string][]byte{"a.yml": first, "z.yml": last} {
-				actual, err := os.ReadFile(filepath.Join(path, name))
-				require.NoError(t, err)
-				assert.Equal(t, expected, actual)
-			}
+			require.NoError(t, SetAuth(path, testAuth()))
+			actual, err := os.ReadFile(filepath.Join(path, "a.yml"))
+			require.NoError(t, err)
+			assert.Equal(t, first, actual)
+			actual, err = os.ReadFile(filepath.Join(path, "z.yml"))
+			require.NoError(t, err)
+			assert.Contains(t, string(actual), "auth:")
+			cfg := Config{sourcePath: path}
+			effective, err := cfg.ReadAuth()
+			require.NoError(t, err)
+			assert.Equal(t, testAuth(), effective)
 			entries, err := os.ReadDir(path)
 			require.NoError(t, err)
-			assert.Len(t, entries, 2, "refused writes must not leave locks or temporary files")
+			assert.Len(t, entries, 2, "credential writes must not leave locks or temporary files")
 		})
 	}
 }

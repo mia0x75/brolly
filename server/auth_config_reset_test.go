@@ -18,7 +18,7 @@ func TestDirectoryAuthResetVerifiesEffectiveCredentials(t *testing.T) {
 	hash, err := auth.HashPassword([]byte(authTestPassword))
 	require.NoError(t, err)
 	firstPath := filepath.Join(path, "a.yml")
-	first := fmt.Sprintf("auth: {username: admin}\n<<: {auth: {username: admin, passwordHash: %q}}\n", hash)
+	first := fmt.Sprintf("auth: {username: admin, passwordHash: %q}\n<<: {auth: {username: admin, passwordHash: %q}}\n", hash, hash)
 	require.NoError(t, os.WriteFile(firstPath, []byte(first), 0o600))
 	lastPath := filepath.Join(path, "z.yml")
 	last := []byte("log: {level: info}\n")
@@ -30,16 +30,10 @@ func TestDirectoryAuthResetVerifiesEffectiveCredentials(t *testing.T) {
 	newHash, err := auth.HashPassword([]byte("MOCK_NEW_PASSWORD"))
 	require.NoError(t, err)
 	replacement := config.Auth{Username: "admin", PasswordHash: newHash}
-	require.ErrorContains(t, config.SetAuth(path, replacement), "effective credentials")
-	unchanged, err := os.ReadFile(lastPath)
-	require.NoError(t, err)
-	assert.Equal(t, last, unchanged)
-	assert.Equal(t, http.StatusOK, authTestRequest(handler, http.MethodGet, "/api/status", login.Token).Code)
-
-	// An administrator can move the merge before auth, then safely retry the reset.
-	first = fmt.Sprintf("<<: {auth: {username: admin, passwordHash: %q}}\nauth: {username: admin, passwordHash: %q}\n", hash, hash)
-	require.NoError(t, os.WriteFile(firstPath, []byte(first), 0o600))
 	require.NoError(t, config.SetAuth(path, replacement))
+	unchanged, err := os.ReadFile(firstPath)
+	require.NoError(t, err)
+	assert.Equal(t, []byte(first), unchanged)
 	assert.Equal(t, http.StatusUnauthorized, authTestRequest(handler, http.MethodGet, "/api/status", login.Token).Code)
 	assert.Equal(t, http.StatusUnauthorized, authTestLoginAttempt(t, handler, "192.0.2.2:1234", authTestPassword).Code)
 	fresh := authTestSignIn(t, handler, "MOCK_NEW_PASSWORD")
