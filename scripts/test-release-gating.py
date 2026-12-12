@@ -338,6 +338,14 @@ class MakefileGatingTest(unittest.TestCase):
                     self.assertNotIn(filter_name, push)
 
 
+class ReleaseMetadataTest(unittest.TestCase):
+    def test_release_uses_tag_prerelease_detection(self):
+        release = yaml.load(
+            (ROOT / ".goreleaser.yml").read_text(), Loader=yaml.BaseLoader
+        )["release"]
+        self.assertEqual(release.get("prerelease"), "auto")
+
+
 class SmokeProcessTest(unittest.TestCase):
     def run_function(self, name, owned_alive=False, winpid="4242", platform="windows"):
         source = (ROOT / "scripts/smoke-test.sh").read_text()

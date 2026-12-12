@@ -97,6 +97,7 @@ builds:
 
 release:
   draft: true
+  prerelease: auto
   # Deleting and re-pushing a tag does not remove the existing draft's assets.
   use_existing_draft: true
   replace_existing_artifacts: true
