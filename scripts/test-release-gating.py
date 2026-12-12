@@ -309,6 +309,40 @@ git() { printf '%s\\n' v0.0.0; }
 
 
 class MakefileGatingTest(unittest.TestCase):
+    def test_build_timestamps_with_portable_date(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            date = Path(workdir) / "date"
+            date.write_text(
+                "#!/bin/sh\n"
+                "case \"$*\" in\n"
+                "  '-u +%Y-%m-%dT%H:%M:%SZ') printf '%s\\n' '2026-12-12T04:00:00Z' ;;\n"
+                "  *) printf '%s\\n' 'date: unsupported option' >&2; exit 1 ;;\n"
+                "esac\n"
+            )
+            date.chmod(0o755)
+            environment = os.environ.copy()
+            environment.pop("BUILD_TIME", None)
+            environment["PATH"] = str(date.parent) + os.pathsep + environment["PATH"]
+            for override, expected in (
+                (None, "2026-12-12T04:00:00Z"),
+                ("2026-12-12T12:00:00+08:00", "2026-12-12T12:00:00+08:00"),
+            ):
+                for target, argument in (
+                    ("build", "-X github.com/mia0x75/brolly/util.BuildTime="),
+                    ("docker-build", "--build-arg BUILD_TIME="),
+                ):
+                    with self.subTest(build_time=override, target=target):
+                        arguments = ["make", "-n", target, "VERSION=mock-version"]
+                        if override is not None:
+                            arguments.append("BUILD_TIME=" + override)
+                        result = subprocess.run(
+                            arguments, cwd=ROOT, env=environment,
+                            text=True, capture_output=True, check=False,
+                        )
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn(argument + expected, result.stdout)
+                        self.assertEqual(result.stderr, "")
+
     def test_main_and_version_tags_trigger_push_checks(self):
         for filename in ("makefile.yml", "codeql-analysis.yml", "development-docker.yml"):
             workflow = yaml.load(

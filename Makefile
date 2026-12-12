@@ -2,7 +2,7 @@
 .DEFAULT_GOAL:=help
 
 VERSION?=$(shell git describe --always --tags)
-BUILD_TIME?=$(shell date --iso-8601=seconds)
+BUILD_TIME?=$(shell date -u '+%Y-%m-%dT%H:%M:%SZ')
 DOCKER_IMAGE_NAME=mia0x75/brolly
 
 BINARY_NAME:=brolly
@@ -26,7 +26,7 @@ GO_BUILD_LD_FLAGS:=\
 	-s \
 	${EXTRA_LD_FLAGS} \
 	-X github.com/mia0x75/brolly/util.Version=${VERSION} \
-	-X github.com/mia0x75/brolly/util.BuildTime=$(shell date -d "${BUILD_TIME}" '+%Y%m%d-%H%M%S') \
+	-X github.com/mia0x75/brolly/util.BuildTime=${BUILD_TIME} \
 	-X github.com/mia0x75/brolly/util.Architecture=${GOARCH}${GOARM}
 
 GO_BUILD_OUTPUT:=$(BIN_OUT_DIR)/$(BINARY_NAME)$(BINARY_SUFFIX)
