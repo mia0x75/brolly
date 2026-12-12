@@ -11,29 +11,30 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestStrictResolverPreservesUpstreamErrors(t *testing.T) {
+func TestStrictResolverPreservesFirstFailureReply(t *testing.T) {
 	request := newRequest("host.example.", dns.Type(dns.TypeA))
 	message := new(dns.Msg).SetRcode(request.Req, dns.RcodeServerFailure)
 	message.SetEdns0(1232, false)
 	message.IsEdns0().Option = []dns.EDNS0{&dns.EDNS0_EDE{
 		InfoCode: dns.ExtendedErrorCodeNoReachableAuthority, ExtraText: "mock upstream failure",
 	}}
-	failure := &UpstreamServerError{Msg: message}
+	failure := &model.Response{Res: message}
 	upstreams := make([]Resolver, 0, 2)
-	for _, err := range []error{failure, context.DeadlineExceeded} {
+	for i := range 2 {
 		upstream := &mockResolver{ResolveFn: func(context.Context, *model.Request) (*model.Response, error) {
-			return nil, err
+			if i == 0 {
+				return failure, nil
+			}
+
+			return nil, context.DeadlineExceeded
 		}}
 		upstream.On("Resolve", mock.Anything).Return(nil, nil)
 		upstreams = append(upstreams, upstream)
 	}
 	response, err := newStrictResolver(config.UpstreamGroup{}, upstreams).Resolve(t.Context(), request)
-	require.Nil(t, response)
-	var actual *UpstreamServerError
-	require.ErrorAs(t, err, &actual)
-	require.Same(t, failure, actual)
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	require.Equal(t, "mock upstream failure", actual.Msg.IsEdns0().Option[0].(*dns.EDNS0_EDE).ExtraText)
+	require.NoError(t, err)
+	require.Same(t, failure, response)
+	require.Equal(t, "mock upstream failure", response.Res.IsEdns0().Option[0].(*dns.EDNS0_EDE).ExtraText)
 }
 
 func TestStrictResolverReturnsSuccessfulFallback(t *testing.T) {

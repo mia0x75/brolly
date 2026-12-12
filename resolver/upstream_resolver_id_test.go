@@ -37,15 +37,14 @@ func TestPlainDNSExchangePrivateIDs(t *testing.T) {
 			upstream := new(dnsUpstreamClient)
 			for want := uint16(1); want <= 2; want++ {
 				resp, _, err := upstream.exchange(t.Context(), client, msg, addr)
-				var failure *UpstreamServerError
-				if !errors.As(err, &failure) {
-					t.Fatalf("exchange error = %v, want upstream SERVFAIL", err)
+				if err != nil {
+					t.Fatalf("exchange error = %v", err)
 				}
 				if got := <-ids; got != want {
 					t.Errorf("wire ID = %d, want independently generated ID %d", got, want)
 				}
-				if resp == nil || resp.Id != clientID || failure.Msg.Id != clientID {
-					t.Errorf("response ID was not restored: response=%v error=%v", resp, failure)
+				if resp == nil || resp.Id != clientID || resp.Rcode != dns.RcodeServerFailure {
+					t.Errorf("SERVFAIL response ID was not restored: response=%v", resp)
 				}
 				if !reflect.DeepEqual(msg.Copy(), original) {
 					t.Fatal("exchange mutated the caller's message")

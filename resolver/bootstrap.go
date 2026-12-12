@@ -337,6 +337,9 @@ func (b *Bootstrap) resolveType(ctx context.Context, hostname string, qType dns.
 	if err != nil {
 		return nil, fmt.Errorf("DNS query failed for %s (type %s): %w", hostname, qType, err)
 	}
+	if isFailure(rsp) {
+		return nil, failureError(rsp.Res.Rcode)
+	}
 
 	if rsp.Res.Rcode != dns.RcodeSuccess {
 		return nil, nil

@@ -76,7 +76,7 @@ func (r *ConditionalUpstreamResolver) processRequest(
 	domainFromQuestion := util.ExtractDomain(request.Req.Question[0])
 
 	if domain, resolver, found := r.matchingUpstream(domainFromQuestion); found {
-		resp, err := r.internalResolve(ctx, resolver, domainFromQuestion, domain, request)
+		resp, err := r.internalResolve(ctx, resolver, domain, request)
 
 		return true, resp, err
 	}
@@ -156,13 +156,12 @@ func (r *ConditionalUpstreamResolver) Resolve(ctx context.Context, request *mode
 	return response, nil
 }
 
-func (r *ConditionalUpstreamResolver) internalResolve(ctx context.Context, reso Resolver, doFQ, do string,
+func (r *ConditionalUpstreamResolver) internalResolve(ctx context.Context, reso Resolver, domain string,
 	req *model.Request,
 ) (*model.Response, error) {
 	// internal request resolution
 	ctx, logger := r.log(ctx)
 
-	req.Req.Question[0].Name = dns.Fqdn(doFQ)
 	response, err := reso.Resolve(ctx, req)
 
 	if err == nil {
@@ -173,7 +172,7 @@ func (r *ConditionalUpstreamResolver) internalResolve(ctx context.Context, reso 
 			response.Res.Question[0].Name = req.Req.Question[0].Name
 		}
 	} else {
-		return nil, fmt.Errorf("conditional upstream resolution failed for domain '%s': %w", do, err)
+		return nil, fmt.Errorf("conditional upstream resolution failed for domain '%s': %w", domain, err)
 	}
 
 	if logger.Enabled(ctx, slog.LevelDebug) {
@@ -186,7 +185,7 @@ func (r *ConditionalUpstreamResolver) internalResolve(ctx context.Context, reso 
 			slog.LevelDebug,
 			"received response from conditional upstream",
 			answer,
-			slog.Any(logFieldDomain, util.Obfuscated(do)),
+			slog.Any(logFieldDomain, util.Obfuscated(domain)),
 			slog.Any(logFieldUpstream, reso),
 		)
 	}

@@ -263,7 +263,7 @@ var _ = Describe("DNSSECResolver", func() {
 					"no reply to the DNSKEY query for ."),
 				Entry("truncated DNSKEY reply", &dns.Msg{Truncated: true}, dns.ExtendedErrorCodeNetworkError,
 					"truncated reply to the DNSKEY query for ."),
-				Entry("DNSKEY server failure", &dns.Msg{Rcode: dns.RcodeServerFailure}, dns.ExtendedErrorCodeDNSKEYMissing,
+				Entry("DNSKEY server failure", &dns.Msg{Rcode: dns.RcodeServerFailure}, dns.ExtendedErrorCodeNoReachableAuthority,
 					"SERVFAIL reply to the DNSKEY query for ."),
 				Entry("DNSKEY reply without keys", &dns.Msg{}, dns.ExtendedErrorCodeDNSKEYMissing,
 					"no records of the DNSKEY RRset in the reply to the DNSKEY query for ."),
@@ -865,17 +865,38 @@ var _ = Describe("DNSSECResolver", func() {
 				}, Entry("first answer recovers", false, false), Entry("second answer recovers", true, false),
 				Entry("failure memory expires", false, true))
 
+			DescribeTable("keeps the first validation failure when the second answer is an upstream failure",
+				func(rcode int) {
+					replies = []*dns.Msg{{Answer: []dns.RR{a}}, {Rcode: rcode}, {Answer: signed(a)}}
+					Expect(told(resolve()).InfoCode).Should(Equal(dns.ExtendedErrorCodeRRSIGsMissing))
+					Expect(asked[dns.TypeA]).Should(Equal(2))
+					Expect(told(resolve()).InfoCode).Should(Equal(dns.ExtendedErrorCodeRRSIGsMissing))
+					Expect(asked[dns.TypeA]).Should(Equal(2))
+				}, Entry("SERVFAIL", dns.RcodeServerFailure), Entry("REFUSED", dns.RcodeRefused),
+				Entry("NOTIMP", dns.RcodeNotImplemented), Entry("FORMERR", dns.RcodeFormatError))
+
+			DescribeTable("does not repeat a DNSKEY lookup that received an upstream failure",
+				func(rcode int) {
+					replies = []*dns.Msg{{Answer: signed(a)}}
+					keys = []*dns.Msg{{Rcode: rcode}, {Answer: signed(key)}}
+					Expect(told(resolve()).InfoCode).Should(Equal(dns.ExtendedErrorCodeNoReachableAuthority))
+					Expect(asked).Should(Equal(map[uint16]int{dns.TypeA: 1, dns.TypeDNSKEY: 1}))
+					Expect(told(resolve()).InfoCode).Should(Equal(dns.ExtendedErrorCodeNoReachableAuthority))
+					Expect(asked).Should(Equal(map[uint16]int{dns.TypeA: 1, dns.TypeDNSKEY: 1}))
+				}, Entry("SERVFAIL", dns.RcodeServerFailure), Entry("REFUSED", dns.RcodeRefused),
+				Entry("NOTIMP", dns.RcodeNotImplemented))
+
 			DescribeTable("does not repeat unanswered lookups but retries incomplete DNSKEY replies within limits",
 				func(firstReply, repliesOnly bool) {
 					keys = []*dns.Msg{nil, {Answer: signed(key)}}
 					want := map[uint16]int{dns.TypeA: 1, dns.TypeDNSKEY: 1}
 					code := dns.ExtendedErrorCodeNoReachableAuthority
 					if firstReply {
-						keys = append([]*dns.Msg{{Rcode: dns.RcodeServerFailure}}, keys...)
+						keys = append([]*dns.Msg{{}}, keys...)
 						want[dns.TypeDNSKEY] = 2
 					}
 					if repliesOnly {
-						keys = []*dns.Msg{{Rcode: dns.RcodeServerFailure}}
+						keys = []*dns.Msg{{}}
 						want = map[uint16]int{dns.TypeA: 2, dns.TypeDNSKEY: 4}
 						code = dns.ExtendedErrorCodeDNSKEYMissing
 					}
@@ -930,7 +951,7 @@ var _ = Describe("DNSSECResolver", func() {
 					Expect(asked).Should(Equal(map[uint16]int{dns.TypeA: 2, dns.TypeDNSKEY: 1, dns.TypeDS: 4}))
 					Expect(told(resolve()).InfoCode).Should(Equal(code))
 					Expect(asked[dns.TypeDS]).Should(Equal(4))
-				}, Entry("SERVFAIL", &dns.Msg{Rcode: dns.RcodeServerFailure}, dns.ExtendedErrorCodeNetworkError),
+				}, Entry("YXDOMAIN", &dns.Msg{Rcode: dns.RcodeYXDomain}, dns.ExtendedErrorCodeNetworkError),
 				Entry("truncated", &dns.Msg{Truncated: true}, dns.ExtendedErrorCodeNetworkError),
 				Entry("missing denial", &dns.Msg{}, dns.ExtendedErrorCodeNSECMissing))
 

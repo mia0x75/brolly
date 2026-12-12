@@ -102,9 +102,6 @@ func TestDNS64PreservesInitialTerminalReplies(t *testing.T) {
 func TestDNS64PreservesInitialErrors(t *testing.T) {
 	t.Parallel()
 	query := new(dns.Msg).SetQuestion("host.example.", dns.TypeAAAA)
-	failure := new(dns.Msg).SetRcode(query, dns.RcodeServerFailure)
-	failure.SetEdns0(1232, false)
-	util.SetEdns0Option(failure, &dns.EDNS0_EDE{InfoCode: dns.ExtendedErrorCodeNetworkError, ExtraText: "MOCK_FAILURE"})
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -113,11 +110,9 @@ func TestDNS64PreservesInitialErrors(t *testing.T) {
 		{"opaque validation", errors.New("mock validation failure")},
 		{"cancellation", fmt.Errorf("mock resolver: %w", context.Canceled)},
 		{"deadline", fmt.Errorf("mock resolver: %w", context.DeadlineExceeded)},
-		{"typed SERVFAIL before validation", fmt.Errorf("mock upstream: %w", &UpstreamServerError{Msg: failure})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			before := failure.String()
 			upstream := NewMockChainedResolver(t)
 			upstream.EXPECT().Resolve(mock.Anything, mock.Anything).Return(nil, tc.err).Once()
 			validation, err := NewDNSSECResolver(t.Context(), config.DNSSEC{Validate: true}, upstream)
@@ -126,7 +121,6 @@ func TestDNS64PreservesInitialErrors(t *testing.T) {
 			response, err := chain.Resolve(t.Context(), &model.Request{Req: query.Copy()})
 			require.ErrorIs(t, err, tc.err)
 			require.Nil(t, response)
-			require.Equal(t, before, failure.String())
 		})
 	}
 }
@@ -169,7 +163,10 @@ func TestDNS64KeepsDNSSECValidationFailureTerminal(t *testing.T) {
 		require.NotEqual(t, dns.TypeA, req.Req.Question[0].Qtype, "an unvalidated AAAA denial must not trigger synthesis")
 		message := new(dns.Msg).SetReply(req.Req)
 		if req.Req.Question[0].Qtype == dns.TypeAAAA {
-			message.Rcode = dns.RcodeRefused
+			message.Answer = []dns.RR{&dns.AAAA{
+				Hdr:  dns.RR_Header{Name: "host.example.", Rrtype: dns.TypeAAAA, Class: dns.ClassINET, Ttl: 60},
+				AAAA: net.ParseIP("2001:db8::1"),
+			}}
 		}
 
 		return &model.Response{Res: message, RType: model.ResponseTypeRESOLVED}, nil

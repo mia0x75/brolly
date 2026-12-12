@@ -207,14 +207,9 @@ func (r *CustomDNSResolver) processRequest(
 		entries, found := r.entriesFor(view, domain)
 
 		if found {
-			response = model.NewResponseWithReason(request, model.ResponseTypeCUSTOMDNS, "CUSTOM DNS")
-			for _, entry := range entries {
-				result, err := r.processDNSEntry(ctx, logger, request, view, resolvedCnames, question, entry, response.Res)
-				if err != nil {
-					return true, nil, err
-				}
-
-				response.Res.Answer = append(response.Res.Answer, result...)
+			response, err = r.processEntries(ctx, logger, request, view, resolvedCnames, entries)
+			if err != nil || isFailure(response) {
+				return true, response, err
 			}
 
 			hasAnswers := len(response.Res.Answer) > 0
@@ -268,15 +263,31 @@ func (r *CustomDNSResolver) entriesFor(view *customDNSView, domain string) (conf
 	return entries, found
 }
 
+func (r *CustomDNSResolver) processEntries(
+	ctx context.Context, logger *slog.Logger, request *model.Request, view *customDNSView,
+	resolvedCnames []string, entries config.CustomDNSEntries,
+) (*model.Response, error) {
+	question := request.Req.Question[0]
+	response := model.NewResponseWithReason(request, model.ResponseTypeCUSTOMDNS, "CUSTOM DNS")
+	for _, entry := range entries {
+		if cname, ok := entry.(*dns.CNAME); ok {
+			return r.processCNAME(ctx, logger, request, view, *cname, resolvedCnames, question, cname.Hdr.Ttl)
+		}
+		result, err := r.processDNSEntry(ctx, logger, question, entry)
+		if err != nil {
+			return nil, err
+		}
+		response.Res.Answer = append(response.Res.Answer, result...)
+	}
+
+	return response, nil
+}
+
 func (r *CustomDNSResolver) processDNSEntry(
 	ctx context.Context,
 	logger *slog.Logger,
-	request *model.Request,
-	view *customDNSView,
-	resolvedCnames []string,
 	question dns.Question,
 	entry dns.RR,
-	response *dns.Msg,
 ) ([]dns.RR, error) {
 	switch v := entry.(type) {
 	case *dns.A:
@@ -291,8 +302,6 @@ func (r *CustomDNSResolver) processDNSEntry(
 		return processServiceBinding(v, dns.TypeHTTPS, question), nil
 	case *dns.SVCB:
 		return processServiceBinding(v, dns.TypeSVCB, question), nil
-	case *dns.CNAME:
-		return r.processCNAME(ctx, logger, request, view, *v, resolvedCnames, question, v.Header().Ttl, response)
 	}
 
 	// A zone can legitimately contain record types brolly does not serve (SOA, NS,
@@ -428,15 +437,14 @@ func (r *CustomDNSResolver) processCNAME(
 	resolvedCnames []string,
 	question dns.Question,
 	ttl uint32,
-	response *dns.Msg,
-) (result []dns.RR, err error) {
+) (*model.Response, error) {
 	cname := new(dns.CNAME)
 	cname.Hdr = dns.RR_Header{Class: dns.ClassINET, Ttl: ttl, Rrtype: dns.TypeCNAME, Name: question.Name}
 	cname.Target = dns.Fqdn(targetCname.Target)
-	result = append(result, cname)
+	response := model.NewResponseWithAnswers(request, []dns.RR{cname}, model.ResponseTypeCUSTOMDNS, "CUSTOM DNS")
 
 	if question.Qtype == dns.TypeCNAME {
-		return result, nil
+		return response, nil
 	}
 
 	targetWithoutDot := strings.TrimSuffix(targetCname.Target, ".")
@@ -472,16 +480,34 @@ func (r *CustomDNSResolver) processCNAME(
 
 	// If target resolution returns NoResponse, just return the CNAME record itself
 	if targetResp == NoResponse {
-		return result, nil
+		return response, nil
 	}
 
-	result = append(result, targetResp.Res.Answer...)
-	// Preserve negative results and their cache lifetime through the alias chain.
-	response.Rcode = targetResp.Res.Rcode
-	response.Truncated = response.Truncated || targetResp.Res.Truncated
-	response.Ns = append(response.Ns, targetResp.Res.Ns...)
+	return aliasResponse(request.Req, cname, targetResp), nil
+}
 
-	return result, nil
+// A failed alias has the target's source and reason, without a successful CNAME answer.
+func aliasResponse(query *dns.Msg, cname *dns.CNAME, target *model.Response) *model.Response {
+	if isFailure(target) {
+		failure := *target
+		failure.Res = failureFor(query, target.Res)
+
+		return &failure
+	}
+
+	reply := target.Res.Copy()
+	reply.Id = query.Id
+	reply.Question = slices.Clone(query.Question)
+	reply.AuthenticatedData = false
+	reply.Answer = append([]dns.RR{cname}, reply.Answer...)
+	if target.RType == model.ResponseTypeBLOCKED {
+		blocked := *target
+		blocked.Res = reply
+
+		return &blocked
+	}
+
+	return &model.Response{Res: reply, RType: model.ResponseTypeCUSTOMDNS, Reason: "CUSTOM DNS"}
 }
 
 func (r *CustomDNSResolver) CreateAnswerFromQuestion(newFunc createAnswerFunc) {

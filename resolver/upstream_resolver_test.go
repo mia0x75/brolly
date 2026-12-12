@@ -45,7 +45,9 @@ func TestDoHCredentialSuccessDiagnostics(t *testing.T) {
 	sut := newUpstreamResolverUnchecked(cfg, &Bootstrap{})
 	t.Cleanup(func() { require.NoError(t, sut.Close()) })
 	request := newRequest("host.example.", dns.Type(dns.TypeA))
-	packed, err := new(dns.Msg).SetReply(request.Req).Pack()
+	reply := new(dns.Msg).SetReply(request.Req)
+	reply.Id = 0
+	packed, err := reply.Pack()
 	require.NoError(t, err)
 	sut.upstreamClient.(*httpUpstreamClient).client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		require.Equal(t, query, req.URL.RawQuery)
@@ -336,17 +338,15 @@ var _ = Describe("UpstreamResolver", Label("upstreamResolver"), func() {
 			})
 		})
 		When("Configured DNS resolver returns ServFail", func() {
-			It("should return error", func() {
+			It("should return the failure response", func() {
 				mockUpstream := NewMockUDPUpstreamServer().WithAnswerError(dns.RcodeServerFailure)
 
 				sutConfig.Upstream = mockUpstream.Start()
 				sut := newUpstreamResolverUnchecked(sutConfig, nil)
 
-				_, err := sut.Resolve(ctx, newRequest("example.com.", A))
-				Expect(err).Should(HaveOccurred())
-
-				var servErr *UpstreamServerError
-				Expect(errors.As(err, &servErr)).Should(BeTrue())
+				response, err := sut.Resolve(ctx, newRequest("example.com.", A))
+				Expect(err).Should(Succeed())
+				Expect(response.Res.Rcode).Should(Equal(dns.RcodeServerFailure))
 			})
 		})
 		When("Timeout occurs", func() {
@@ -833,10 +833,9 @@ var _ = Describe("UpstreamResolver", Label("upstreamResolver"), func() {
 				quicClient := sut.upstreamClient.(*quicUpstreamClient)
 				quicClient.tlsConfig.InsecureSkipVerify = true
 
-				_, err := sut.Resolve(ctx, newRequest("example.com.", A))
-				var upstreamErr *UpstreamServerError
-				Expect(errors.As(err, &upstreamErr)).Should(BeTrue())
-				Expect(upstreamErr.Msg.Rcode).Should(Equal(dns.RcodeServerFailure))
+				failure, err := sut.Resolve(ctx, newRequest("example.com.", A))
+				Expect(err).Should(Succeed())
+				Expect(failure.Res.Rcode).Should(Equal(dns.RcodeServerFailure))
 				healthy := NewMockChainedResolver(GinkgoT())
 				healthy.EXPECT().String().Return("healthy").Maybe()
 				healthy.EXPECT().Resolve(mock.Anything, mock.Anything).
@@ -1252,7 +1251,7 @@ var _ = Describe("UpstreamResolver connection pooling", Label("upstreamResolver"
 
 	Describe("TCP-only upstream client (DoT path)", func() {
 		When("the upstream responds with SERVFAIL", func() {
-			It("maps the response to an UpstreamServerError like the UDP/TCP path", func() {
+			It("returns the failure response like the UDP/TCP path", func() {
 				mockUpstream := newMockTCPUDPUpstreamServer(
 					nil, // a TCP-only client never dials UDP
 					func(req *dns.Msg) *dns.Msg {
@@ -1268,11 +1267,9 @@ var _ = Describe("UpstreamResolver connection pooling", Label("upstreamResolver"
 				client := &dnsUpstreamClient{tcpClient: &dns.Client{Net: transportTCP}}
 				url := client.fmtURL(net.ParseIP(upstream.Host), upstream.Port, "")
 
-				_, _, err := client.callExternal(ctx, newRequest("example.com.", A).Req, url)
-
-				var servErr *UpstreamServerError
-				Expect(errors.As(err, &servErr)).Should(BeTrue())
-				Expect(servErr.Msg.Rcode).Should(Equal(dns.RcodeServerFailure))
+				response, _, err := client.callExternal(ctx, newRequest("example.com.", A).Req, url)
+				Expect(err).Should(Succeed())
+				Expect(response.Rcode).Should(Equal(dns.RcodeServerFailure))
 			})
 		})
 	})

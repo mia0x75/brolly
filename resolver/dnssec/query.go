@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -188,6 +187,19 @@ var (
 	// errTruncated says that the reply to a query came truncated
 	errTruncated = errors.New("truncated reply")
 )
+
+type failureReplyError struct {
+	rcode  int
+	domain string
+}
+
+func (e *failureReplyError) Error() string {
+	return fmt.Sprintf("%s: %s for %s", errNoReply, util.RcodeName(e.rcode), e.domain)
+}
+
+func (e *failureReplyError) Unwrap() error {
+	return errNoReply
+}
 
 // budgetKey is the context key for the budget of a validation
 type budgetKey struct{}
@@ -482,9 +494,8 @@ func (v *Validator) lookup(ctx context.Context, name string, qtype uint16) (*dns
 // client is told of that (RFC 8914 §4), or nil if it does. failed is why the query got no reply
 // to read, and else reply is what it got:
 //   - No reply, or a truncated one. A query that the validation had none left for is neither.
-//   - A reply with an RCODE that reports an error, which is neither an answer nor a name error:
-//     a network error for a DS RRset (Unbound's ds_response_to_ke), missing keys for a DNSKEY
-//     RRset.
+//   - An upstream failure reply counts as no reply; YXDOMAIN is incomplete data, reported as
+//     a network error for DS records or missing keys for DNSKEY records.
 //   - For a DNSKEY RRset, a reply that does not hold it. A zone that is asked for its keys has
 //     them, so such a reply says that the upstream did not get them, not that there are none.
 //     Unbound asks again for it too (process_dnskey_response).
@@ -497,7 +508,10 @@ func (key lookupKey) incomplete(reply *dns.Msg, failed error) error {
 		return &extendedError{code: code, text: text + " the " + query, cause: failed}
 	}
 
+	var failure *failureReplyError
 	switch {
+	case errors.As(failed, &failure):
+		return told(dns.ExtendedErrorCodeNoReachableAuthority, util.RcodeName(failure.rcode)+" reply to")
 	case errors.Is(failed, errNoReply):
 		return told(dns.ExtendedErrorCodeNoReachableAuthority, "no reply to")
 	case errors.Is(failed, errTruncated):
@@ -508,10 +522,7 @@ func (key lookupKey) incomplete(reply *dns.Msg, failed error) error {
 
 	holds := func(rrType uint16) bool { return len(answerRecords(reply, key.name, rrType)) > 0 }
 
-	rcode, named := dns.RcodeToString[reply.Rcode]
-	if !named {
-		rcode = "RCODE " + strconv.Itoa(reply.Rcode)
-	}
+	rcode := util.RcodeName(reply.Rcode)
 
 	switch {
 	case reply.Rcode != dns.RcodeSuccess && reply.Rcode != dns.RcodeNameError:
@@ -568,6 +579,10 @@ func (v *Validator) queryRecords(ctx context.Context, domain string, qtype uint1
 	response, err := v.upstream.Resolve(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errNoReply, err)
+	}
+	// The upstream already tried to answer; repeating its failure repeats those attempts.
+	if util.IsFailureRcode(response.Res.Rcode) {
+		return nil, &failureReplyError{rcode: response.Res.Rcode, domain: domain}
 	}
 
 	// The upstream keeps a truncated UDP reply when its TCP retry fails. Records may be missing

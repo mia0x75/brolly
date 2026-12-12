@@ -89,7 +89,7 @@ func (r *quicUpstreamClient) callExternal(
 		return nil, 0, err
 	}
 
-	return resp, time.Since(start), servFailToError(resp)
+	return resp, time.Since(start), nil
 }
 
 // openStream opens a QUIC stream, handling 0-RTT rejection and stale connections.
@@ -139,17 +139,10 @@ func (r *quicUpstreamClient) exchangeDoQ(
 		}
 	}
 
-	originalID := msg.Id // read-only; used to restore response ID
-
-	packed, err := msg.Pack()
+	packed, err := packWithID0(msg)
 	if err != nil {
-		return nil, fmt.Errorf("can't pack message: %w", err)
+		return nil, err
 	}
-
-	// RFC 9250 §4.2: DNS Message ID MUST be 0. Bytes 0-1 are the ID in wire format.
-	// Zero the ID in the packed buffer instead of mutating msg to avoid data races
-	// when the same *dns.Msg is passed to multiple upstream resolvers concurrently.
-	packed[0], packed[1] = 0, 0
 
 	if len(packed) > math.MaxUint16 {
 		return nil, fmt.Errorf("DNS message too large for DoQ: %d bytes", len(packed))
@@ -182,15 +175,7 @@ func (r *quicUpstreamClient) exchangeDoQ(
 		return nil, fmt.Errorf("can't read DoQ response body: %w", err)
 	}
 
-	resp := new(dns.Msg)
-	if err = resp.Unpack(respBuf); err != nil {
-		return nil, fmt.Errorf("can't unpack response: %w", err)
-	}
-
-	// Restore the original message ID in the response
-	resp.Id = originalID
-
-	return resp, nil
+	return unpackReplyWithID0(respBuf, msg)
 }
 
 // getConnection returns an existing QUIC connection or creates a new one.

@@ -565,7 +565,8 @@ var _ = Describe("Bootstrap", Label("bootstrap"), func() {
 				ips, err := sut.resolve(ctx, "unknownhost.invalid", []dns.Type{A})
 
 				Expect(err).Should(HaveOccurred())
-				Expect(err.Error()).Should(ContainSubstring("no such host"))
+				Expect(errors.Is(err, errFailureReply)).Should(BeTrue())
+				Expect(err.Error()).Should(ContainSubstring("SERVFAIL"))
 				Expect(ips).Should(BeEmpty())
 			})
 		})
@@ -677,7 +678,7 @@ var _ = Describe("Bootstrap", Label("bootstrap"), func() {
 			})
 
 			It("errors for unknown host", func() {
-				bootstrapResponse := &dns.Msg{Rcode: dns.RcodeServerFailure}
+				bootstrapResponse := &dns.Msg{Rcode: dns.RcodeNameError}
 
 				bootstrapUpstream.On("Resolve", mock.Anything).Return(&model.Response{Res: bootstrapResponse}, nil)
 

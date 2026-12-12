@@ -87,7 +87,7 @@ func TestClientQueryCDEchoAfterRequestMutation(t *testing.T) {
 						case "upstream error":
 							reply.Rcode = dns.RcodeServerFailure
 
-							return nil, &resolver.UpstreamServerError{Msg: reply}
+							return &model.Response{Res: reply, RType: model.ResponseTypeRESOLVED}, nil
 						case "resolution error":
 							return nil, errors.New("upstream unavailable")
 						default:

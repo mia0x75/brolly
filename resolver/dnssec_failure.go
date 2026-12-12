@@ -111,8 +111,11 @@ func (r *DNSSECResolver) failed(
 		again.Req = request.Req.Copy()
 		again.AskedAgain = true
 		response, err := r.answer(dnssec.Again(ctx), logger, &again, q)
-		if err == nil {
+		if err == nil && (!isFailure(response) || response.RType == model.ResponseTypeBOGUS) {
 			return response, nil
+		}
+		if err == nil {
+			err = failureError(response.Res.Rcode)
 		}
 		logger.DebugContext(ctx, "no second DNSSEC reply", "error", util.Obfuscated(err.Error()))
 	}

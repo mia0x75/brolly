@@ -71,9 +71,13 @@ func (r *StrictResolver) String() string {
 func (r *StrictResolver) Resolve(ctx context.Context, request *model.Request) (*model.Response, error) {
 	ctx, logger := r.log(ctx)
 	var failures []error
+	var failure *model.Response
 
 	// start with first resolver
 	for _, resolver := range *r.resolvers.Load() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if logger.Enabled(ctx, slog.LevelDebug) {
 			logger.DebugContext(ctx, fmt.Sprintf("using %s as resolver", resolver.resolver))
 		}
@@ -94,6 +98,14 @@ func (r *StrictResolver) Resolve(ctx context.Context, request *model.Request) (*
 			continue
 		}
 
+		if isFailure(resp) {
+			if failure == nil {
+				failure = resp
+			}
+
+			continue
+		}
+
 		if logger.Enabled(ctx, slog.LevelDebug) {
 			logger.LogAttrs(
 				ctx,
@@ -105,6 +117,12 @@ func (r *StrictResolver) Resolve(ctx context.Context, request *model.Request) (*
 		}
 
 		return resp, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if failure != nil {
+		return failure, nil
 	}
 
 	return nil, errors.Join(append(failures,

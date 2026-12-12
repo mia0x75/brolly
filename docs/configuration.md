@@ -447,6 +447,18 @@ Currently available strategies:
   Although the `random` strategy might be slower than the `parallel_best` strategy, it offers more privacy since each request is sent to a single upstream.
 - `strict`: brolly forwards the request in a strict order. If the first upstream does not respond, the second is asked, and so on.
 
+SERVFAIL, REFUSED and every response code except NOERROR, NXDOMAIN and YXDOMAIN count as
+upstream failures on every transport. `parallel_best` waits for the other upstream's answer;
+`random` and `strict` try another upstream. A failure also reduces that upstream's selection
+weight for one hour. If none of the queried upstreams answers, Brolly returns the failure
+reply from the first one in configuration order, preserving its response code and extended
+DNS errors. At startup, SERVFAIL fails the test query; REFUSED does not, since a server for
+a local zone may refuse `example.com` while working correctly for its own zone.
+
+An upstream filter that blocks with REFUSED can therefore be bypassed by another upstream
+that answers. To keep the filter's decision final, use it as the only upstream in its group,
+configure it to block with NXDOMAIN or a zero address, or block the name in Brolly.
+
 !!! example
 
     ```yaml
@@ -813,6 +825,12 @@ When a CNAME record is defined and a query matches that record, brolly will:
 1. Return the CNAME record in the answer
 2. Additionally resolve the target of the CNAME and include those records in the answer
 3. Protect against CNAME loops (where CNAMEs point to each other in a loop)
+
+The alias has the target's response code. A successful or NXDOMAIN target keeps the CNAME
+chain, authority records, additional records and EDNS options, with AD clear because the
+local CNAME is unsigned. A failed target instead returns its response code and extended DNS
+errors without a CNAME answer. A locally blocked target keeps its block reason. With a
+rewrite and `fallbackUpstream`, the resolver retries the original query down the chain.
 
 The target resolution in step 2 goes through the regular resolver chain. If
 [rebinding protection](#dns-rebinding-protection) is enabled and the target resolves to a
@@ -1621,6 +1639,7 @@ When DNSSEC validation is enabled, Brolly will:
 - Use NSEC/NSEC3 records signed by their owning zone to prove NXDOMAIN, NODATA, and wildcard expansion. A NODATA bitmap must exclude both the queried type and CNAME; wildcard proofs must establish that the queried name does not exist and no closer match applies.
 - Validate RRsets in the answer and authority sections. Other RRsets in a Secure reply must also be trustworthy; unsigned authority NS records are excluded from validation and removed before setting AD.
 - Return nonempty answers to RRSIG queries without validation and clear AD, since RRSIG records have no signatures of their own. Empty answers still require denial validation.
+- Pass upstream failure replies through with their response code and extended DNS errors, without validation: SERVFAIL, REFUSED and other failure codes carry no answer to validate.
 - Return SERVFAIL with a specific EDE for Bogus replies. Validation that cannot complete below a trust anchor is also Bogus; eligible failures trigger one more upstream request, as described in [Validation Results](#validation-results).
 - Preserve the original data and clear AD for clients setting CD, so those clients can validate for themselves (RFC 4035 §3.2.2).
 - Set AD only after successful validation, remove unvalidated additional records except EDNS OPT, and remove orphan RRSIGs whose covered RRset is absent from their section.
@@ -1713,25 +1732,26 @@ reply replaces the old entry. The first validation does not store Bogus zone sta
 incomplete DS/DNSKEY reply cannot prevent the retry.
 
 - Exhausting the computation or query budget stops retries and does not cache that validation failure.
-- If any DS/DNSKEY lookup ends without a reply, the original question is not retried, avoiding another wait for upstream timeouts and retries. This resolution failure is cached immediately.
-- If both replies fail validation, or the second original query receives no reply, the failure cache refuses that query for 1 second with the same EDE, without upstream queries or validation.
+- If any DS/DNSKEY lookup ends without a reply or with an upstream failure reply, the original question is not retried, avoiding another wait for upstream timeouts and retries. This resolution failure is cached immediately.
+- If both replies fail validation, or the second original query receives no reply or an upstream failure reply, the failure cache refuses that query for 1 second with the same EDE, without upstream queries or validation.
 - A failure within one minute after the refusal ends doubles the refusal time, up to 1 minute. A successful validation or expiry of the remembered failure resets the sequence. These time limits are not configurable.
 - At most 1000 failed queries are retained, partitioned by the client's upstream group and original query form. Different flags, classes, and EDNS data are independent; name case and message ID do not affect matching. CD clients always bypass failure refusal.
 - DNS64 synthesized replies are excluded from the ordinary answer cache, preventing lost synthesis metadata from causing revalidation as unsigned upstream data. They are synthesized again when needed.
 
 The upstream must forward complete DNSSEC records. If it omits proofs twice, even a correctly
 configured zone returns SERVFAIL. DS/DNSKEY lookups retry once within the shared query budget
-when a reply is truncated, has an error response code, lacks the target DNSKEY, or contains
-neither DS records nor denial records. If either attempt ends without a reply, the original
-question is not retried. Incomplete lookups do not cache zone status, so later queries can
+when a reply is truncated, has the code YXDOMAIN, lacks the target DNSKEY, or contains
+neither DS records nor denial records. A failure reply such as SERVFAIL or REFUSED counts as
+no reply: the upstream already tried to answer. If either attempt ends without a reply, the
+original question is not retried. Incomplete lookups do not cache zone status, so later queries can
 validate again. Records that arrive and fail verification can cache the zone as Bogus for
 1 minute after the final validation.
 
 | EDE | Reason |
 | --- | --- |
-| `22 (No Reachable Authority)` | A DS/DNSKEY lookup received no reply, including upstream errors or timeouts |
-| `23 (Network Error)` | A DS/DNSKEY reply was truncated, or a DS reply returned an error such as SERVFAIL or REFUSED |
-| `9 (DNSKEY Missing)` | A DNSKEY reply had an error response code or lacked the zone's DNSKEY records |
+| `22 (No Reachable Authority)` | A DS/DNSKEY lookup received no reply, including upstream errors, timeouts, or a failure reply such as SERVFAIL or REFUSED |
+| `23 (Network Error)` | A DS/DNSKEY reply was truncated, or a DS reply returned YXDOMAIN |
+| `9 (DNSKEY Missing)` | A DNSKEY reply returned YXDOMAIN or lacked the zone's DNSKEY records |
 | `12 (NSEC Missing)` | A DS reply contained neither the target DS nor valid denial records |
 | `10 (RRSIGs Missing)` | An RRset in a signed zone had no signature |
 | `7 (Signature Expired)` | All verifiable signatures for an RRset had expired |

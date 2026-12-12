@@ -335,7 +335,7 @@ func TestCachingResolverCoalescingOwnsRequest(t *testing.T) {
 	})
 }
 
-func TestCachingResolverCoalescingKeepsErrorMessagesPrivate(t *testing.T) {
+func TestCachingResolverCoalescingKeepsFailureRepliesPrivate(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const clients = 8
 		release := make(chan struct{})
@@ -343,15 +343,16 @@ func TestCachingResolverCoalescingKeepsErrorMessagesPrivate(t *testing.T) {
 			<-release
 			msg := new(dns.Msg).SetRcode(req.Req, dns.RcodeServerFailure)
 
-			return nil, &UpstreamServerError{Msg: msg}
+			return &model.Response{Res: msg}, nil
 		}})
 		errs := make([]error, clients)
+		responses := make([]*model.Response, clients)
 		var wg sync.WaitGroup
 		for i := range clients {
 			wg.Go(func() {
 				req := newRequest("failure.example.", dns.Type(dns.TypeA))
 				req.Req.Id = uint16(i)
-				_, errs[i] = r.Resolve(t.Context(), req)
+				responses[i], errs[i] = r.Resolve(t.Context(), req)
 			})
 		}
 		synctest.Wait()
@@ -359,14 +360,14 @@ func TestCachingResolverCoalescingKeepsErrorMessagesPrivate(t *testing.T) {
 		wg.Wait()
 		seen := make(map[*dns.Msg]bool, clients)
 		for i, err := range errs {
-			upstreamErr, ok := errors.AsType[*UpstreamServerError](err)
-			if !ok {
-				t.Fatalf("request %d lost its upstream error: %v", i, err)
+			if err != nil || responses[i] == nil {
+				t.Fatalf("request %d lost its upstream failure reply: %v", i, err)
 			}
-			if seen[upstreamErr.Msg] || upstreamErr.Msg.Id != uint16(i) {
-				t.Errorf("request %d received another caller's mutable error message", i)
+			reply := responses[i].Res
+			if seen[reply] || reply.Id != uint16(i) || reply.Rcode != dns.RcodeServerFailure {
+				t.Errorf("request %d received another caller's mutable failure reply", i)
 			}
-			seen[upstreamErr.Msg] = true
+			seen[reply] = true
 		}
 	})
 }

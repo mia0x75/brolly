@@ -3,7 +3,6 @@ package resolver
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"testing"
 
@@ -85,11 +84,6 @@ func TestDNS64PreservesAErrorReplies(t *testing.T) {
 
 func TestDNS64PropagatesAErrors(t *testing.T) {
 	t.Parallel()
-	query := new(dns.Msg).SetQuestion("host.example.", dns.TypeA)
-	query.Id = 1234
-	failure := new(dns.Msg).SetRcode(query, dns.RcodeServerFailure)
-	failure.SetEdns0(1232, false)
-	util.SetEdns0Option(failure, &dns.EDNS0_EDE{InfoCode: dns.ExtendedErrorCodeNetworkError, ExtraText: "MOCK_FAILURE"})
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -98,11 +92,9 @@ func TestDNS64PropagatesAErrors(t *testing.T) {
 		{"validation", errors.New("mock validation failure")},
 		{"cancellation", context.Canceled},
 		{"deadline", context.DeadlineExceeded},
-		{"typed SERVFAIL", fmt.Errorf("mock upstream: %w", &UpstreamServerError{Msg: failure})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			before := failure.String()
 			upstream := NewMockChainedResolver(t)
 			upstream.EXPECT().Resolve(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, req *model.Request) (*model.Response, error) {
 				if req.Req.Question[0].Qtype == dns.TypeA {
@@ -118,12 +110,6 @@ func TestDNS64PropagatesAErrors(t *testing.T) {
 			response, err := Chain(NewDNS64Resolver(config.DNS64{Enable: true}), upstream).Resolve(t.Context(), request)
 			require.ErrorIs(t, err, tc.err)
 			require.Nil(t, response, "an A failure must not return successful AAAA NODATA")
-			if typed, ok := errors.AsType[*UpstreamServerError](tc.err); ok {
-				got, found := errors.AsType[*UpstreamServerError](err)
-				require.True(t, found)
-				require.Same(t, typed, got, "the server needs the typed error and EDE to assemble the AAAA failure")
-			}
-			require.Equal(t, before, failure.String())
 		})
 	}
 }

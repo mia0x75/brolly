@@ -211,6 +211,9 @@ func (r *ClientNamesResolver) resolveClientNames(ctx context.Context, ip net.IP)
 	resp, err := r.externalResolver.Resolve(ctx, &model.Request{
 		Req: util.NewMsgWithQuestion(reverse, dns.Type(dns.TypePTR)),
 	})
+	if err == nil && isFailure(resp) {
+		err = failureError(resp.Res.Rcode)
+	}
 	if err != nil {
 		logger.ErrorContext(ctx, fmt.Sprint("can't resolve client name: ", err))
 

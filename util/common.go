@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 
@@ -225,6 +226,20 @@ func ClientNameMatchesGroupName(group, clientName string) bool {
 	match, _ := filepath.Match(strings.ToLower(group), strings.ToLower(clientName))
 
 	return match
+}
+
+// IsFailureRcode reports whether the server could not answer the query (RFC 9520 section 2).
+func IsFailureRcode(rcode int) bool {
+	return rcode != dns.RcodeSuccess && rcode != dns.RcodeNameError && rcode != dns.RcodeYXDomain
+}
+
+// RcodeName returns the response code's name, or its number when unnamed.
+func RcodeName(rcode int) string {
+	if name, ok := dns.RcodeToString[rcode]; ok {
+		return name
+	}
+
+	return "RCODE " + strconv.Itoa(rcode)
 }
 
 // ExtractRecords extracts all records of type T from a DNS message's Answer section

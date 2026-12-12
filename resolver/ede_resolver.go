@@ -63,6 +63,10 @@ func (r *EDEResolver) addExtraReasoning(res *model.Response) {
 	if res.RType == model.ResponseTypeBOGUS && util.GetEdns0Option[*dns.EDNS0_EDE](res.Res) != nil {
 		return
 	}
+	// Upstream failure metadata describes the failure more precisely than its source type.
+	if isFailure(res) && (res.RType == model.ResponseTypeRESOLVED || res.RType == model.ResponseTypeCONDITIONAL) {
+		return
+	}
 
 	edeOption := new(dns.EDNS0_EDE)
 	edeOption.InfoCode = infocode

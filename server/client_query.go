@@ -1,6 +1,8 @@
 package server
 
 import (
+	"strings"
+
 	"github.com/mia0x75/brolly/model"
 	"github.com/mia0x75/brolly/util"
 	"github.com/miekg/dns"
@@ -14,6 +16,11 @@ import (
 // properties the response has to be normalized against are therefore captured before resolution
 // starts, and applied afterwards by normalizeResponse.
 type clientQuery struct {
+	id          uint16
+	opcode      int
+	question    dns.Question
+	hasQuestion bool
+
 	// maxResponseSize is the largest response the client accepts, derived from its own EDNS0
 	// buffer size rather than the buffer the chain advertised upstream.
 	maxResponseSize int
@@ -44,25 +51,58 @@ func newClientQuery(request *model.Request) clientQuery {
 	do := opt != nil && opt.Do()
 
 	// like every other resolver in the chain, only the first question is considered
-	var qType uint16
+	var question dns.Question
 	if len(request.Req.Question) > 0 {
-		qType = request.Req.Question[0].Qtype
+		question = request.Req.Question[0]
 	}
 
 	return clientQuery{
+		id:               request.Req.Id,
+		opcode:           request.Req.Opcode,
+		question:         question,
+		hasQuestion:      len(request.Req.Question) > 0,
 		maxResponseSize:  getMaxResponseSize(request),
 		hadEdns0:         opt != nil,
 		wantsDNSSEC:      do,
 		wantsAD:          do || request.Req.AuthenticatedData,
 		recursionDesired: request.Req.RecursionDesired,
 		checkingDisabled: request.Req.CheckingDisabled,
-		qType:            qType,
+		qType:            question.Qtype,
 	}
+}
+
+func (q clientQuery) asked(res *dns.Msg) bool {
+	if res == nil || !q.hasQuestion || len(res.Question) != 1 {
+		return false
+	}
+	question := res.Question[0]
+
+	return question.Qtype == q.question.Qtype && question.Qclass == q.question.Qclass &&
+		strings.EqualFold(question.Name, q.question.Name)
+}
+
+func (q clientQuery) failureReply() *dns.Msg {
+	res := new(dns.Msg)
+	res.Rcode = dns.RcodeServerFailure
+	if q.hasQuestion {
+		res.Question = []dns.Question{q.question}
+	}
+	q.normalizeResponse(res)
+
+	return res
 }
 
 // normalizeResponse adapts res to the query the client actually sent. It is the last step before
 // the response goes on the wire.
 func (q clientQuery) normalizeResponse(res *dns.Msg) {
+	res.Id = q.id
+	res.Response = true
+	res.Opcode = q.opcode
+	res.Zero = false
+	res.RecursionDesired = q.recursionDesired
+	if q.asked(res) {
+		res.Question[0] = q.question
+	}
 	res.RecursionAvailable = q.recursionDesired
 	res.CheckingDisabled = q.checkingDisabled
 

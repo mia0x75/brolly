@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"math/rand"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -80,6 +81,9 @@ func (r *upstreamResolverStatus) resolve(ctx context.Context, req *model.Request
 
 		return nil, fmt.Errorf("%s: %w", r.resolver, err)
 	}
+	if isFailure(resp) {
+		r.lastErrorTime.Store(time.Since(r.clockBase).Nanoseconds())
+	}
 
 	return resp, nil
 }
@@ -88,16 +92,30 @@ func (r *upstreamResolverStatus) resolveToChan(ctx context.Context, req *model.R
 	resp, err := r.resolve(ctx, req)
 
 	ch <- requestResponse{
-		resolver: &r.resolver,
+		upstream: r,
 		response: resp,
 		err:      err,
 	}
 }
 
 type requestResponse struct {
-	resolver *Resolver
+	upstream *upstreamResolverStatus
 	response *model.Response
 	err      error
+}
+
+type failedUpstream struct {
+	response *model.Response
+	upstream *upstreamResolverStatus
+}
+
+// Configuration order chooses the failure reply, independent of response timing.
+func firstConfigured(configured []*upstreamResolverStatus, a, b *failedUpstream) *failedUpstream {
+	if a == nil || slices.Index(configured, b.upstream) < slices.Index(configured, a.upstream) {
+		return b
+	}
+
+	return a
 }
 
 // NewParallelBestResolver creates new resolver instance
@@ -156,6 +174,9 @@ func (r *ParallelBestResolver) String() string {
 // Resolve sends the query request to multiple upstream resolvers and returns the fastest result
 func (r *ParallelBestResolver) Resolve(ctx context.Context, request *model.Request) (*model.Response, error) {
 	ctx, logger := r.log(ctx)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
 	allResolvers := *r.resolvers.Load()
 
@@ -188,27 +209,35 @@ func (r *ParallelBestResolver) Resolve(ctx context.Context, request *model.Reque
 		go resolver.resolveToChan(ctx, &owned, ch)
 	}
 
-	response, collectedErrors := evaluateResponses(ctx, logger, ch, resolvers)
+	response, failure, collectedErrors := evaluateResponses(ctx, logger, ch, allResolvers, len(resolvers))
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if response != nil {
 		return response, nil
 	}
 
-	if !r.retryWithDifferentResolver {
-		return nil, fmt.Errorf("resolution failed: %w", errors.Join(collectedErrors...))
+	if r.retryWithDifferentResolver {
+		return r.retryWithDifferent(ctx, logger, request, allResolvers, resolvers, failure, collectedErrors)
+	}
+	if failure != nil {
+		return failure.response, nil
 	}
 
-	return r.retryWithDifferent(ctx, logger, request, resolvers)
+	return nil, fmt.Errorf("resolution failed: %w", errors.Join(collectedErrors...))
 }
 
 func evaluateResponses(
 	ctx context.Context,
 	logger *slog.Logger,
 	ch <-chan requestResponse,
-	resolvers []*upstreamResolverStatus,
-) (*model.Response, []error) {
+	configured []*upstreamResolverStatus,
+	asked int,
+) (*model.Response, *failedUpstream, []error) {
 	var collectedErrors []error
+	var failure *failedUpstream
 
-	for len(collectedErrors) < len(resolvers) {
+	for range asked {
 		result := <-ch
 
 		if result.err != nil {
@@ -217,10 +246,16 @@ func evaluateResponses(
 					ctx,
 					slog.LevelDebug,
 					fmt.Sprint("resolution failed from resolver, cause: ", result.err),
-					slog.Any("resolver", *result.resolver),
+					slog.Any("resolver", result.upstream.resolver),
 				)
 			}
-			collectedErrors = append(collectedErrors, fmt.Errorf("resolver: %q error: %w", *result.resolver, result.err))
+			collectedErrors = append(collectedErrors, fmt.Errorf("resolver: %q error: %w", result.upstream.resolver, result.err))
+
+			continue
+		}
+		if isFailure(result.response) {
+			failure = firstConfigured(configured, failure,
+				&failedUpstream{response: result.response, upstream: result.upstream})
 
 			continue
 		}
@@ -230,29 +265,43 @@ func evaluateResponses(
 				ctx,
 				slog.LevelDebug,
 				"using response from resolver",
-				slog.Any("resolver", *result.resolver),
+				slog.Any("resolver", result.upstream.resolver),
 				slog.Any(logFieldAnswer, util.LogAnswer(result.response.Res.Answer)),
 			)
 		}
 
-		return result.response, nil
+		return result.response, nil, nil
 	}
 
-	return nil, collectedErrors
+	return nil, failure, collectedErrors
 }
 
 func (r *ParallelBestResolver) retryWithDifferent(
-	ctx context.Context, logger *slog.Logger, request *model.Request, resolvers []*upstreamResolverStatus,
+	ctx context.Context, logger *slog.Logger, request *model.Request, configured, asked []*upstreamResolverStatus,
+	failure *failedUpstream, firstErrors []error,
 ) (*model.Response, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	// second try (if retryWithDifferentResolver == true)
-	resolver := weightedRandom(*r.resolvers.Load(), resolvers)
+	resolver := weightedRandom(configured, asked)
 	if logger.Enabled(ctx, slog.LevelDebug) {
 		logger.DebugContext(ctx, fmt.Sprintf("using %s as second resolver", resolver.resolver))
 	}
 
 	resp, err := resolver.resolve(ctx, request)
-	if err != nil {
-		return nil, fmt.Errorf("resolution retry failed: %w", err)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
+	if err != nil || isFailure(resp) {
+		if err == nil {
+			failure = firstConfigured(configured, failure, &failedUpstream{response: resp, upstream: resolver})
+		}
+		if failure != nil {
+			return failure.response, nil
+		}
+
+		return nil, fmt.Errorf("resolution retry failed: %w", errors.Join(append(firstErrors, err)...))
 	}
 
 	if logger.Enabled(ctx, slog.LevelDebug) {

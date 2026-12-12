@@ -140,6 +140,9 @@ func skipValidationReason(request *model.Request, response *model.Response) stri
 	if response.Res.Truncated {
 		return "truncated response"
 	}
+	if isFailure(response) {
+		return util.RcodeName(response.Res.Rcode) + ", which is no answer"
+	}
 	// Locally assigned response types distinguish private or synthesized data from public answers.
 	if response.RType != model.ResponseTypeRESOLVED && response.RType != model.ResponseTypeCACHED {
 		return fmt.Sprintf("trusted-local/synthesized response (%s)", response.RType)

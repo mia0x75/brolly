@@ -149,6 +149,9 @@ progress in the error message.
       could not obtain a trustworthy answer — so it is a resolution error, not a block, and is
       counted as `errors` together with queries a resolver failed outright.
 
+    An upstream failure reply, such as SERVFAIL or REFUSED, counts under its response type's
+    category. It is a response rather than a query that failed without a reply.
+
     The `blocked` / `filtered` split also applies to the `perHour` series, which carries both.
     Together with `dropped` (rate-limited), the categories above partition every query, so they
     always add up to `queries`.

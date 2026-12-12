@@ -512,6 +512,7 @@ var _ = Describe("Running DNS server", func() {
 				Expect(raw).Should(HaveLen(size))
 				response, err := util.NewMsgWithAnswer(name, 123, A, "123.124.122.122")
 				Expect(err).Should(Succeed())
+				response.SetReply(msg)
 				upstream := NewMockChainedResolver(GinkgoT())
 				upstream.EXPECT().Resolve(mock.Anything, mock.MatchedBy(func(req *model.Request) bool {
 					return req.Req.Len() == size && req.Req.Question[0].Name == name

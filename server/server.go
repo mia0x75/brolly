@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"runtime"
 	"runtime/debug"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1038,16 +1037,13 @@ type msgWriter interface {
 
 func (s *Server) handleReq(ctx context.Context, request *model.Request, w msgWriter) error {
 	query := newClientQuery(request)
-	response, err := s.resolve(ctx, request)
+	response, err := s.resolveQuery(ctx, request, query)
 	switch {
 	case errors.Is(err, resolver.ErrRateLimited):
 		return err
 	case err != nil:
 		log.FromCtx(ctx).ErrorContext(ctx, fmt.Sprint("error on processing request:", err))
-		m := new(dns.Msg)
-		m.SetRcode(request.Req, dns.RcodeServerFailure)
-		query.normalizeResponse(m)
-		err := w.WriteMsg(m)
+		err := w.WriteMsg(query.failureReply())
 		util.LogOnError(ctx, "can't write message: ", err)
 	default:
 		err := w.WriteMsg(response.Res)
@@ -1057,7 +1053,13 @@ func (s *Server) handleReq(ctx context.Context, request *model.Request, w msgWri
 	return nil
 }
 
-func (s *Server) resolve(ctx context.Context, request *model.Request) (response *model.Response, rerr error) {
+func (s *Server) resolve(ctx context.Context, request *model.Request) (*model.Response, error) {
+	return s.resolveQuery(ctx, request, newClientQuery(request))
+}
+
+func (s *Server) resolveQuery(
+	ctx context.Context, request *model.Request, query clientQuery,
+) (response *model.Response, rerr error) {
 	defer func() {
 		if val := recover(); val != nil {
 			rerr = fmt.Errorf("panic occurred: %v", val)
@@ -1070,10 +1072,6 @@ func (s *Server) resolve(ctx context.Context, request *model.Request) (response 
 	ctx, cancel := context.WithTimeout(ctx, timeoutDuration)
 
 	defer cancel()
-
-	// The resolver chain mutates request.Req in place, so capture what the client itself asked for
-	// up front: the response is normalized against that, not the mutated request.
-	query := newClientQuery(request)
 
 	// Brolly doesn't implement DNS Cookies (RFC 7873), so a Server Cookie a client returns is one
 	// an upstream issued and brolly can neither validate nor reissue it. Forwarding it is worse
@@ -1096,15 +1094,10 @@ func (s *Server) resolve(ctx context.Context, request *model.Request) (response 
 
 		response, err = s.queryResolver.Resolve(ctx, request)
 		if err != nil {
-			if upstreamErr, ok := errors.AsType[*resolver.UpstreamServerError](err); ok {
-				// Internal rewrites and CNAME lookups may have used a different question.
-				reply := upstreamErr.Msg.Copy()
-				reply.Id = request.Req.Id
-				reply.Question = slices.Clone(request.Req.Question)
-				response = &model.Response{Res: reply, RType: model.ResponseTypeRESOLVED, Reason: upstreamErr.Error()}
-			} else {
-				return nil, fmt.Errorf("query resolution failed: %w", err)
-			}
+			return nil, fmt.Errorf("query resolution failed: %w", err)
+		}
+		if response == nil || !query.asked(response.Res) {
+			return nil, errors.New("query resolution ended with a reply to another question")
 		}
 	}
 

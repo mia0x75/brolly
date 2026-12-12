@@ -6,6 +6,7 @@ import (
 
 	"github.com/mia0x75/brolly/log"
 	"github.com/mia0x75/brolly/model"
+	"github.com/mia0x75/brolly/util"
 	"github.com/miekg/dns"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -108,7 +109,7 @@ var _ = Describe("Validation that cannot be completed", func() {
 
 			// The verdict says of a lookup without reply, and of no other, that it got none
 			verdict := refused(ede, text)
-			if reply == noReply {
+			if reply == noReply || util.IsFailureRcode(reply.Rcode) {
 				verdict = unanswered(text)
 			}
 
@@ -127,8 +128,8 @@ var _ = Describe("Validation that cannot be completed", func() {
 		},
 		Entry("no reply to the DNSKEY query for the trust anchor, which is not asked again",
 			"DNSKEY example.", noReply, noReachableAuthority, "no reply to the DNSKEY query for example.", 1),
-		Entry("a server failure for the DNSKEY RRset of the trust anchor, twice",
-			"DNSKEY example.", servfail, dnskeyMissing, "SERVFAIL reply to the DNSKEY query for example.", 2),
+		Entry("a server failure for the DNSKEY RRset of the trust anchor, once",
+			"DNSKEY example.", servfail, noReachableAuthority, "SERVFAIL reply to the DNSKEY query for example.", 1),
 		Entry("a truncated reply for the DNSKEY RRset of the trust anchor, twice",
 			"DNSKEY example.", truncated, networkError, "truncated reply to the DNSKEY query for example.", 2),
 		Entry("a reply without the DNSKEY RRset of the trust anchor, twice",
@@ -136,10 +137,10 @@ var _ = Describe("Validation that cannot be completed", func() {
 			"no records of the DNSKEY RRset in the reply to the DNSKEY query for example.", 2),
 		Entry("no reply to the DS query for the zone, which is not asked again",
 			"DS signed.example.", noReply, noReachableAuthority, "no reply to the DS query for signed.example.", 1),
-		Entry("a server failure for the DS RRset of the zone, twice",
-			"DS signed.example.", servfail, networkError, "SERVFAIL reply to the DS query for signed.example.", 2),
-		Entry("a refusal for the DS RRset of the zone, twice",
-			"DS signed.example.", refusal, networkError, "REFUSED reply to the DS query for signed.example.", 2),
+		Entry("a server failure for the DS RRset of the zone, once",
+			"DS signed.example.", servfail, noReachableAuthority, "SERVFAIL reply to the DS query for signed.example.", 1),
+		Entry("a refusal for the DS RRset of the zone, once",
+			"DS signed.example.", refusal, noReachableAuthority, "REFUSED reply to the DS query for signed.example.", 1),
 		Entry("a truncated reply for the DS RRset of the zone, twice",
 			"DS signed.example.", truncated, networkError, "truncated reply to the DS query for signed.example.", 2),
 		Entry("a DS reply without the DS RRset of the zone and without its denial, twice",
@@ -151,16 +152,16 @@ var _ = Describe("Validation that cannot be completed", func() {
 		Entry("no reply to the DNSKEY query for the zone, which is not asked again",
 			"DNSKEY signed.example.", noReply, noReachableAuthority,
 			"no reply to the DNSKEY query for signed.example.", 1),
-		Entry("a server failure for the DNSKEY RRset of the zone, twice",
-			"DNSKEY signed.example.", servfail, dnskeyMissing, "SERVFAIL reply to the DNSKEY query for signed.example.", 2),
+		Entry("a server failure for the DNSKEY RRset of the zone, once",
+			"DNSKEY signed.example.", servfail, noReachableAuthority, "SERVFAIL reply to the DNSKEY query for signed.example.", 1),
 		Entry("a truncated reply for the DNSKEY RRset of the zone, twice",
 			"DNSKEY signed.example.", truncated, networkError,
 			"truncated reply to the DNSKEY query for signed.example.", 2),
 		Entry("a reply without the DNSKEY RRset of the zone, twice",
 			"DNSKEY signed.example.", noAnswer, dnskeyMissing,
 			"no records of the DNSKEY RRset in the reply to the DNSKEY query for signed.example.", 2),
-		Entry("a refusal for the DNSKEY RRset of the zone, twice",
-			"DNSKEY signed.example.", refusal, dnskeyMissing, "REFUSED reply to the DNSKEY query for signed.example.", 2),
+		Entry("a refusal for the DNSKEY RRset of the zone, once",
+			"DNSKEY signed.example.", refusal, noReachableAuthority, "REFUSED reply to the DNSKEY query for signed.example.", 1),
 		Entry("a name error for the DNSKEY RRset of the zone, twice",
 			"DNSKEY signed.example.", nameError, dnskeyMissing,
 			"no records of the DNSKEY RRset in the reply to the DNSKEY query for signed.example.", 2),
@@ -173,13 +174,10 @@ var _ = Describe("Validation that cannot be completed", func() {
 			Expect(v.Validate(ctx, signed, question)).Should(secure)
 			Expect(asked(query)).Should(Equal(2))
 		},
-		Entry("after a server failure for the DNSKEY RRset of the trust anchor", "DNSKEY example.", servfail),
 		Entry("after a truncated reply for the DNSKEY RRset of the trust anchor", "DNSKEY example.", truncated),
 		Entry("after a reply without the DNSKEY RRset of the trust anchor", "DNSKEY example.", noAnswer),
-		Entry("after a server failure for the DS RRset of the zone", "DS signed.example.", servfail),
 		Entry("after a truncated reply for the DS RRset of the zone", "DS signed.example.", truncated),
 		Entry("after a DS reply without DS RRset and without its denial", "DS signed.example.", noAnswer),
-		Entry("after a server failure for the DNSKEY RRset of the zone", "DNSKEY signed.example.", servfail),
 		Entry("after a truncated reply for the DNSKEY RRset of the zone", "DNSKEY signed.example.", truncated),
 		Entry("after a reply without the DNSKEY RRset of the zone", "DNSKEY signed.example.", noAnswer),
 		Entry("after a name error for the DNSKEY RRset of the zone", "DNSKEY signed.example.", nameError),
@@ -190,7 +188,7 @@ var _ = Describe("Validation that cannot be completed", func() {
 		// that may make three has none left for the DNSKEY RRset of the zone.
 		logger, _ := log.NewMockLogger()
 
-		once["DS "+c.child] = servfail
+		once["DS "+c.child] = truncated
 		v = NewValidator(ctx, c.anchors, logger, upstream, 1, 10, 150, 3, 3600)
 
 		Expect(v.Validate(ctx, signed, question)).Should(Equal(Verdict{
@@ -199,7 +197,7 @@ var _ = Describe("Validation that cannot be completed", func() {
 		}))
 		Expect(c.queries).Should(Equal([]string{"DNSKEY example.", "DS signed.example.", "DS signed.example."}))
 
-		once["DS "+c.child] = servfail
+		once["DS "+c.child] = truncated
 		v = NewValidator(ctx, c.anchors, logger, upstream, 1, 10, 150, 4, 3600)
 
 		Expect(v.Validate(ctx, signed, question)).Should(secure)
@@ -208,14 +206,14 @@ var _ = Describe("Validation that cannot be completed", func() {
 	It("makes a lookup that could not be completed once for a validation, whatever needs it", func() {
 		// The answer has the RRSIGs of two signers, signed.example. and a zone below it. The walk
 		// to either needs the DS RRset of signed.example.: the second walk asks no more for it.
-		c.replies["DS "+c.child] = servfail
+		c.replies["DS "+c.child] = truncated
 		question.Name = "www.sub." + c.child
 		answer := signedA(question.Name, "192.0.2.1", c.childKey, c.childPriv, "sub."+c.child)
 		answer.Answer = append(answer.Answer,
 			signRRset(answer.Answer[:1], dns.TypeA, c.childKey, c.childPriv, c.child))
 
 		Expect(v.Validate(ctx, answer, question)).Should(Equal(
-			refused(networkError, "SERVFAIL reply to the DS query for signed.example.")))
+			refused(networkError, "truncated reply to the DS query for signed.example.")))
 		Expect(c.queries).Should(Equal([]string{"DNSKEY example.", "DS signed.example.", "DS signed.example."}))
 	})
 
@@ -398,7 +396,7 @@ var _ = Describe("Validation that cannot be completed", func() {
 		})
 
 		It("validates when the lookup is answered at its second try", func() {
-			once["DNSKEY c.example."] = servfail
+			once["DNSKEY c.example."] = truncated
 
 			Expect(v.Validate(ctx, answer, question)).Should(secure)
 			Expect(asked("DNSKEY c.example.")).Should(Equal(2))
