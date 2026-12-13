@@ -170,8 +170,8 @@ WHERE 1 = 1`)
 	}
 
 	if filter.search != "" {
-		builder.WriteString(` AND domain_id IN (SELECT id FROM entities WHERE value LIKE ? ESCAPE '\')`)
-		args = append(args, likePattern(filter.search))
+		builder.WriteString(` AND domain_id IN (SELECT id FROM entities WHERE instr(unicode_lower(value), ?) > 0)`)
+		args = append(args, strings.ToLower(filter.search))
 	}
 
 	if filter.responseType != "" {
@@ -182,9 +182,9 @@ WHERE 1 = 1`)
 
 	if filter.client != "" {
 		builder.WriteString(` AND client_id IN
-  (SELECT id FROM clients WHERE ip LIKE ? ESCAPE '\' OR name LIKE ? ESCAPE '\')`)
-		pattern := likePattern(filter.client)
-		args = append(args, pattern, pattern)
+  (SELECT id FROM clients WHERE instr(unicode_lower(ip), ?) > 0 OR instr(unicode_lower(name), ?) > 0)`)
+		query := strings.ToLower(filter.client)
+		args = append(args, query, query)
 	}
 
 	if filter.questionType != "" {
@@ -301,14 +301,6 @@ func parseQueryLogsCursor(cursor string) (int64, error) {
 
 func formatQueryLogsCursor(entry *QueryLogReadEntry) string {
 	return strconv.FormatInt(entry.ID, 10)
-}
-
-// likePattern builds a substring LIKE pattern and escapes the wildcards that
-// may appear in user input.
-func likePattern(value string) string {
-	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-
-	return "%" + replacer.Replace(value) + "%"
 }
 
 // CleanUp deletes query logs older than the requested number of months (1-12,

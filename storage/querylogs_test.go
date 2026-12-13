@@ -101,6 +101,53 @@ VALUES (?, 0, 0, 0, 1, 1, '', 0)`, id)
 	}
 }
 
+func TestQueryLogsPageUnicodeSearch(t *testing.T) {
+	resetStorageState()
+	t.Cleanup(resetStorageState)
+	require.NoError(t, InitDB(filepath.Join(t.TempDir(), "unicode-search.db")))
+	require.NoError(t, BatchInsertQueryLogs([]*QueryLogEntry{
+		{Domain: "münchen.example", ClientIP: "2001:DB8::1", ClientName: "CAFÉ"},
+		{Domain: "MÜNCHEN.example", ClientIP: "192.0.2.1", ClientName: "café"},
+		{Domain: `literal%_\ü.example`, ClientName: `device%_\É`},
+		{Domain: "literal-other.example", ClientName: "device-other"},
+	}))
+	for _, tc := range []struct {
+		name, search, client string
+		want                 int
+	}{
+		{"uppercase domain", "MÜNCHEN", "", 2},
+		{"lowercase domain", "münchen", "", 2},
+		{"uppercase client", "", "CAFÉ", 2},
+		{"lowercase client", "", "café", 2},
+		{"IPv6 case", "", "2001:db8::1", 1},
+		{"literal domain metacharacters", `%_\Ü`, "", 1},
+		{"literal client metacharacters", "", `%_\é`, 1},
+		{"literal domain percent", "%", "", 1},
+		{"literal domain underscore", "_", "", 1},
+		{"literal domain backslash", `\`, "", 1},
+		{"literal client percent", "", "%", 1},
+		{"literal client underscore", "", "_", 1},
+		{"literal client backslash", "", `\`, 1},
+		{"combined filters", "MÜNCHEN", "café", 2},
+		{"unmatched domain", "other-ü", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			page, err := GetQueryLogsPage(t.Context(), "", 10, tc.search, "", tc.client, "")
+			require.NoError(t, err)
+			require.Len(t, page.Entries, tc.want)
+		})
+	}
+	page, err := GetQueryLogsPage(t.Context(), "", 1, "MÜNCHEN", "", "café", "")
+	require.NoError(t, err)
+	require.Len(t, page.Entries, 1)
+	require.True(t, page.HasMore)
+	older, err := GetQueryLogsPage(t.Context(), page.NextCursor, 1, "MÜNCHEN", "", "café", "")
+	require.NoError(t, err)
+	require.Len(t, older.Entries, 1)
+	require.Less(t, older.Entries[0].ID, page.Entries[0].ID)
+	require.False(t, older.HasMore)
+}
+
 func TestRetentionCutoff(t *testing.T) {
 	newYork, err := time.LoadLocation("America/New_York")
 	require.NoError(t, err)

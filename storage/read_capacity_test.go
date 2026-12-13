@@ -29,11 +29,11 @@ func TestAdministrativeReadsLeaveWriterCapacity(t *testing.T) {
 		require.NoError(t, err)
 		held = append(held, conn)
 		require.NoError(t, conn.Raw(func(raw any) error {
-			return raw.(*sqlite3.SQLiteConn).RegisterFunc("like", func(pattern, value, _escape string) bool {
+			return raw.(*sqlite3.SQLiteConn).RegisterFunc("unicode_lower", func(value string) string {
 				active.Add(1)
 				<-release
 
-				return strings.Contains(value, strings.Trim(pattern, "%"))
+				return strings.ToLower(value)
 			}, false)
 		}))
 	}
