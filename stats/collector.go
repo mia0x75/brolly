@@ -329,7 +329,6 @@ type liveAggregate struct {
 	byResponseType, byQueryType, byResponseCode map[string]int64
 	domains, blockedDomains, clients            map[string]int64
 	hourly                                      []*bucket
-	dropped, errs                               int64
 	oldest                                      time.Time
 }
 
@@ -358,8 +357,6 @@ func (c *Collector) mergeLiveBuckets(now time.Time) liveAggregate {
 		addInto(agg.domains, b.domains)
 		addInto(agg.blockedDomains, b.blockedDomains)
 		addInto(agg.clients, b.clients)
-		agg.dropped += b.dropped
-		agg.errs += b.errors
 		agg.hourly = append(agg.hourly, b)
 
 		if agg.oldest.IsZero() || b.hourStart.Before(agg.oldest) {
