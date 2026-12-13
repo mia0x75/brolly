@@ -295,7 +295,11 @@ export function TrendChart({ range, onRangeChange }: TrendChartProps) {
                 Queries over time
               </CardTitle>
               <CardDescription>
-                DNS query volume and blocking activity
+                {range === "7d"
+                  ? "Last 168 hours, including the current hour"
+                  : range === "30d"
+                    ? "Last 180 four-hour intervals, including the current interval"
+                    : "DNS query volume and blocking activity"}
               </CardDescription>
             </div>
             <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">

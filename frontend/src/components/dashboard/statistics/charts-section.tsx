@@ -31,7 +31,11 @@ export function ChartsSection() {
     <div className="space-y-6">
       <TrendChart range={chartRange} onRangeChange={setChartRange} />
       <TopListsSection
-        description="Most active domains and clients"
+        description={
+          topListsRange === "7d" || topListsRange === "30d"
+            ? "Calendar days including today, in server time"
+            : "Most active domains and clients"
+        }
         icon={ListOrdered}
         controls={
           <div className="flex flex-wrap items-center gap-2 sm:justify-end">

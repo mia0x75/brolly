@@ -18,6 +18,26 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestLongWindowBoundsAtNoon(t *testing.T) {
+	now := time.Date(2026, time.June, 30, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		window string
+		days   int
+		step   time.Duration
+	}{
+		{"7d", 7, time.Hour},
+		{"30d", 30, 4 * time.Hour},
+	} {
+		t.Run(tc.window, func(t *testing.T) {
+			_, start, end := topWindowBounds(now, tc.window)
+			midnight := now.Add(-12 * time.Hour)
+			require.Equal(t, midnight.AddDate(0, 0, 1-tc.days).Unix(), start)
+			require.Equal(t, midnight.Unix(), end)
+			require.Equal(t, now.AddDate(0, 0, -tc.days).Add(tc.step), trendAxisStart(now, trendSpecFor(tc.window)))
+		})
+	}
+}
+
 func TestQueryTypesWindowAcrossMidnightDST(t *testing.T) {
 	const childFlag = "BROLLY_TEST_QUERY_TYPES_MIDNIGHT_DST"
 	if os.Getenv(childFlag) != "1" {
