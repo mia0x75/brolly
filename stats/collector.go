@@ -168,7 +168,12 @@ func (c *Collector) Record(s Sample) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	b := c.currentBucket(c.now())
+	now := c.now()
+	// A clock correction can put a recorded sample before the original start.
+	if now.Before(c.startTime) {
+		c.startTime = now.UTC()
+	}
+	b := c.currentBucket(now)
 
 	// Only answered queries contribute to the response-time average; drops and
 	// errors have no meaningful "response" latency.
@@ -249,7 +254,7 @@ func (c *Collector) evict(now time.Time) {
 	for k, b := range c.buckets {
 		// Keep only buckets whose hour starts strictly within the window, so the
 		// oldest retained data is never older than windowHours.
-		if !b.hourStart.After(cutoff) {
+		if !b.hourStart.After(cutoff) || b.hourStart.After(now) {
 			delete(c.buckets, k)
 		}
 	}
@@ -343,7 +348,7 @@ func (c *Collector) mergeLiveBuckets(now time.Time) liveAggregate {
 	cutoff := now.Add(-windowHours * time.Hour)
 
 	for _, b := range c.buckets {
-		if !b.hourStart.After(cutoff) {
+		if !b.hourStart.After(cutoff) || b.hourStart.After(now) {
 			continue // stale; not yet evicted by a Record
 		}
 
@@ -397,6 +402,9 @@ func (c *Collector) Snapshot() Result {
 
 	if agg.oldest.After(res.Start) {
 		res.Start = agg.oldest
+	}
+	if res.Start.After(now) {
+		res.Start = now
 	}
 
 	return res

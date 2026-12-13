@@ -207,6 +207,27 @@ var _ = Describe("Collector", func() {
 	})
 
 	Describe("windowing", func() {
+		It("excludes future hours after a clock correction", func() {
+			clk := &fakeClock{t: mustParse("2026-06-08T10:30:00Z")}
+			c := newCollectorWithClock(clk.now)
+			c.Record(answered("CACHED", "A", "NOERROR", "future.test", "client"))
+			clk.t = clk.t.Add(-2 * time.Hour)
+			res := c.Snapshot()
+			Expect(res.PerHour).To(BeEmpty())
+			Expect(res.Start).To(BeTemporally("<=", res.End))
+			c.Record(answered("RESOLVED", "A", "NOERROR", "current.test", "client"))
+			Expect(c.buckets).To(HaveLen(1))
+			res = c.Snapshot()
+			Expect(res.Summary.Queries).To(Equal(int64(2)))
+			Expect(namesOf(res.TopDomains)).To(ConsistOf("current.test"))
+			corrected := clk.t
+			Expect(res.Start).To(BeTemporally("==", corrected))
+			clk.t = clk.t.Add(2*time.Hour + time.Minute)
+			res = c.Snapshot()
+			Expect(res.PerHour).To(HaveLen(1))
+			Expect(res.Start).To(BeTemporally("==", corrected))
+		})
+
 		It("evicts buckets older than 24h but keeps the all-time summary", func() {
 			clk := &fakeClock{t: mustParse("2026-06-08T00:30:00Z")}
 			c := newCollectorWithClock(clk.now)
