@@ -177,6 +177,31 @@ func TestNumericQueryTypesRemainDistinct(t *testing.T) {
 	}
 }
 
+func TestOmittedDurationPreservesLatency(t *testing.T) {
+	require.NoError(t, storage.CloseDB())
+	t.Cleanup(func() { require.NoError(t, storage.CloseDB()) })
+	w, err := querylog.NewAsyncLogWriter(t.Context(), filepath.Join(t.TempDir(), "latency.db"),
+		config.QueryLogRetention{}, time.Hour, 100)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, w.Close()) })
+	cfg := &config.QueryLog{Fields: []config.QueryLogField{config.QueryLogFieldQuestion}}
+	r := &QueryLoggingResolver{configurable: withConfig(cfg)}
+	request := newRequest("latency.test.", A)
+	response := &Response{RType: ResponseTypeRESOLVED, Res: new(dns.Msg)}
+	w.Write(r.createLogEntry(request, response, time.Now(), 40, false))
+	cfg.Fields = append(cfg.Fields, config.QueryLogFieldDuration)
+	w.Write(r.createLogEntry(request, response, time.Now(), 20, false))
+	require.NoError(t, w.Close())
+	page, err := storage.GetQueryLogsPage(t.Context(), "", 2, "", "", "", "")
+	require.NoError(t, err)
+	require.Len(t, page.Entries, 2)
+	require.EqualValues(t, 20, page.Entries[0].DurationMs)
+	require.Zero(t, page.Entries[1].DurationMs)
+	global, err := storage.GetGlobalStats(storage.GranularityAllTime, 0)
+	require.NoError(t, err)
+	require.EqualValues(t, 30, global.AverageResponseMs())
+}
+
 type countedLogAnswer struct {
 	dns.RR
 

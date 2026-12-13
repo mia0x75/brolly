@@ -295,10 +295,11 @@ func (r *QueryLoggingResolver) createLogEntry(request *model.Request, response *
 	start time.Time, durationMs int64, includeAnswer bool,
 ) *querylog.LogEntry {
 	entry := querylog.LogEntry{
-		Start:          start,
-		ClientIP:       defaultClientIP,
-		BrollyInstance: r.instanceID,
-		Outcome:        response.RType.String(),
+		Start:            start,
+		ClientIP:         defaultClientIP,
+		BrollyInstance:   r.instanceID,
+		Outcome:          response.RType.String(),
+		MetricDurationMs: durationMs,
 	}
 
 	for _, f := range r.cfg.Fields {

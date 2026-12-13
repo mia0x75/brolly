@@ -102,15 +102,16 @@ func (w *AsyncLogWriter) Write(entry *LogEntry) {
 	}
 
 	e := &storage.QueryLogEntry{
-		Timestamp:    entry.Start.UnixMilli(),
-		ClientIP:     entry.ClientIP,
-		ClientName:   strings.Join(entry.ClientNames, "; "),
-		Domain:       util.ExtractDomainOnly(entry.QuestionName),
-		QueryType:    entry.QuestionType,
-		ResponseType: entry.ResponseType,
-		Outcome:      entry.Outcome,
-		Reason:       entry.ResponseReason,
-		DurationMs:   uint32(max(0, min(entry.DurationMs, int64(maxDurationMs)))),
+		Timestamp:        entry.Start.UnixMilli(),
+		ClientIP:         entry.ClientIP,
+		ClientName:       strings.Join(entry.ClientNames, "; "),
+		Domain:           util.ExtractDomainOnly(entry.QuestionName),
+		QueryType:        entry.QuestionType,
+		ResponseType:     entry.ResponseType,
+		Outcome:          entry.Outcome,
+		Reason:           entry.ResponseReason,
+		DurationMs:       uint32(max(0, min(entry.DurationMs, int64(maxDurationMs)))),
+		MetricDurationMs: uint32(max(0, min(entry.MetricDurationMs, int64(maxDurationMs)))),
 	}
 
 	select {
@@ -347,7 +348,7 @@ func (w *AsyncLogWriter) flushContext(
 // addWindowDeltas folds one entry into the trailing window rollups. It is a
 // no-op until the rollups have been built from the day buckets.
 func (a *aggregationMaps) addWindowDeltas(
-	entry *storage.QueryLogEntry, ts, now time.Time, entity, label, category string,
+	domain string, ts, now time.Time, entity, label, category string, duration uint32,
 ) {
 	if !storage.WindowRollupsReady() {
 		return
@@ -358,13 +359,12 @@ func (a *aggregationMaps) addWindowDeltas(
 			continue
 		}
 
-		if entry.Domain != "" {
-			a.add(storage.DimensionDomain, spec.Granularity, 0, entry.Domain, entry.Domain,
-				category, entry.DurationMs)
+		if domain != "" {
+			a.add(storage.DimensionDomain, spec.Granularity, 0, domain, domain, category, duration)
 		}
 
 		if entity != "" {
-			a.add(storage.DimensionClient, spec.Granularity, 0, entity, label, category, entry.DurationMs)
+			a.add(storage.DimensionClient, spec.Granularity, 0, entity, label, category, duration)
 		}
 	}
 }
@@ -377,6 +377,10 @@ func (a *aggregationMaps) aggregate(entries []*storage.QueryLogEntry, now time.T
 }
 
 func (a *aggregationMaps) addEntry(entry *storage.QueryLogEntry, now time.Time) {
+	duration := entry.MetricDurationMs
+	if duration == 0 {
+		duration = entry.DurationMs
+	}
 	ts := time.UnixMilli(entry.Timestamp)
 	responseType := entry.Outcome
 	if responseType == "" {
@@ -394,15 +398,15 @@ func (a *aggregationMaps) addEntry(entry *storage.QueryLogEntry, now time.Time) 
 	} {
 		bucket := storage.BucketStart(ts, granularity)
 
-		a.add(storage.DimensionGlobal, granularity, bucket, "", "", category, entry.DurationMs)
+		a.add(storage.DimensionGlobal, granularity, bucket, "", "", category, duration)
 
 		if entry.Domain != "" {
 			a.add(storage.DimensionDomain, granularity, bucket, entry.Domain, entry.Domain,
-				category, entry.DurationMs)
+				category, duration)
 		}
 
 		if entity != "" {
-			a.add(storage.DimensionClient, granularity, bucket, entity, label, category, entry.DurationMs)
+			a.add(storage.DimensionClient, granularity, bucket, entity, label, category, duration)
 		}
 	}
 
@@ -412,10 +416,10 @@ func (a *aggregationMaps) addEntry(entry *storage.QueryLogEntry, now time.Time) 
 	//
 	// While the rollups are being rebuilt they are skipped: the rebuild reads
 	// the day buckets, which already contain every committed entry.
-	a.addWindowDeltas(entry, ts, now, entity, label, category)
+	a.addWindowDeltas(entry.Domain, ts, now, entity, label, category, duration)
 
 	a.add(storage.DimensionGlobal, storage.GranularityAllTime, 0,
-		"", "", category, entry.DurationMs)
+		"", "", category, duration)
 
 	qtype := entry.QueryType
 	if qtype == "" {
@@ -428,7 +432,7 @@ func (a *aggregationMaps) addEntry(entry *storage.QueryLogEntry, now time.Time) 
 	if category == storage.StatError {
 		qtypeDelta.Errors = 1
 	} else {
-		qtypeDelta.TotalLatencyMs = uint64(entry.DurationMs)
+		qtypeDelta.TotalLatencyMs = uint64(duration)
 	}
 	if blocked {
 		qtypeDelta.Blocked = 1

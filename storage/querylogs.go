@@ -20,15 +20,16 @@ const (
 
 // QueryLogEntry is a single parsed query log record destined for the query_logs table.
 type QueryLogEntry struct {
-	Timestamp    int64 // Unix milliseconds
-	ClientIP     string
-	ClientName   string
-	Domain       string
-	QueryType    string
-	ResponseType string
-	Outcome      string // Kept in memory so field selection cannot change metric categories.
-	Reason       string
-	DurationMs   uint32
+	Timestamp        int64 // Unix milliseconds
+	ClientIP         string
+	ClientName       string
+	Domain           string
+	QueryType        string
+	ResponseType     string
+	Outcome          string // Kept in memory so field selection cannot change metric categories.
+	Reason           string
+	DurationMs       uint32
+	MetricDurationMs uint32 // The measured latency is independent of the selected log fields.
 }
 
 // QueryLogReadEntry is a row from the query_logs table for read operations.

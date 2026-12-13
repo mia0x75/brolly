@@ -3,18 +3,19 @@ package querylog
 import "time"
 
 type LogEntry struct {
-	Start          time.Time
-	ClientIP       string
-	ClientNames    []string
-	DurationMs     int64
-	ResponseReason string
-	ResponseType   string
-	Outcome        string
-	ResponseCode   string
-	QuestionType   string
-	QuestionName   string
-	Answer         string
-	BrollyInstance string
+	Start            time.Time
+	ClientIP         string
+	ClientNames      []string
+	DurationMs       int64
+	MetricDurationMs int64
+	ResponseReason   string
+	ResponseType     string
+	Outcome          string
+	ResponseCode     string
+	QuestionType     string
+	QuestionName     string
+	Answer           string
+	BrollyInstance   string
 }
 
 type Writer interface {
