@@ -32,13 +32,6 @@ func LoggerInCtx(ctx context.Context) (*slog.Logger, bool) {
 	return logger, ok && logger != nil
 }
 
-// WrapCtx derives an immutable, explicitly scoped logger.
-func WrapCtx(ctx context.Context, wrap func(*slog.Logger) *slog.Logger) (context.Context, *slog.Logger) {
-	logger := wrap(FromCtx(ctx))
-
-	return NewCtx(ctx, logger)
-}
-
 // CtxWithAttrs adds request-scoped fields. Handlers read them only for enabled
 // records; disabled logging does not derive a logger or resolve deferred values.
 func CtxWithAttrs(ctx context.Context, attrs ...slog.Attr) context.Context {

@@ -36,8 +36,6 @@ import (
 const (
 	maxUDPBufferSize = 65535
 	dnsWriteTimeout  = 2 * time.Second
-	caExpiryYears    = 10
-	certExpiryYears  = 5
 
 	networkUDP    = "udp"
 	networkTCP    = "tcp"
