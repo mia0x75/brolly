@@ -14,6 +14,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestRefreshStatsWithoutStorage(t *testing.T) {
+	require.NoError(t, storage.CloseDB())
+	response := httptest.NewRecorder()
+	handleRefreshStats(response, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/stats/refresh", nil))
+	require.Equal(t, http.StatusServiceUnavailable, response.Code)
+	require.Contains(t, response.Body.String(), "statistics unavailable")
+}
+
 func TestQueryLogsPreserveSlowDuration(t *testing.T) {
 	require.NoError(t, storage.CloseDB())
 	t.Cleanup(func() { require.NoError(t, storage.CloseDB()) })

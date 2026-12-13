@@ -636,8 +636,13 @@ func handleQueryTypesBreakdown(w http.ResponseWriter, r *http.Request) {
 // handleRefreshStats serves POST /api/stats/refresh. It invalidates cached
 // dashboard snapshots; all_time metrics are already authoritative, so no raw
 // log recalculation is needed.
-func handleRefreshStats(w http.ResponseWriter, _ *http.Request) {
+func handleRefreshStats(w http.ResponseWriter, r *http.Request) {
 	invalidateDashboardCache()
+	if _, err := dashboardCache.getSummary(r.Context()); err != nil {
+		writeErr(w, http.StatusServiceUnavailable, "statistics unavailable: check SQLite query logging")
+
+		return
+	}
 	writeJSON(w, map[string]string{"status": "ok"})
 }
 

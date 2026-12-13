@@ -63,7 +63,7 @@ export function Operations() {
   // Point in time the running cleanup was started.
   const cleanupStartedAt = useRef(0);
 
-  const invalidateStatistics = async () => {
+  const invalidateStatistics = async (requireSummary = false) => {
     await Promise.all(
       [
         "stats-snapshot",
@@ -74,7 +74,10 @@ export function Operations() {
         "search-clients",
       ].map(async (key) => {
         await queryClient.cancelQueries({ queryKey: [key] });
-        await queryClient.invalidateQueries({ queryKey: [key] });
+        await queryClient.invalidateQueries(
+          { queryKey: [key] },
+          { throwOnError: requireSummary && key === "stats-snapshot" },
+        );
       }),
     );
   };
@@ -112,9 +115,16 @@ export function Operations() {
   });
 
   const refreshStatisticsMutation = useMutation({
-    mutationFn: refreshStatistics,
+    mutationFn: async () => {
+      await refreshStatistics();
+      await invalidateStatistics(true);
+      // A cancelled refetch can resolve with the previous, still invalidated snapshot.
+      const snapshot = queryClient.getQueryState(["stats-snapshot"]);
+      if (snapshot?.status !== "success" || snapshot.isInvalidated) {
+        throw new Error("The statistics summary was not updated.");
+      }
+    },
     onSuccess: () => {
-      void invalidateStatistics();
       toast.success("Statistics have been refreshed");
     },
     onError: (error: Error) => {

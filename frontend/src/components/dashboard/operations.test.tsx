@@ -571,6 +571,7 @@ for (const scenario of [
         window.document.querySelectorAll("button"),
       ).find((button) => button.textContent?.trim() === label);
       assert.ok(button, `Missing button: ${label}`);
+      await waitFor(() => !button.disabled);
       await act(async () => button.click());
     };
     try {
@@ -589,6 +590,7 @@ for (const scenario of [
         );
       });
       await waitFor(() => summaryRequests === 1);
+      const initialNotices = toast.getHistory().length;
       if (scenario.operation === "refresh") {
         await clickButton("Refresh Stats");
       } else if (clearsCache) {
@@ -645,6 +647,41 @@ for (const scenario of [
         assert.equal(
           client.getQueryState([query.queryKey[0], "inactive"])?.isInvalidated,
           replacesStatistics,
+        );
+      }
+      if (scenario.operation === "refresh") {
+        const success = "Statistics have been refreshed";
+        assert.ok(
+          toast
+            .getHistory()
+            .slice(initialNotices)
+            .some((item) => "title" in item && item.title === success),
+        );
+        const start = toast.getHistory().length;
+        const pending = Promise.withResolvers<Response>();
+        let reads = 0;
+        globalThis.fetch = async (input) => {
+          if (String(input) !== "/api/stats/summary") return Response.json({});
+          if (scenario.cached && ++reads === 1) return pending.promise;
+          return Response.json({}, { status: 503 });
+        };
+        await clickButton("Refresh Stats");
+        if (scenario.cached) {
+          await waitFor(() => reads === 1);
+          await clickButton("Clear DNS Cache");
+          await waitFor(() => reads > 1);
+          pending.resolve(Response.json(summary));
+        }
+        await waitFor(() => !client.isMutating());
+        const notices = toast.getHistory().slice(start);
+        assert.ok(
+          notices.some(
+            (item) =>
+              "title" in item && item.title === "Failed to refresh statistics",
+          ),
+        );
+        assert.ok(
+          !notices.some((item) => "title" in item && item.title === success),
         );
       }
       if (scenario.operation === "refresh" && !scenario.cached) {

@@ -622,10 +622,10 @@ paths:
       operationId: dashboardStatsRefresh
       tags:
         - dashboard
-      summary: Invalidate cached dashboard statistics
+      summary: Refresh the dashboard summary and invalidate cached rankings
       description: >-
-        Invalidates dashboard snapshots so subsequent reads rebuild them from
-        authoritative SQLite metrics. Does not recalculate counters from raw
+        Invalidates dashboard snapshots and reads the summary from SQLite
+        before reporting success. Does not recalculate counters from raw
         query logs. Cookie-authenticated requests require X-Brolly-CSRF: 1.
       responses:
         '200':
@@ -634,6 +634,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/api.RefreshResponse'
+        '503':
+          description: The SQLite statistics summary is unavailable
   /stats/cleanup:
     post:
       operationId: dashboardStatsCleanup
