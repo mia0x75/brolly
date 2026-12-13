@@ -28,6 +28,31 @@ const legacyMetricSchema = `CREATE TABLE metrics (
 	updated_at INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY(granularity, dimension, bucket_start, entity)) WITHOUT ROWID;`
 
+func TestNewerSchemaIsRefusedWithoutMigration(t *testing.T) {
+	resetStorageState()
+	t.Cleanup(resetStorageState)
+	path := filepath.Join(t.TempDir(), "newer.db")
+	conn, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+	const newer = schemaVersion + 1
+	_, err = conn.ExecContext(t.Context(), fmt.Sprintf(`PRAGMA user_version = %d;
+		CREATE TABLE marker (value TEXT);
+		INSERT INTO marker VALUES ('preserved')`, newer))
+	require.NoError(t, err)
+
+	require.ErrorContains(t, InitDB(path), "newer than this binary supports")
+	var version int
+	require.NoError(t, conn.QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&version))
+	require.Equal(t, newer, version)
+	var marker string
+	require.NoError(t, conn.QueryRowContext(t.Context(), "SELECT value FROM marker").Scan(&marker))
+	require.Equal(t, "preserved", marker)
+	var tables int
+	require.NoError(t, conn.QueryRowContext(t.Context(), "SELECT count(*) FROM sqlite_schema WHERE type='table'").Scan(&tables))
+	require.Equal(t, 1, tables)
+}
+
 func TestNormalizedStorageRoundTrip(t *testing.T) {
 	require.NoError(t, InitDB(filepath.Join(t.TempDir(), "normalized.db")))
 	t.Cleanup(func() { require.NoError(t, CloseDB()) })
