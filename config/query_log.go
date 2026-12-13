@@ -19,7 +19,7 @@ const (
 type QueryLogRetention struct {
 	// Delete query logs and short-lived metrics older than N months (1-12).
 	// 0 → default 1.
-	HistoryMonths int `default:"1" yaml:"historyMonths"`
+	HistoryMonths int `default:"1" jsonschema:"minimum=0,maximum=12" yaml:"historyMonths"`
 }
 
 // QueryLog configuration for the query logging
@@ -75,6 +75,10 @@ func (c *QueryLog) SetDefaults() {
 }
 
 func (c *QueryLog) validate() error {
+	if months := c.Retention.HistoryMonths; months < 0 || months > maxHistoryMonths {
+		return fmt.Errorf("queryLog.retention.historyMonths must be 0 (default) or 1 to %d, got %d", maxHistoryMonths, months)
+	}
+
 	if c.CreationAttempts < 0 {
 		return fmt.Errorf("queryLog.creationAttempts must be >= 0, got %d", c.CreationAttempts)
 	}

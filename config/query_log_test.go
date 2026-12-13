@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -13,6 +14,25 @@ import (
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v2"
 )
+
+func TestQueryLogHistoryMonths(t *testing.T) {
+	for _, months := range []int{-1, 0, 1, 12, 13} {
+		t.Run(strconv.Itoa(months), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yml")
+			data := fmt.Sprintf("queryLog:\n  retention:\n    historyMonths: %d\n", months)
+			require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+
+			cfg, err := LoadConfig(path, true)
+			if months < 0 || months > 12 {
+				require.ErrorContains(t, err, "queryLog.retention.historyMonths")
+
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, max(1, months), cfg.QueryLog.Retention.EffectiveHistoryMonths())
+		})
+	}
+}
 
 func TestQueryLogCreationAttempts(t *testing.T) {
 	for _, tt := range []struct {

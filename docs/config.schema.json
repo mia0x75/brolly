@@ -728,6 +728,8 @@
           "properties": {
             "historyMonths": {
               "type": "integer",
+              "maximum": 12,
+              "minimum": 0,
               "description": "Delete query logs and short-lived metrics older than N months (1-12).\n0 → default 1.",
               "default": 1
             }
