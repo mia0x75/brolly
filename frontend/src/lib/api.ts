@@ -9,11 +9,11 @@ import {
   type SearchClientEntry,
   type SearchDomainEntry,
   type StatsSnapshot,
-  type TimeRange,
   type TopClientEntry,
   type TopDomainEntry,
 } from "./api-types";
 import { apiFetch } from "~/lib/auth";
+import { type TimeRange } from "~/lib/constants";
 
 // --- Brolly OpenAPI endpoints (generated) ---
 
