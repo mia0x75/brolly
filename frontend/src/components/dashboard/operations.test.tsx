@@ -499,7 +499,6 @@ for (const scenario of [
     const relatedQueries = [
       ["queries-over-time", "24h", "none", ""],
       ["top-list", "domains", "24h"],
-      ["filter-suggestions", "domains", "24h"],
       ["search-domains", "24h", "example"],
       ["search-clients", "24h", "example"],
       ...(reloadsLists ? [["blocking-status"]] : []),

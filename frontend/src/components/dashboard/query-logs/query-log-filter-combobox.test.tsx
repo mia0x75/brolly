@@ -40,13 +40,13 @@ test("filter preserves input behavior and exposes keyboard suggestions", async (
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
   client.setQueryData(
-    ["filter-suggestions", "domains", "24h"],
+    ["top-list", "domains", "24h", "all"],
     [
       { domain: "first.example", count: 2 },
       { domain: "second.example", count: 1 },
     ],
   );
-  client.setQueryData(["filter-suggestions", "clients", "24h"], []);
+  client.setQueryData(["top-list", "clients", "24h", "all"], []);
   const container = browser.document.createElement("div");
   browser.document.body.append(container);
   const root = createRoot(

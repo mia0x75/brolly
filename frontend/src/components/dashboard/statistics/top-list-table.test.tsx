@@ -3,6 +3,17 @@ import { test } from "node:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Window } from "happy-dom";
 import { act } from "react";
+import { useFilterSuggestions } from "~/hooks/use-filter-suggestions";
+
+function Suggestions({ range }: { range: "24h" | "7d" }) {
+  useFilterSuggestions("", range);
+  return null;
+}
+
+function ChartSuggestions() {
+  useFilterSuggestions("", "7d", { domains: false });
+  return null;
+}
 
 test("failed rankings show an error and retry can recover an empty result", async () => {
   const browser = new Window({ url: "https://localhost/" });
@@ -104,7 +115,9 @@ test("top tables abort obsolete range requests", async () => {
     defaultOptions: { queries: { retry: false } },
   });
   const requests = new Map<string, AbortSignal | null | undefined>();
+  let requestCount = 0;
   globalThis.fetch = (input, options) => {
+    requestCount++;
     requests.set(String(input), options?.signal);
     return new Promise((_resolve, reject) => {
       options?.signal?.addEventListener("abort", () => {
@@ -121,13 +134,16 @@ test("top tables abort obsolete range requests", async () => {
       await act(async () =>
         root.render(
           <QueryClientProvider client={client}>
+            <ChartSuggestions />
             <TopListTable type="domains" range={range} limit={5} />
             <TopListTable type="clients" range={range} limit={5} />
+            <Suggestions range={range} />
           </QueryClientProvider>,
         ),
       );
     }
     assert.equal(requests.size, 4);
+    assert.equal(requestCount, 4);
     for (const type of ["domains", "clients"]) {
       const obsolete = requests.get(
         `/api/stats/top_${type}?range=24h&limit=50`,
@@ -138,6 +154,23 @@ test("top tables abort obsolete range requests", async () => {
       assert.equal(obsolete.aborted, true);
       assert.equal(current.aborted, false);
     }
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <ChartSuggestions />
+          <TopListTable type="domains" range="30d" limit={5} />
+          <TopListTable type="clients" range="30d" limit={5} />
+        </QueryClientProvider>,
+      ),
+    );
+    assert.equal(
+      requests.get("/api/stats/top_domains?range=7d&limit=50")?.aborted,
+      true,
+    );
+    assert.equal(
+      requests.get("/api/stats/top_clients?range=7d&limit=50")?.aborted,
+      false,
+    );
     await act(async () => root.render(null));
     for (const signal of requests.values()) assert.equal(signal?.aborted, true);
   } finally {

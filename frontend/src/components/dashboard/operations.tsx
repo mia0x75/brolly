@@ -69,7 +69,6 @@ export function Operations() {
         "stats-snapshot",
         "queries-over-time",
         "top-list",
-        "filter-suggestions",
         "search-domains",
         "search-clients",
       ].map(async (key) => {

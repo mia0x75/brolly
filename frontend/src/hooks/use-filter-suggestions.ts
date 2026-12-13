@@ -43,30 +43,31 @@ export function useFilterSuggestions(
   const debouncedSearch = useDebounce(search, 300);
   const hasSearch = debouncedSearch.length > 0;
 
+  // Disabled observers would keep shared requests alive after the last table leaves.
   const { data: topDomains } = useQuery({
-    queryKey: ["filter-suggestions", "domains", range],
+    queryKey: ["top-list", "domains", range, "all"],
     queryFn: ({ signal }) => fetchTopDomains({ range, filter: "all" }, signal),
-    enabled: includeDomains && !hasSearch,
+    subscribed: includeDomains && !hasSearch,
   });
 
   const { data: topClients } = useQuery({
-    queryKey: ["filter-suggestions", "clients", range],
+    queryKey: ["top-list", "clients", range, "all"],
     queryFn: ({ signal }) => fetchTopClients({ range, filter: "all" }, signal),
-    enabled: includeClients && !hasSearch,
+    subscribed: includeClients && !hasSearch,
   });
 
   const { data: searchedDomains } = useQuery({
     queryKey: ["search-domains", range, debouncedSearch],
     queryFn: ({ signal }) =>
       fetchSearchDomains({ range, query: debouncedSearch, limit: 10 }, signal),
-    enabled: includeDomains && hasSearch,
+    subscribed: includeDomains && hasSearch,
   });
 
   const { data: searchedClients } = useQuery({
     queryKey: ["search-clients", range, debouncedSearch],
     queryFn: ({ signal }) =>
       fetchSearchClients({ range, query: debouncedSearch, limit: 10 }, signal),
-    enabled: includeClients && hasSearch,
+    subscribed: includeClients && hasSearch,
   });
 
   const domains = hasSearch
