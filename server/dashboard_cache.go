@@ -264,7 +264,13 @@ func buildTopSnapshotAt(ctx context.Context, now time.Time, dimension, window st
 // one blocked query and keeps the real total of the entity next to it.
 func rankTopEntities(entities []storage.EntityMetric) (all, blocked []topEntitySnapshot) {
 	all = make([]topEntitySnapshot, 0, len(entities))
-	blocked = make([]topEntitySnapshot, 0, len(entities))
+	blockedCount := 0
+	for i := range entities {
+		if entities[i].Blocked > 0 {
+			blockedCount++
+		}
+	}
+	blocked = make([]topEntitySnapshot, 0, blockedCount)
 
 	for _, entity := range entities {
 		name := entity.Label
