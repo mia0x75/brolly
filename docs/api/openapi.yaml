@@ -569,9 +569,9 @@ paths:
       summary: Query type breakdown
       description: >-
         Returns per-query-type counts (A, AAAA, ...) with their percentage share
-        of the total, sorted by count descending. When `days` is positive only
-        the daily per-type counters for that window are summed; otherwise the
-        all-time per-type counters are returned.
+        of the total, sorted by descending count and then by ascending type name.
+        Positive `days` values select daily counts for that window. Zero or
+        negative values select all-time counts.
       parameters:
         - name: days
           in: query

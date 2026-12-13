@@ -569,21 +569,11 @@ func testDashboardQueryTypes(t *testing.T, _ dashboardFixture) {
 		t.Fatalf("GET query_types returned %d: %s", rec.Code, rec.Body.String())
 	}
 
-	if len(entries) != 2 {
-		t.Fatalf("got %d query types, want 2: %+v", len(entries), entries)
-	}
-
-	if entries[0].Type != "A" || entries[0].Count != 10 {
-		t.Fatalf("entries[0] = %+v, want A with count 10", entries[0])
-	}
-
-	if entries[1].Type != "AAAA" || entries[1].Count != 5 {
-		t.Fatalf("entries[1] = %+v, want AAAA with count 5", entries[1])
-	}
-
-	if want := float64(10) / float64(15) * 100; entries[0].Percentage != want {
-		t.Fatalf("entries[0].Percentage = %v, want %v", entries[0].Percentage, want)
-	}
+	require.Equal(t, []QueryTypeEntry{
+		{Type: "A", Count: 10, Percentage: 40},
+		{Type: "TXT", Count: 10, Percentage: 40},
+		{Type: "AAAA", Count: 5, Percentage: 20},
+	}, entries)
 }
 
 // testDashboardDomainSearch covers the "domain search matches the metric entities" scenario.
@@ -867,6 +857,11 @@ func seedDashboardMetrics(t *testing.T) dashboardFixture {
 			Dimension: storage.DimensionQueryType, Granularity: storage.GranularityDay,
 			BucketStart: fixture.dayBucket, Entity: "AAAA", EntityLabel: "AAAA",
 			Delta: storage.MetricsDelta{Total: 5},
+		},
+		{
+			Dimension: storage.DimensionQueryType, Granularity: storage.GranularityDay,
+			BucketStart: fixture.dayBucket, Entity: "TXT", EntityLabel: "TXT",
+			Delta: storage.MetricsDelta{Total: 10},
 		},
 		// Expired history.
 		{

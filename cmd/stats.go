@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -331,23 +330,12 @@ func renderQueryTypes(w io.Writer, rows []queryTypeCount) {
 		return
 	}
 
-	items := make([]queryTypeCount, len(rows))
-	copy(items, rows)
-
-	sort.Slice(items, func(i, j int) bool {
-		if items[i].Count != items[j].Count {
-			return items[i].Count > items[j].Count
-		}
-
-		return items[i].Type < items[j].Type
-	})
-
 	fmt.Fprintf(w, "By Query Type\n")
 
 	t := newStatsTable(w, statsColSecond, statsColThird)
 	t.AppendHeader(table.Row{statsTypeColLabel, statsCountColLabel, "Share"})
 
-	for _, it := range items {
+	for _, it := range rows {
 		t.AppendRow(table.Row{it.Type, formatCount(it.Count), fmt.Sprintf("%.1f%%", it.Percentage)})
 	}
 
