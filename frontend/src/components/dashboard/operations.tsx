@@ -259,9 +259,9 @@ export function Operations() {
           <DialogHeader>
             <DialogTitle>Purge query logs</DialogTitle>
             <DialogDescription>
-              Delete the query logs and the short-lived metric buckets older
-              than the selected cutoff. The all-time counters and the daily
-              history are kept.
+              Delete older query logs and metrics, including daily history by
+              domain, client, and query type. All-time counters and daily totals
+              for the whole network are kept.
             </DialogDescription>
           </DialogHeader>
           <div className="flex items-center gap-3">
