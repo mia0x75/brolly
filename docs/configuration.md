@@ -1451,7 +1451,8 @@ You can choose which information from processed DNS request and response should 
 - `responseReason`: reason for the response (e.g. from which upstream resolver), response type and code. For blocked
   queries the reason also names the matched rule per group, e.g. `BLOCKED (ads: *.docler.com)`, so you can tell which
   denylist entry caused the block. With `log.privacy` enabled, only the group names are logged, e.g. `BLOCKED (ads)`
-- `responseAnswer`: returned DNS answer
+- `responseAnswer`: returned DNS answer (console only). SQLite stores the question, client details, response type,
+  reason and duration when selected. It does not store answer records or the response code.
 - `question`: DNS question from the request
 - `duration`: request processing time in milliseconds
 
