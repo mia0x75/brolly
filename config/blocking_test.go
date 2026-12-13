@@ -131,7 +131,7 @@ var _ = Describe("BlockingConfig", func() {
 	Describe("validate", func() {
 		When("blocking is disabled", func() {
 			It("should not return error", func() {
-				cfg := Blocking{}
+				cfg := Blocking{BlockType: "ZEROIP"}
 				Expect(cfg.validate()).Should(Succeed())
 			})
 		})
@@ -145,6 +145,7 @@ var _ = Describe("BlockingConfig", func() {
 		When("references non-existing lists", func() {
 			It("should return error", func() {
 				cfg := Blocking{
+					BlockType: "ZEROIP",
 					ClientGroupsBlock: map[string][]string{
 						"default": {"non-existing-group"},
 					},

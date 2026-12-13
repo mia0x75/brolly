@@ -53,29 +53,18 @@ func createBlockHandler(cfg config.Blocking) (blockHandler, error) {
 	case "refused":
 		return refusedBlockHandler{}, nil
 	default:
-		// Try parsing as IP address(es)
-		var ips []net.IP
-
-		for part := range strings.SplitSeq(cfgBlockType, ",") {
-			if ip := net.ParseIP(strings.TrimSpace(part)); ip != nil {
-				ips = append(ips, ip)
-			}
+		ips, err := cfg.BlockIPs()
+		if err != nil {
+			return nil, err
 		}
 
-		if len(ips) > 0 {
-			return ipBlockHandler{
-				destinations: ips,
+		return ipBlockHandler{
+			destinations: ips,
+			BlockTimeSec: blockTime,
+			fallbackHandler: zeroIPBlockHandler{
 				BlockTimeSec: blockTime,
-				fallbackHandler: zeroIPBlockHandler{
-					BlockTimeSec: blockTime,
-				},
-			}, nil
-		}
-
-		return nil, fmt.Errorf(
-			"unknown blockType '%s', please use one of: ZeroIP, NxDomain, Refused "+
-				"or specify destination IP address(es)",
-			cfgBlockType)
+			},
+		}, nil
 	}
 }
 

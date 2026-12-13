@@ -38,12 +38,44 @@ func TestLoadConfigRejectsInvalidBlocking(t *testing.T) {
 	}{
 		{"unknown schedule", "  denylists: {ads: [/unused/list]}\n  clientGroupsBlock: {default: [ads]}\n  listSchedules: {ads: [missing]}\n", "undefined schedule"},
 		{"unknown group", "  denylists: {ads: [/unused/list]}\n  clientGroupsBlock: {default: [missing]}\n", "undefined allowlist or denylist"},
+		{"unknown block type", "  blockType: wrong\n", "unknown blockType"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config.yml")
 			require.NoError(t, os.WriteFile(path, []byte("upstreams:\n  groups: {default: [192.0.2.53]}\nblocking:\n"+tc.blocking), 0o600))
 			_, err := LoadConfigWithLogger(slog.New(slog.DiscardHandler), path, true)
 			require.ErrorContains(t, err, tc.want)
+		})
+	}
+}
+
+func TestUpstreamsRequireDefaultGroup(t *testing.T) {
+	for _, tc := range []struct {
+		name, content string
+	}{
+		{"absent", ""},
+		{"empty groups", "upstreams: {groups: {}}\n"},
+		{"missing default", "upstreams: {groups: {laptop: [192.0.2.53]}}\n"},
+		{"empty default", "upstreams: {groups: {default: []}}\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yml")
+			require.NoError(t, os.WriteFile(path, []byte(tc.content), 0o600))
+			cfg, err := LoadConfigWithLogger(slog.New(slog.DiscardHandler), path, true)
+			require.NoError(t, err)
+			require.ErrorContains(t, cfg.Upstreams.ValidateDefaultGroup(), "upstreams.groups.default")
+		})
+	}
+}
+
+func TestLoadConfigAcceptsBlockTypes(t *testing.T) {
+	for _, blockType := range []string{"zeroIP", "NXDOMAIN", "Refused", "192.0.2.1", "192.0.2.1, 2001:db8::1"} {
+		t.Run(blockType, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yml")
+			data := fmt.Sprintf("upstreams: {groups: {default: [192.0.2.53]}}\nblocking: {blockType: %q}\n", blockType)
+			require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+			_, err := LoadConfigWithLogger(slog.New(slog.DiscardHandler), path, true)
+			require.NoError(t, err)
 		})
 	}
 }

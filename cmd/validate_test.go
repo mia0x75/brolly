@@ -37,6 +37,29 @@ func TestValidateRejectsEveryListenerPort(t *testing.T) {
 	}
 }
 
+func TestValidateRejectsInvalidResolverConfiguration(t *testing.T) {
+	saveCommandGlobals(t)
+	t.Cleanup(log.SaveSettings(log.Log()))
+	for _, tc := range []struct {
+		name, content, want string
+	}{
+		{"absent upstreams", "log: {level: error}\n", "upstreams.groups.default"},
+		{"missing default", "upstreams: {groups: {laptop: [192.0.2.53]}}\n", "upstreams.groups.default"},
+		{"empty default", "upstreams: {groups: {default: []}}\n", "upstreams.groups.default"},
+		{"invalid block type", "upstreams: {groups: {default: [192.0.2.53]}}\nblocking: {blockType: wrong}\n", "blockType"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yml")
+			require.NoError(t, os.WriteFile(path, []byte(tc.content), 0o600))
+			command := NewRootCommand()
+			command.SetOut(io.Discard)
+			command.SetErr(io.Discard)
+			command.SetArgs([]string{"validate", "--config", path})
+			require.ErrorContains(t, command.Execute(), tc.want)
+		})
+	}
+}
+
 func TestValidateConfigPathSelection(t *testing.T) {
 	saveCommandGlobals(t)
 	t.Cleanup(log.SaveSettings(log.Log()))

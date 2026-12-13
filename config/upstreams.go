@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -70,6 +71,16 @@ func (c *Upstreams) validate(logger *slog.Logger) {
 			logger.Warn("upstreams.quic.keepAlivePeriod >= maxIdleTimeout, keep-alive won't prevent idle timeout")
 		}
 	}
+}
+
+// ValidateDefaultGroup checks the fallback required by the DNS resolver chain.
+func (c *Upstreams) ValidateDefaultGroup() error {
+	if len(c.Groups[UpstreamDefaultCfgName]) == 0 {
+		return errors.New("no external DNS resolvers configured as default upstream resolvers; " +
+			"upstreams.groups.default must contain at least one upstream resolver")
+	}
+
+	return nil
 }
 
 // IsEnabled implements `config.Configurable`.

@@ -89,7 +89,7 @@ func TestReadBlockingMatchesStartupDecoding(t *testing.T) {
   denylists: &sources
     numbers: [1.0, yes, 0700]
   allowlists: *sources
-  blockType: 1.0
+  blockType: NxDoMaIn
 `), 0o600))
 	cfg, err := LoadConfigWithLogger(slog.New(slog.DiscardHandler), path, true)
 	require.NoError(t, err)

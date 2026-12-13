@@ -357,6 +357,7 @@ var _ = Describe("Schedule", func() {
 	Describe("Blocking validate with schedules", func() {
 		It("should accept valid schedule references", func() {
 			cfg := Blocking{
+				BlockType: "ZEROIP",
 				Denylists: map[string][]BytesSource{
 					"ads": NewBytesSources("/a/file"),
 				},
@@ -375,6 +376,7 @@ var _ = Describe("Schedule", func() {
 
 		It("should reject undefined schedule references", func() {
 			cfg := Blocking{
+				BlockType: "ZEROIP",
 				Denylists: map[string][]BytesSource{
 					"ads": NewBytesSources("/a/file"),
 				},
@@ -392,6 +394,7 @@ var _ = Describe("Schedule", func() {
 
 		It("should reject invalid schedule definitions", func() {
 			cfg := Blocking{
+				BlockType: "ZEROIP",
 				Denylists: map[string][]BytesSource{
 					"ads": NewBytesSources("/a/file"),
 				},
@@ -412,6 +415,7 @@ var _ = Describe("Schedule", func() {
 
 		It("should accept multiple schedules for one list", func() {
 			cfg := Blocking{
+				BlockType: "ZEROIP",
 				Denylists: map[string][]BytesSource{
 					"ads": NewBytesSources("/a/file"),
 				},
@@ -431,6 +435,7 @@ var _ = Describe("Schedule", func() {
 
 		It("should reject listSchedules referencing undefined list", func() {
 			cfg := Blocking{
+				BlockType: "ZEROIP",
 				Denylists: map[string][]BytesSource{
 					"ads": NewBytesSources("/a/file"),
 				},

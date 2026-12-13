@@ -28,9 +28,8 @@ type UpstreamTreeResolver struct {
 }
 
 func NewUpstreamTreeResolver(ctx context.Context, cfg config.Upstreams, bootstrap *Bootstrap) (Resolver, error) {
-	if len(cfg.Groups[upstreamDefaultCfgName]) == 0 {
-		return nil, fmt.Errorf("no external DNS resolvers configured as default upstream resolvers. "+
-			"Please configure at least one under '%s' configuration name", upstreamDefaultCfgName)
+	if err := cfg.ValidateDefaultGroup(); err != nil {
+		return nil, err
 	}
 
 	branches, err := createUpstreamBranches(ctx, cfg, bootstrap)

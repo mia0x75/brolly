@@ -38,6 +38,9 @@ func validateConfiguration(cmd *cobra.Command, _ []string) error {
 	if err := cfg.ValidateAdminListeners(log.Log()); err != nil {
 		return fmt.Errorf("invalid configuration file '%s': %w", configPath, err)
 	}
+	if err := cfg.Upstreams.ValidateDefaultGroup(); err != nil {
+		return fmt.Errorf("invalid configuration file '%s': %w", configPath, err)
+	}
 
 	log.Log().Info("Configuration is valid")
 

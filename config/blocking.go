@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"net"
 	"slices"
 	"strings"
 
@@ -127,6 +128,10 @@ func (c *Blocking) logListGroups(logger *slog.Logger, listGroups map[string][]By
 
 // validate checks blocking configuration for validity
 func (c *Blocking) validate() error {
+	if _, err := c.BlockIPs(); err != nil {
+		return err
+	}
+
 	for name, sched := range c.Schedules {
 		if err := sched.validate(); err != nil {
 			return fmt.Errorf("schedule '%s': %w", name, err)
@@ -190,4 +195,26 @@ func (c *Blocking) validate() error {
 	}
 
 	return nil
+}
+
+// BlockIPs parses custom blocking destinations or accepts a named response type.
+func (c *Blocking) BlockIPs() ([]net.IP, error) {
+	switch strings.ToLower(c.BlockType) {
+	case "zeroip", "nxdomain", "refused":
+		return nil, nil
+	}
+
+	ips := []net.IP{}
+	for part := range strings.SplitSeq(c.BlockType, ",") {
+		if ip := net.ParseIP(strings.TrimSpace(part)); ip != nil {
+			ips = append(ips, ip)
+		}
+	}
+	if len(ips) == 0 {
+		return nil, fmt.Errorf(
+			"unknown blockType '%s', please use one of: ZeroIP, NxDomain, Refused "+
+				"or specify destination IP address(es)", c.BlockType)
+	}
+
+	return ips, nil
 }
