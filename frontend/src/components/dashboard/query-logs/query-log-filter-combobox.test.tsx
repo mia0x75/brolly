@@ -205,6 +205,44 @@ test("filter preserves input behavior and exposes keyboard suggestions", async (
     );
     assert.equal(selectedInput.getAttribute("aria-expanded"), "false");
     assert.equal(browser.document.activeElement, selectedInput);
+    const { ChartFilterCombobox } =
+      await import("~/components/dashboard/statistics/chart-filter-combobox");
+    const chartChanges: unknown[] = [];
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <ChartFilterCombobox
+            value={null}
+            range="24h"
+            onChange={(next) => chartChanges.push(next)}
+          />
+        </QueryClientProvider>,
+      ),
+    );
+    const trigger = container.querySelector(
+      'button[aria-label="Filter chart"]',
+    );
+    assert.ok(trigger instanceof browser.HTMLButtonElement);
+    await act(async () => trigger.click());
+    const chartInput = browser.document.querySelector(
+      'input[name="chartClientFilter"]',
+    );
+    assert.ok(chartInput);
+    await act(async () => {
+      setter.call(chartInput, " kitchen ");
+      chartInput.dispatchEvent(new browser.Event("input", { bubbles: true }));
+    });
+    const options = Array.from(
+      browser.document.querySelectorAll('[role="option"]'),
+    );
+    assert.deepEqual(
+      options.map((item) => item.textContent),
+      ["Filter client: kitchen"],
+    );
+    const chartOption = options[0];
+    assert.ok(chartOption instanceof browser.HTMLElement);
+    await act(async () => chartOption.click());
+    assert.deepEqual(chartChanges, [{ type: "client", value: "kitchen" }]);
   } finally {
     await act(async () => root.unmount());
     client.clear();

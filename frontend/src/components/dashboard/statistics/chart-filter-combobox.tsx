@@ -80,9 +80,10 @@ export function ChartFilterCombobox({
         </TooltipContent>
       </Tooltip>
       <PopoverContent className="w-[300px] p-0" align="start">
-        <Command shouldFilter={false}>
+        <Command shouldFilter={false} label="Filter by client">
           <CommandInput
             name="chartClientFilter"
+            autoCapitalize="none"
             placeholder="Search clients..."
             value={search}
             onValueChange={setSearch}
@@ -90,6 +91,7 @@ export function ChartFilterCombobox({
           <FilterSelect
             value={value}
             suggestions={suggestions}
+            search={search}
             onSelect={handleSelect}
             showDomains={false}
           />
