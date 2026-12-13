@@ -226,11 +226,12 @@ export async function fetchQueryLogs(
 export async function fetchQueriesOverTime(
   range: TimeRange,
   client?: string,
+  signal?: AbortSignal,
 ): Promise<QueriesOverTimeEntry[]> {
   const params = new URLSearchParams({ range });
   if (client) params.set("client", client);
 
-  return fetchJSON(`/api/stats/hourly_trend?${params}`);
+  return fetchJSON(`/api/stats/hourly_trend?${params}`, signal);
 }
 
 const TOP_LIST_LIMIT = 50;

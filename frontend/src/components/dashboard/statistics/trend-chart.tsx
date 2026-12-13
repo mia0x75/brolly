@@ -258,10 +258,11 @@ export function TrendChart({ range, onRangeChange }: TrendChartProps) {
         filter?.type ?? "none",
         filter?.value ?? "",
       ],
-      queryFn: () =>
+      queryFn: ({ signal }) =>
         fetchQueriesOverTime(
           range,
           filter?.type === "client" ? filter.value : undefined,
+          signal,
         ),
       placeholderData: (prev) => prev,
     });

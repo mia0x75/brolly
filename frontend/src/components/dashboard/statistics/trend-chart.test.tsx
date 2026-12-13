@@ -73,6 +73,26 @@ test("failed trend requests show an error and retry recovers", async () => {
     await act(async () => retry.click());
     await waitFor(() => client.getQueryState(key)?.status === "success");
     assert.equal(container.querySelector('[role="alert"]'), null);
+    let trendSignal: AbortSignal | null | undefined;
+    globalThis.fetch = (input, options) => {
+      if (String(input).includes("hourly_trend")) {
+        trendSignal = options?.signal;
+        return new Promise((_resolve, reject) => {
+          options?.signal?.addEventListener("abort", () =>
+            reject(options.signal?.reason),
+          );
+        });
+      }
+      return Promise.resolve(Response.json([]));
+    };
+    await act(async () => {
+      void client.invalidateQueries({ queryKey: key });
+    });
+    assert.ok(trendSignal);
+    await act(async () => {
+      await client.cancelQueries({ queryKey: key });
+    });
+    assert.equal(trendSignal.aborted, true);
     assert.equal(
       container.querySelector("[data-chart] style") !== null,
       false,
