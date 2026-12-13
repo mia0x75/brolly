@@ -45,9 +45,10 @@ async function fetchTopList(
   type: "domains" | "clients",
   range: TimeRange,
   filter: TopListFilter,
+  signal: AbortSignal,
 ): Promise<TopListRow[]> {
   if (type === "domains") {
-    const data = await fetchTopDomains({ range, filter });
+    const data = await fetchTopDomains({ range, filter }, signal);
     return data.map((item) => ({
       name: item.domain,
       count: item.count,
@@ -57,7 +58,7 @@ async function fetchTopList(
     }));
   }
 
-  const data = await fetchTopClients({ range, filter });
+  const data = await fetchTopClients({ range, filter }, signal);
   return data.map((item) => ({
     name: item.client,
     count: item.count,
@@ -73,7 +74,7 @@ export function TopListTable({ type, range, limit }: TopListTableProps) {
     // The backend always returns the complete Top 50 snapshot for the active
     // filter. Switching rows is a local slice and never refetches.
     queryKey: ["top-list", type, range, filter],
-    queryFn: () => fetchTopList(type, range, filter),
+    queryFn: ({ signal }) => fetchTopList(type, range, filter, signal),
     placeholderData: (previous) => previous,
   });
   const config = TOP_LIST_CONFIG[type];

@@ -6,7 +6,11 @@ import {
   executeQuery,
   fetchDashboardConfig,
   fetchQueryLogs,
+  fetchSearchClients,
+  fetchSearchDomains,
   fetchStatsSnapshot,
+  fetchTopClients,
+  fetchTopDomains,
 } from "~/lib/api";
 
 test("cleanup failures report rows that were already deleted", async () => {
@@ -228,34 +232,61 @@ test("unavailable list statistics keep the summary without inventing zeros", asy
   }
 });
 
-test("query logs abort the request when the last observer leaves", async () => {
-  const originalFetch = globalThis.fetch;
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  let requestSignal: AbortSignal | null | undefined;
-  globalThis.fetch = (_input, options) => {
-    requestSignal = options?.signal;
-    return new Promise((_resolve, reject) => {
-      requestSignal?.addEventListener("abort", () => {
-        reject(new DOMException("Aborted", "AbortError"));
-      });
+for (const [name, queryFn] of [
+  [
+    "query logs",
+    (signal: AbortSignal) => fetchQueryLogs({ limit: 10 }, signal),
+  ],
+  [
+    "top domains",
+    (signal: AbortSignal) =>
+      fetchTopDomains({ range: "24h", filter: "all" }, signal),
+  ],
+  [
+    "top clients",
+    (signal: AbortSignal) =>
+      fetchTopClients({ range: "24h", filter: "all" }, signal),
+  ],
+  [
+    "search domains",
+    (signal: AbortSignal) =>
+      fetchSearchDomains({ range: "24h", query: "example", limit: 10 }, signal),
+  ],
+  [
+    "search clients",
+    (signal: AbortSignal) =>
+      fetchSearchClients({ range: "24h", query: "device", limit: 10 }, signal),
+  ],
+] as const) {
+  test(`${name} abort the request when the last observer leaves`, async () => {
+    const originalFetch = globalThis.fetch;
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
     });
-  };
-  const observer = new QueryObserver(client, {
-    queryKey: ["query-logs", { limit: 10 }],
-    queryFn: ({ signal }) => fetchQueryLogs({ limit: 10 }, signal),
+    let requestSignal: AbortSignal | null | undefined;
+    globalThis.fetch = (_input, options) => {
+      requestSignal = options?.signal;
+      return new Promise((_resolve, reject) => {
+        requestSignal?.addEventListener("abort", () => {
+          reject(new DOMException("Aborted", "AbortError"));
+        });
+      });
+    };
+    const observer = new QueryObserver(client, {
+      queryKey: [name],
+      queryFn: async ({ signal }) => queryFn(signal),
+    });
+    const unsubscribe = observer.subscribe(() => {});
+    try {
+      assert.ok(requestSignal);
+      assert.equal(requestSignal.aborted, false);
+      unsubscribe();
+      assert.equal(requestSignal.aborted, true);
+      assert.equal(observer.getCurrentResult().error, null);
+    } finally {
+      unsubscribe();
+      client.clear();
+      globalThis.fetch = originalFetch;
+    }
   });
-  const unsubscribe = observer.subscribe(() => {});
-  try {
-    assert.ok(requestSignal);
-    assert.equal(requestSignal.aborted, false);
-    unsubscribe();
-    assert.equal(requestSignal.aborted, true);
-    assert.equal(observer.getCurrentResult().error, null);
-  } finally {
-    unsubscribe();
-    client.clear();
-    globalThis.fetch = originalFetch;
-  }
-});
+}

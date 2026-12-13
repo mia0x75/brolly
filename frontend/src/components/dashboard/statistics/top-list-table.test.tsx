@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Window } from "happy-dom";
 import { act } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 test("failed rankings show an error and retry can recover an empty result", async () => {
   const browser = new Window({ url: "https://localhost/" });
@@ -78,6 +78,76 @@ test("failed rankings show an error and retry can recover an empty result", asyn
     for (const [name, descriptor] of saved) {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor);
       else Reflect.deleteProperty(globalThis, name);
+    }
+  }
+});
+
+test("top tables abort obsolete range requests", async () => {
+  const browser = new Window({ url: "https://localhost/" });
+  const globals = {
+    window: browser,
+    document: browser.document,
+    navigator: browser.navigator,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  const saved = new Map(
+    Object.keys(globals).map((key) => [
+      key,
+      Object.getOwnPropertyDescriptor(globalThis, key),
+    ]),
+  );
+  for (const [key, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+  }
+  const originalFetch = globalThis.fetch;
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const requests = new Map<string, AbortSignal | null | undefined>();
+  globalThis.fetch = (input, options) => {
+    requests.set(String(input), options?.signal);
+    return new Promise((_resolve, reject) => {
+      options?.signal?.addEventListener("abort", () => {
+        reject(new DOMException("Aborted", "AbortError"));
+      });
+    });
+  };
+  const { createRoot } = await import("react-dom/client");
+  const { TopListTable } =
+    await import("~/components/dashboard/statistics/top-list-table");
+  const root = createRoot(globalThis.document.createElement("div"));
+  try {
+    for (const range of ["24h", "7d"] as const) {
+      await act(async () =>
+        root.render(
+          <QueryClientProvider client={client}>
+            <TopListTable type="domains" range={range} limit={5} />
+            <TopListTable type="clients" range={range} limit={5} />
+          </QueryClientProvider>,
+        ),
+      );
+    }
+    assert.equal(requests.size, 4);
+    for (const type of ["domains", "clients"]) {
+      const obsolete = requests.get(
+        `/api/stats/top_${type}?range=24h&limit=50`,
+      );
+      const current = requests.get(`/api/stats/top_${type}?range=7d&limit=50`);
+      assert.ok(obsolete);
+      assert.ok(current);
+      assert.equal(obsolete.aborted, true);
+      assert.equal(current.aborted, false);
+    }
+    await act(async () => root.render(null));
+    for (const signal of requests.values()) assert.equal(signal?.aborted, true);
+  } finally {
+    await act(async () => root.unmount());
+    client.clear();
+    globalThis.fetch = originalFetch;
+    await browser.happyDOM.close();
+    for (const [key, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
     }
   }
 });

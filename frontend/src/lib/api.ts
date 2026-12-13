@@ -235,14 +235,15 @@ export async function fetchQueriesOverTime(
 
 const TOP_LIST_LIMIT = 50;
 
-export async function fetchTopDomains(params: {
-  range: TimeRange;
-  filter: "all" | "blocked";
-}): Promise<TopDomainEntry[]> {
+export async function fetchTopDomains(
+  params: { range: TimeRange; filter: "all" | "blocked" },
+  signal?: AbortSignal,
+): Promise<TopDomainEntry[]> {
   const blocked = params.filter === "blocked" ? "&blocked=true" : "";
 
   const data = await fetchJSON<GoTopEntry[]>(
     `/api/stats/top_domains?range=${params.range}&limit=${TOP_LIST_LIMIT}${blocked}`,
+    signal,
   );
 
   return data.map((item) => ({
@@ -254,14 +255,15 @@ export async function fetchTopDomains(params: {
   }));
 }
 
-export async function fetchTopClients(params: {
-  range: TimeRange;
-  filter: "all" | "blocked";
-}): Promise<TopClientEntry[]> {
+export async function fetchTopClients(
+  params: { range: TimeRange; filter: "all" | "blocked" },
+  signal?: AbortSignal,
+): Promise<TopClientEntry[]> {
   const blocked = params.filter === "blocked" ? "&blocked=true" : "";
 
   const data = await fetchJSON<GoTopEntry[]>(
     `/api/stats/top_clients?range=${params.range}&limit=${TOP_LIST_LIMIT}${blocked}`,
+    signal,
   );
 
   return data.map((item) => ({
@@ -273,22 +275,22 @@ export async function fetchTopClients(params: {
   }));
 }
 
-export async function fetchSearchDomains(params: {
-  range: TimeRange;
-  query: string;
-  limit: number;
-}): Promise<SearchDomainEntry[]> {
+export async function fetchSearchDomains(
+  params: { range: TimeRange; query: string; limit: number },
+  signal?: AbortSignal,
+): Promise<SearchDomainEntry[]> {
   return fetchJSON(
     `/api/stats/search_domains?range=${params.range}&query=${encodeURIComponent(params.query)}&limit=${params.limit}`,
+    signal,
   );
 }
 
-export async function fetchSearchClients(params: {
-  range: TimeRange;
-  query: string;
-  limit: number;
-}): Promise<SearchClientEntry[]> {
+export async function fetchSearchClients(
+  params: { range: TimeRange; query: string; limit: number },
+  signal?: AbortSignal,
+): Promise<SearchClientEntry[]> {
   return fetchJSON(
     `/api/stats/search_clients?range=${params.range}&query=${encodeURIComponent(params.query)}&limit=${params.limit}`,
+    signal,
   );
 }

@@ -45,27 +45,27 @@ export function useFilterSuggestions(
 
   const { data: topDomains } = useQuery({
     queryKey: ["filter-suggestions", "domains", range],
-    queryFn: () => fetchTopDomains({ range, filter: "all" }),
+    queryFn: ({ signal }) => fetchTopDomains({ range, filter: "all" }, signal),
     enabled: includeDomains && !hasSearch,
   });
 
   const { data: topClients } = useQuery({
     queryKey: ["filter-suggestions", "clients", range],
-    queryFn: () => fetchTopClients({ range, filter: "all" }),
+    queryFn: ({ signal }) => fetchTopClients({ range, filter: "all" }, signal),
     enabled: includeClients && !hasSearch,
   });
 
   const { data: searchedDomains } = useQuery({
     queryKey: ["search-domains", range, debouncedSearch],
-    queryFn: () =>
-      fetchSearchDomains({ range, query: debouncedSearch, limit: 10 }),
+    queryFn: ({ signal }) =>
+      fetchSearchDomains({ range, query: debouncedSearch, limit: 10 }, signal),
     enabled: includeDomains && hasSearch,
   });
 
   const { data: searchedClients } = useQuery({
     queryKey: ["search-clients", range, debouncedSearch],
-    queryFn: () =>
-      fetchSearchClients({ range, query: debouncedSearch, limit: 10 }),
+    queryFn: ({ signal }) =>
+      fetchSearchClients({ range, query: debouncedSearch, limit: 10 }, signal),
     enabled: includeClients && hasSearch,
   });
 
