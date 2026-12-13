@@ -25,6 +25,7 @@ const (
 	statsDefaultDays   = 7
 	statsMonthDays     = 30
 	statsDefaultLimit  = 10
+	statsMaxLimit      = 50
 
 	// statsColSecond/statsColThird are 1-based table column indexes used for
 	// right-alignment.
@@ -44,7 +45,7 @@ func newStatsCommand() *cobra.Command {
 	}
 
 	c.Flags().IntP("days", "d", statsDefaultDays, "time window in days for top lists and query types (7 or 30)")
-	c.Flags().IntP("limit", "l", statsDefaultLimit, "number of entries shown in the top lists")
+	c.Flags().IntP("limit", "l", statsDefaultLimit, "number of entries shown in the top lists (1-50)")
 
 	configureManagementCommand(c)
 
@@ -113,6 +114,10 @@ func stats(cmd *cobra.Command, _ []string) error {
 	limit, err := cmd.Flags().GetInt("limit")
 	if err != nil {
 		return err
+	}
+
+	if limit < 1 || limit > statsMaxLimit {
+		return fmt.Errorf("--limit must be between 1 and %d", statsMaxLimit)
 	}
 
 	client, err := newAPIClient(cmd)

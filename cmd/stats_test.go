@@ -146,7 +146,7 @@ var _ = Describe("stats command", func() {
 		Expect(newStatsCommand().Flags().Lookup("days").Usage).Should(ContainSubstring("7 or 30"))
 	})
 
-	When("the days flag is unsupported", func() {
+	When("the requested window or limit is unsupported", func() {
 		var requests atomic.Int32
 
 		BeforeEach(func() {
@@ -155,6 +155,15 @@ var _ = Describe("stats command", func() {
 				requests.Add(1)
 				w.WriteHeader(http.StatusServiceUnavailable)
 			}
+		})
+
+		It("rejects limits outside the server ranking range before requesting statistics", func() {
+			for _, limit := range []string{"-1", "0", "51"} {
+				cmd := withContext(newStatsCommand())
+				Expect(cmd.Flags().Set("limit", limit)).Should(Succeed())
+				Expect(stats(cmd, nil)).Should(MatchError("--limit must be between 1 and 50"))
+			}
+			Expect(requests.Load()).Should(BeZero())
 		})
 
 		DescribeTable("rejects the window before making API requests", func(days string) {
