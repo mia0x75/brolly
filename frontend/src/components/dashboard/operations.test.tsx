@@ -493,6 +493,7 @@ for (const scenario of [
     const listed = { denylistGroups: 0, listedDomains: 0, allowlistDomains: 0 };
     let allowlistDomains = 0;
     let totalQueries = 42;
+    const snapshotSignals: (AbortSignal | null | undefined)[] = [];
     let summaryRequests = 0;
     let mutationRequests = 0;
     const relatedQueries = [
@@ -527,15 +528,20 @@ for (const scenario of [
       const url = String(input);
       if (url === "/api/stats/summary") {
         summaryRequests++;
-        if (summaryRequests === 1) return staleSummary.promise;
+        if (summaryRequests === 1) {
+          snapshotSignals.push(options?.signal);
+          return staleSummary.promise;
+        }
         return Response.json({
           ...summary,
           totalQueries,
           forwarded: totalQueries,
         });
       }
-      if (url === "/api/stats/lists")
+      if (url === "/api/stats/lists") {
+        if (summaryRequests === 1) snapshotSignals.push(options?.signal);
         return Response.json({ ...listed, allowlistDomains });
+      }
       assert.equal(options?.method, "POST");
       assert.equal(
         url,
@@ -603,6 +609,9 @@ for (const scenario of [
       }
       await waitFor(() => !client.isMutating());
       assert.equal(totalQueries, failed ? 42 : 200);
+      assert.equal(snapshotSignals.length, 2);
+      for (const signal of snapshotSignals)
+        assert.equal(signal?.aborted, replacesStatistics);
       await act(async () => {
         staleSummary.resolve(Response.json(summary));
         for (const query of relatedQueries) query.stale.resolve(42);

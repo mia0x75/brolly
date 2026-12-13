@@ -55,7 +55,9 @@ export async function fetchDashboardConfig(): Promise<DashboardConfig> {
   throw new Error("Invalid dashboard configuration response.");
 }
 
-export async function fetchStatsSnapshot(): Promise<StatsSnapshot> {
+export async function fetchStatsSnapshot(
+  signal?: AbortSignal,
+): Promise<StatsSnapshot> {
   const [summary, listed] = await Promise.all([
     fetchJSON<{
       totalQueries: number;
@@ -71,12 +73,15 @@ export async function fetchStatsSnapshot(): Promise<StatsSnapshot> {
       cacheHitRate: number;
       avgResponseMs: number;
       cacheEntries: number;
-    }>("/api/stats/summary"),
+    }>("/api/stats/summary", signal),
     fetchJSON<{
       denylistGroups: number;
       listedDomains: number;
       allowlistDomains: number;
-    }>("/api/stats/lists").catch(() => null),
+    }>("/api/stats/lists", signal).catch(() => {
+      signal?.throwIfAborted();
+      return null;
+    }),
   ]);
 
   return {

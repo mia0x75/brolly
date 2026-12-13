@@ -16,7 +16,7 @@ export function StatisticsOverview() {
     refetch,
   } = useQuery({
     queryKey: ["stats-snapshot"],
-    queryFn: fetchStatsSnapshot,
+    queryFn: ({ signal }) => fetchStatsSnapshot(signal),
   });
   const overview = snapshot?.summary;
   const listed = snapshot?.lists;
