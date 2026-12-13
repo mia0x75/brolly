@@ -351,6 +351,20 @@ var _ = Describe("Collector", func() {
 			Expect(sut.Snapshot().CacheEntries).Should(Equal(99))
 		})
 
+		It("keeps absent lists writable and snapshots independent", func() {
+			sut.SetListCounts(nil, nil)
+			lists := sut.Snapshot().Lists
+			Expect(lists.Denylist).To(Equal(map[string]int{}))
+			Expect(lists.Allowlist).To(Equal(map[string]int{}))
+			sut.SetDenylistCount("ads", 1)
+			sut.SetAllowlistCount("home", 2)
+			Expect(lists.Denylist).To(BeEmpty())
+			Expect(lists.Allowlist).To(BeEmpty())
+			current := sut.Snapshot().Lists
+			Expect(current.Denylist).To(HaveKeyWithValue("ads", 1))
+			Expect(current.Allowlist).To(HaveKeyWithValue("home", 2))
+		})
+
 		It("tracks per-group denylist and allowlist counts", func() {
 			sut.SetDenylistCount("ads", 52000)
 			sut.SetAllowlistCount("white", 12)

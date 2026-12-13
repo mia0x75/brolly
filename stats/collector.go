@@ -321,7 +321,9 @@ func (c *Collector) SetAllowlistCount(group string, n int) {
 func (c *Collector) SetListCounts(denylist, allowlist map[string]int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.lists = ListCounts{Denylist: maps.Clone(denylist), Allowlist: maps.Clone(allowlist)}
+	c.lists = ListCounts{Denylist: make(map[string]int, len(denylist)), Allowlist: make(map[string]int, len(allowlist))}
+	maps.Copy(c.lists.Denylist, denylist)
+	maps.Copy(c.lists.Allowlist, allowlist)
 }
 
 // liveAggregate is the merge of all in-window buckets, computed under the lock.
@@ -389,8 +391,8 @@ func (c *Collector) Snapshot() Result {
 		TopBlockedDomains: topNList(agg.blockedDomains, topN),
 		TopClients:        topNList(agg.clients, topN),
 		Lists: ListCounts{
-			Denylist:  copyIntMap(c.lists.Denylist),
-			Allowlist: copyIntMap(c.lists.Allowlist),
+			Denylist:  maps.Clone(c.lists.Denylist),
+			Allowlist: maps.Clone(c.lists.Allowlist),
 		},
 		CacheEntries: c.cacheEntries,
 		Start:        c.startTime,
@@ -513,13 +515,6 @@ func addInto(dst, src map[string]int64) {
 	for k, v := range src {
 		dst[k] += v
 	}
-}
-
-func copyIntMap(src map[string]int) map[string]int {
-	out := make(map[string]int, len(src))
-	maps.Copy(out, src)
-
-	return out
 }
 
 func topNList(m map[string]int64, n int) []NameCount {
