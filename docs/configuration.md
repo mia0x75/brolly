@@ -1,7 +1,7 @@
 # Configuration
 
-This chapter describes all configuration options in `config.yaml`. You can download a reference file with all
-configuration properties as [YAML](config.yml). A matching [JSON schema](config.schema.json) is also available for
+This chapter describes all configuration options in `config.yaml`. You can download a sample with common
+configuration options as [YAML](config.yml). A matching [JSON schema](config.schema.json) is also available for
 editor autocomplete and validation (see [Editor support and validation](#editor-support-and-validation)).
 
 ??? example "reference configuration file"
