@@ -33,15 +33,7 @@ interface TopListTableProps {
   limit: number;
 }
 
-interface TopListRow {
-  name: string;
-  count: number;
-  total: number;
-  blocked: number;
-  percentage: number;
-}
-
-async function fetchTopList(
+function fetchTopList(
   type: "domains" | "clients",
   range: TimeRange,
   filter: TopListFilter,
@@ -59,11 +51,6 @@ export function TopListTable({ type, range, limit }: TopListTableProps) {
     // filter. Switching rows is a local slice and never refetches.
     queryKey: ["top-list", type, range, filter],
     queryFn: ({ signal }) => fetchTopList(type, range, filter, signal),
-    select: (data): TopListRow[] =>
-      data.map((item) => ({
-        ...item,
-        name: "domain" in item ? item.domain : item.client,
-      })),
     placeholderData: (previous) => previous,
   });
   const config = TOP_LIST_CONFIG[type];

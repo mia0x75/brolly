@@ -42,8 +42,8 @@ test("filter preserves input behavior and exposes keyboard suggestions", async (
   client.setQueryData(
     ["top-list", "domains", "24h", "all"],
     [
-      { domain: "first.example", count: 2 },
-      { domain: "second.example", count: 1 },
+      { name: "first.example", count: 2 },
+      { name: "second.example", count: 1 },
     ],
   );
   client.setQueryData(["top-list", "clients", "24h", "all"], []);

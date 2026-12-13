@@ -2,17 +2,9 @@
 
 import { type LucideIcon } from "lucide-react";
 
+import { type RankedTopListItem } from "~/lib/api-types";
 import { cn, formatCount, formatPercent } from "~/lib/utils";
 import { TopListCard, TopListEntry, type TopListFilter } from "./top-list";
-
-export interface RankedTopListItem {
-  name: string;
-  /** Ranking value for the active filter. */
-  count: number;
-  total: number;
-  blocked: number;
-  percentage: number;
-}
 
 interface RankedTopListProps {
   title: string;

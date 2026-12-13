@@ -73,14 +73,14 @@ export function useFilterSuggestions(
   const domains = hasSearch
     ? (searchedDomains ?? [])
     : (topDomains ?? []).slice(0, 5).map((item) => ({
-        domain: item.domain,
+        domain: item.name,
         count: item.count,
       }));
 
   const clients = hasSearch
     ? (searchedClients ?? [])
     : (topClients ?? []).slice(0, 5).map((item) => ({
-        client: item.client,
+        client: item.name,
         count: item.count,
       }));
 

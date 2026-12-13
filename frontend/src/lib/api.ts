@@ -6,24 +6,15 @@ import {
   type QueryLogsOptions,
   type QueryLogsResult,
   type QueryResult,
+  type RankedTopListItem,
   type SearchClientEntry,
   type SearchDomainEntry,
   type StatsSnapshot,
-  type TopClientEntry,
-  type TopDomainEntry,
-} from "./api-types";
+} from "~/lib/api-types";
 import { apiFetch } from "~/lib/auth";
 import { type TimeRange } from "~/lib/constants";
 
 // --- Brolly OpenAPI endpoints (generated) ---
-
-interface GoTopEntry {
-  name: string;
-  count: number;
-  total: number;
-  blocked: number;
-  percentage: number;
-}
 
 async function fetchJSON<T>(url: string, signal?: AbortSignal): Promise<T> {
   const res = await apiFetch(url, { signal });
@@ -241,44 +232,28 @@ export async function fetchQueriesOverTime(
 
 const TOP_LIST_LIMIT = 50;
 
-export async function fetchTopDomains(
+export function fetchTopDomains(
   params: { range: TimeRange; filter: "all" | "blocked" },
   signal?: AbortSignal,
-): Promise<TopDomainEntry[]> {
+): Promise<RankedTopListItem[]> {
   const blocked = params.filter === "blocked" ? "&blocked=true" : "";
 
-  const data = await fetchJSON<GoTopEntry[]>(
+  return fetchJSON(
     `/api/stats/top_domains?range=${params.range}&limit=${TOP_LIST_LIMIT}${blocked}`,
     signal,
   );
-
-  return data.map((item) => ({
-    domain: item.name,
-    count: item.count,
-    total: item.total,
-    blocked: item.blocked,
-    percentage: item.percentage,
-  }));
 }
 
-export async function fetchTopClients(
+export function fetchTopClients(
   params: { range: TimeRange; filter: "all" | "blocked" },
   signal?: AbortSignal,
-): Promise<TopClientEntry[]> {
+): Promise<RankedTopListItem[]> {
   const blocked = params.filter === "blocked" ? "&blocked=true" : "";
 
-  const data = await fetchJSON<GoTopEntry[]>(
+  return fetchJSON(
     `/api/stats/top_clients?range=${params.range}&limit=${TOP_LIST_LIMIT}${blocked}`,
     signal,
   );
-
-  return data.map((item) => ({
-    client: item.name,
-    count: item.count,
-    total: item.total,
-    blocked: item.blocked,
-    percentage: item.percentage,
-  }));
 }
 
 export async function fetchSearchDomains(

@@ -21,17 +21,8 @@ export interface QueriesOverTimeEntry {
   cached: number;
 }
 
-export interface TopDomainEntry {
-  domain: string;
-  /** Ranking value for the active filter (total for all, blocked for blocked). */
-  count: number;
-  total: number;
-  blocked: number;
-  percentage: number;
-}
-
-export interface TopClientEntry {
-  client: string;
+export interface RankedTopListItem {
+  name: string;
   /** Ranking value for the active filter (total for all, blocked for blocked). */
   count: number;
   total: number;
