@@ -20,9 +20,9 @@ import {
 } from "~/components/ui/tooltip";
 import { Switch } from "~/components/ui/switch";
 import { Label } from "~/components/ui/label";
-import { useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { DataTable } from "./data-table";
-import { columns } from "./columns";
+import { createQueryLogColumns } from "./columns";
 import {
   Select,
   SelectContent,
@@ -54,15 +54,23 @@ export function QueryLogs() {
   const [pageSize, setPageSize] = useState(10);
   const [autoRefresh, setAutoRefresh] = useState(true);
 
-  const resetPaging = () => {
+  const resetPaging = useCallback(() => {
     setPageIndex(0);
     setCursors([""]);
-  };
+  }, []);
 
-  const handleFilterChange = (value: QueryLogFilter) => {
-    setFilter(value);
-    resetPaging();
-  };
+  const handleFilterChange = useCallback(
+    (value: QueryLogFilter) => {
+      setFilter(value);
+      resetPaging();
+    },
+    [resetPaging],
+  );
+
+  const columns = useMemo(
+    () => createQueryLogColumns(handleFilterChange),
+    [handleFilterChange],
+  );
 
   const handleResponseTypeChange = (value: string) => {
     setResponseTypeFilter(value);
@@ -107,6 +115,8 @@ export function QueryLogs() {
     error,
   } = useQuery({
     queryKey: ["query-logs", searchParams],
+    // Recheck the first page even when a recently selected filter is cached.
+    ...(filter && !cursor && { staleTime: 0 }),
     queryFn: ({ signal }) => fetchQueryLogs(searchParams, signal),
     placeholderData: (previousData) => {
       if (previousData === undefined) {

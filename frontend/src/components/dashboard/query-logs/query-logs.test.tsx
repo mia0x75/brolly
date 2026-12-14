@@ -4,7 +4,7 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-test("DNS log errors and paging", { timeout: 15_000 }, async () => {
+test("DNS log filters, errors and paging", { timeout: 30_000 }, async () => {
   const browser = new Window({ url: "https://localhost/" });
   const values = {
     window: browser,
@@ -47,18 +47,22 @@ test("DNS log errors and paging", { timeout: 15_000 }, async () => {
   const filters: URLSearchParams[] = [];
   const pending = Promise.withResolvers<Response>();
   let failLogs = true;
+  let showPageItems = false;
+  const domain = "a-long-domain-name.for-query-log-filtering.example.test";
   const items = [
     ["", "A"],
     [null, "HTTPS"],
     ["known-client", "PTR"],
+    [null, "A"],
+    ["   ", "A"],
   ].map(([clientName, questionType], index) => ({
     id: String(index + 1),
     requestTs: "2026-11-29T12:00:00Z",
-    clientIp: `192.0.2.${index + 1}`,
+    clientIp: index === 3 ? null : `192.0.2.${index + 1}`,
     clientName,
     durationMs: 1,
     reason: "test upstream",
-    questionName: "client-fallback.test",
+    questionName: index === 3 ? null : index === 4 ? " " : domain,
     responseType: "RESOLVED",
     questionType,
   }));
@@ -69,7 +73,7 @@ test("DNS log errors and paging", { timeout: 15_000 }, async () => {
     const cursor = url.searchParams.get("cursor");
     filters.push(url.searchParams);
     cursors.push(cursor);
-    return cursor
+    return cursor && !showPageItems
       ? pending.promise.then((response) => response.clone())
       : Response.json({ items, nextCursor: "page-two", hasMore: true });
   };
@@ -286,6 +290,93 @@ test("DNS log errors and paging", { timeout: 15_000 }, async () => {
       );
       assert.ok(container.textContent?.includes("Page 1"));
     }
+
+    showPageItems = true;
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["query-logs"] });
+      setter.call(recordType, "HTTPS");
+      recordType.dispatchEvent(new browser.Event("input", { bubbles: true }));
+    });
+    const pageSize = container.querySelector(
+      'button[aria-label="Rows per page"]',
+    );
+    assert.ok(pageSize instanceof browser.HTMLButtonElement);
+    await act(async () => pageSize.click());
+    const twentyRows = Array.from(
+      browser.document.querySelectorAll('[role="option"]'),
+    ).find((option) => option.textContent === "20");
+    assert.ok(twentyRows instanceof browser.HTMLElement);
+    await act(async () => twentyRows.click());
+    const autoRefresh = container.querySelector('[role="switch"]');
+    assert.ok(autoRefresh instanceof browser.HTMLButtonElement);
+    await act(async () => autoRefresh.click());
+    await waitFor(
+      () =>
+        !next().disabled &&
+        filters.at(-1)?.get("questionType") === "HTTPS" &&
+        filters.at(-1)?.get("limit") === "20",
+    );
+
+    for (const [type, value] of [
+      ["client", "known-client"],
+      ["domain", domain],
+      ["domain", domain],
+      ["client", "192.0.2.1"],
+      ["client", "192.0.2.5"],
+      ["client", "192.0.2.2"],
+      ["client", "192.0.2.2"],
+    ] as const) {
+      await act(async () => next().click());
+      await waitFor(() => !next().disabled);
+      assert.match(container.textContent ?? "", /Page 2/);
+      const link = container.querySelector(
+        `tbody button[aria-label="Filter by ${type}: ${value}"]`,
+      );
+      assert.ok(link instanceof browser.HTMLButtonElement);
+      assert.equal(link.type, "button");
+      assert.equal(link.textContent, value);
+      assert.equal(link.tabIndex, 0);
+      await act(async () => link.focus());
+      assert.equal(browser.document.activeElement, link);
+      const previousRequests = filters.length;
+      await act(async () => link.click());
+      await waitFor(() => filters.length > previousRequests);
+      await waitFor(() => !next().disabled);
+      assert.equal(
+        input.value,
+        `${type === "client" ? "Client" : "Domain"}: ${value}`,
+      );
+      assert.match(container.textContent ?? "", /Page 1/);
+      const params = filters.at(-1);
+      assert.ok(params);
+      assert.equal(params.get(type === "client" ? "client" : "search"), value);
+      assert.equal(params.get(type === "client" ? "search" : "client"), null);
+      assert.equal(params.get("cursor"), null);
+      assert.equal(params.get("responseType"), "SYNTHESIZED");
+      assert.equal(params.get("questionType"), "HTTPS");
+      assert.equal(params.get("limit"), "20");
+      assert.equal(autoRefresh.getAttribute("aria-checked"), "false");
+    }
+    assert.equal(
+      container.querySelectorAll("tbody tr:nth-child(4) button").length,
+      0,
+    );
+    assert.equal(
+      container.querySelectorAll("tbody tr:nth-child(5) button").length,
+      1,
+    );
+    const sameClient = container.querySelector(
+      'button[aria-label="Filter by client: 192.0.2.2"]',
+    );
+    assert.ok(sameClient instanceof browser.HTMLButtonElement);
+    await act(async () => sameClient.click());
+    assert.equal(input.value, "Client: 192.0.2.2");
+    const clearCellFilter = container.querySelector(
+      'button[aria-label="Clear filter"]',
+    );
+    assert.ok(clearCellFilter instanceof browser.HTMLButtonElement);
+    await act(async () => clearCellFilter.click());
+    assert.equal(input.value, "");
 
     await act(async () => {
       root.render(
