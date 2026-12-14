@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -176,6 +178,24 @@ var _ = Describe("API implementation tests", func() {
 					},
 				})
 				Expect(err).Should(MatchError(expectedErr))
+			})
+
+			It("returns 429 when the rate limiter drops the query", func() {
+				querierMock.On("Query", ctx, "", net.IP(nil), "example.com.", A).
+					Return(nil, fmt.Errorf("query resolution failed: %w", model.ErrRateLimited))
+
+				resp, err := sut.Query(ctx, QueryRequestObject{
+					Body: &ApiQueryRequest{Query: "example.com", Type: "A"},
+				})
+				Expect(err).Should(Succeed())
+				Expect(resp).Should(Equal(Query429TextResponse("rate limit exceeded")))
+
+				answer := httptest.NewRecorder()
+				Expect(resp.VisitQueryResponse(answer)).Should(Succeed())
+				Expect(answer).Should(SatisfyAll(
+					HaveHTTPStatus(http.StatusTooManyRequests),
+					HaveHTTPBody("rate limit exceeded"),
+				))
 			})
 
 			It("should return 400 on wrong parameter", func() {

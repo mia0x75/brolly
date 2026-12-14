@@ -157,7 +157,7 @@ var _ = Describe("Client identity for queries answered at the head of the chain"
 		_, err := srv.queryResolver.Resolve(ctx, request())
 		Expect(err).Should(Succeed())
 		_, err = srv.queryResolver.Resolve(ctx, request())
-		Expect(err).Should(MatchError(resolver.ErrRateLimited))
+		Expect(err).Should(MatchError(model.ErrRateLimited))
 		logging, err := resolver.GetFromChainWithType[*resolver.QueryLoggingResolver](srv.queryResolver)
 		Expect(err).Should(Succeed())
 		Expect(logging.Close()).Should(Succeed())

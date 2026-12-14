@@ -1037,7 +1037,7 @@ func (s *Server) handleReq(ctx context.Context, request *model.Request, w msgWri
 	query := newClientQuery(request)
 	response, err := s.resolveQuery(ctx, request, query)
 	switch {
-	case errors.Is(err, resolver.ErrRateLimited):
+	case errors.Is(err, model.ErrRateLimited):
 		return err
 	case err != nil:
 		log.FromCtx(ctx).ErrorContext(ctx, fmt.Sprint("error on processing request:", err))

@@ -437,7 +437,7 @@ var _ = Describe("Running DNS server", func() {
 					chain = resolver.Chain(limiter, upstream)
 				} else {
 					upstream.EXPECT().Resolve(mock.Anything, mock.Anything).
-						Return(nil, fmt.Errorf("wrapped limit: %w", resolver.ErrRateLimited)).Once()
+						Return(nil, fmt.Errorf("wrapped limit: %w", model.ErrRateLimited)).Once()
 				}
 				server := &Server{queryResolver: chain, cfg: &config.Config{
 					Upstreams: config.Upstreams{Timeout: config.Duration(time.Second)},
@@ -2375,7 +2375,7 @@ var _ = Describe("Running DNS server", func() {
 			w := &countingMsgWriter{}
 
 			m := NewMockChainedResolver(GinkgoT())
-			m.EXPECT().Resolve(mock.Anything, mock.Anything).Return(nil, resolver.ErrRateLimited)
+			m.EXPECT().Resolve(mock.Anything, mock.Anything).Return(nil, model.ErrRateLimited)
 
 			s := &Server{
 				queryResolver: m,
@@ -2388,7 +2388,7 @@ var _ = Describe("Running DNS server", func() {
 				Protocol: model.RequestProtocolUDP,
 				ClientIP: net.ParseIP("1.2.3.4"),
 			}
-			Expect(s.handleReq(context.Background(), req, w)).Should(MatchError(resolver.ErrRateLimited))
+			Expect(s.handleReq(context.Background(), req, w)).Should(MatchError(model.ErrRateLimited))
 			Expect(w.writes).Should(BeZero())
 		})
 	})

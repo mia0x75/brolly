@@ -610,7 +610,7 @@ must be given in punycode (`xn--…`) form.
 
 Brolly can enforce a per-client query rate limit at the head of the resolver chain. **Disabled by default.** This is _not_ a DDoS defense — for that, run [fail2ban](https://www.fail2ban.org/) or [crowdsec](https://www.crowdsec.net/) at the firewall, which can drop traffic before it reaches Brolly. The limiter is intended for misbehaving clients, runaway scripts, and the kind of low-volume amplification that can enroll a public Brolly instance in someone else's DNS reflection attack.
 
-When a client exceeds its bucket, the query is **dropped silently** (no UDP response, no DNS error) so that amplification ratio against a spoofed-source attacker is zero. A WARN log line is emitted (throttled to ≤ 1 line per bucket per second) so fail2ban can match against it.
+When a client exceeds its bucket, native DNS queries are **dropped silently** (no UDP response, no DNS error) so that amplification ratio against a spoofed-source attacker is zero. DoH and `/api/query` requests receive HTTP 429. A WARN log line is emitted (throttled to ≤ 1 line per bucket per second) so fail2ban can match against it.
 
 The limiter keeps at most 16,384 per-client buckets. New client prefixes after that
 limit share one additional bounded bucket, so they are rate-limited rather than

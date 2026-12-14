@@ -2,6 +2,7 @@ package model
 
 //go:generate go tool go-enum -f=$GOFILE --marshal --names
 import (
+	"errors"
 	"net"
 	"time"
 
@@ -69,6 +70,9 @@ type Response struct {
 	ReasonLabel string
 	RType       ResponseType
 }
+
+// ErrRateLimited marks a query dropped by the rate limiter.
+var ErrRateLimited = errors.New("client rate-limited")
 
 // RequestProtocol represents the server protocol ENUM(
 // TCP // is the TCP protocol
