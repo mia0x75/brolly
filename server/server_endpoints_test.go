@@ -31,7 +31,8 @@ func TestManagementVersion(t *testing.T) {
 	hash, err := auth.HashPassword([]byte(authTestPassword))
 	require.NoError(t, err)
 	service := newAuthService(&config.Config{Auth: config.Auth{Username: "admin", PasswordHash: hash}})
-	router := createAdminRouter(nil, nil, nil, &config.Config{})
+	router, err := createAdminRouter(nil, nil, nil, &config.Config{})
+	require.NoError(t, err)
 	router.Post("/api/login", service.login)
 	handler := service.middleware(router)
 	require.Equal(t, http.StatusUnauthorized, authTestRequest(handler, http.MethodGet, "/api/version", "").Code)
@@ -73,7 +74,8 @@ func TestDashboardConfig(t *testing.T) {
 				Statistics: config.Statistics{ScaleAlgo: scale},
 			}
 			service := newAuthService(cfg)
-			router := createAdminRouter(nil, nil, nil, cfg)
+			router, err := createAdminRouter(nil, nil, nil, cfg)
+			require.NoError(t, err)
 			router.Post("/api/login", service.login)
 			handler := service.middleware(router)
 			const path = "/api/dashboard/config"
@@ -203,8 +205,10 @@ func TestAPIQueryNormalizesAbsoluteTargetClientID(t *testing.T) {
 	upstream := NewMockChainedResolver(t)
 	upstream.EXPECT().Resolve(mock.Anything, mock.Anything).RunAndReturn(
 		func(_ context.Context, request *model.Request) (*model.Response, error) {
-			return &model.Response{Res: new(dns.Msg).SetReply(request.Req),
-				RType: model.ResponseTypeRESOLVED, Reason: request.RequestClientID}, nil
+			return &model.Response{
+				Res:   new(dns.Msg).SetReply(request.Req),
+				RType: model.ResponseTypeRESOLVED, Reason: request.RequestClientID,
+			}, nil
 		}).Twice()
 	srv := &Server{cfg: &config.Config{Upstreams: config.Upstreams{Timeout: config.Duration(time.Second)}}, queryResolver: upstream}
 	router := chi.NewRouter()

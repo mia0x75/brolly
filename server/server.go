@@ -112,16 +112,14 @@ func retrieveCertificate(cfg *config.Config) (cert tls.Certificate, err error) {
 }
 
 func newTLSConfig(cfg *config.Config) (*tls.Config, error) {
-	var cert tls.Certificate
-
 	cert, err := retrieveCertificate(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("can't retrieve cert: %w", err)
 	}
 
-	// #nosec G402 // See TLSVersion.validate
+	// TLSVersion.validate enforces the minimum supported version.
 	res := &tls.Config{
-		MinVersion:   uint16(cfg.MinTLSServeVer), //nolint:gosec // TLS version constants fit safely in uint16
+		MinVersion:   uint16(cfg.MinTLSServeVer),
 		CipherSuites: tlsCipherSuites(),
 		Certificates: []tls.Certificate{cert},
 	}
@@ -129,25 +127,17 @@ func newTLSConfig(cfg *config.Config) (*tls.Config, error) {
 	return res, nil
 }
 
-// NewServer creates new server instance with passed config
-//
-//nolint:funlen // Keep listener construction and rollback together.
+// NewServer creates a server with the supplied configuration.
 func NewServer(ctx context.Context, cfg *config.Config) (server *Server, err error) {
 	if err := cfg.ValidateAdminListeners(logger()); err != nil {
 		return nil, err
 	}
 	var tlsCfg *tls.Config
-
 	if len(cfg.Ports.Admin) > 0 || len(cfg.Ports.HTTPS) > 0 || len(cfg.Ports.TLS) > 0 {
 		tlsCfg, err = newTLSConfig(cfg)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create TLS configuration: %w", err)
 		}
-	}
-
-	if cfg.Ports.FreeBind && !freebind.Supported {
-		logger().WarnContext(ctx, "ports.freeBind: true is only supported on Linux; "+
-			"ignoring on this platform (binding normally)")
 	}
 
 	dnsServers, err := createServers(ctx, cfg, tlsCfg)
@@ -191,6 +181,15 @@ func NewServer(ctx context.Context, cfg *config.Config) (server *Server, err err
 	server.printConfiguration()
 
 	server.registerDNSHandlers(ctx)
+	if err := server.configureHTTP(); err != nil {
+		return nil, err
+	}
+
+	return server, nil
+}
+
+func (server *Server) configureHTTP() error {
+	cfg := server.cfg
 
 	// Public DNS listeners never register management endpoints or authentication middleware.
 	httpRouter := chi.NewRouter()
@@ -199,13 +198,13 @@ func NewServer(ctx context.Context, cfg *config.Config) (server *Server, err err
 	if len(cfg.Ports.Admin) > 0 {
 		adminHandler, err := server.createAdminHandler()
 		if err != nil {
-			return nil, err
+			return err
 		}
 		server.serverConfigs["admin"] = newHTTPServer("admin", adminHandler, cfg)
 	}
 
-	if len(http3PacketConns) > 0 {
-		server.http3Server = newHTTP3Server(httpRouter, newH3TLSConfig(tlsCfg))
+	if len(server.http3PacketConns) > 0 {
+		server.http3Server = newHTTP3Server(httpRouter, newH3TLSConfig(server.serverTLSConfig))
 	}
 
 	if len(cfg.Ports.HTTP) > 0 {
@@ -221,7 +220,7 @@ func NewServer(ctx context.Context, cfg *config.Config) (server *Server, err err
 		server.serverConfigs["https"] = newHTTPServer("https", httpsHandler, cfg)
 	}
 
-	return server, err
+	return nil
 }
 
 func createServers(ctx context.Context, cfg *config.Config, tlsCfg *tls.Config) ([]*dns.Server, error) {
@@ -230,6 +229,10 @@ func createServers(ctx context.Context, cfg *config.Config, tlsCfg *tls.Config) 
 	var err *multierror.Error
 
 	freeBind := cfg.Ports.FreeBind
+	if freeBind && !freebind.Supported {
+		logger().WarnContext(ctx, "ports.freeBind: true is only supported on Linux; "+
+			"ignoring on this platform (binding normally)")
+	}
 
 	addServers := func(newServer NewServerFunc, addresses config.ListenConfig) error {
 		for _, address := range addresses {
@@ -364,7 +367,6 @@ func createDNSServer(ctx context.Context, network, address string, tlsCfg *tls.C
 	srv := &dns.Server{
 		Addr:         address,
 		Net:          network,
-		Handler:      dns.NewServeMux(),
 		WriteTimeout: dnsWriteTimeout,
 	}
 	srv.NotifyStartedFunc = func() {
@@ -640,8 +642,8 @@ func createQueryResolver(
 
 func (s *Server) registerDNSHandlers(ctx context.Context) {
 	for _, server := range s.dnsServers {
-		//nolint:forcetypeassert // handler is always *dns.ServeMux; set during server construction
-		handler := server.Handler.(*dns.ServeMux)
+		handler := dns.NewServeMux()
+		server.Handler = handler
 		handler.HandleFunc(".", func(w dns.ResponseWriter, m *dns.Msg) {
 			s.OnRequest(ctx, w, m)
 		})
@@ -692,9 +694,7 @@ func toMB(b uint64) uint64 {
 	return b / bytesInKB / bytesInKB
 }
 
-// Start starts the server
-//
-//nolint:funlen,gocognit,gocyclo // Preserve the upstream startup layout to ease future merges.
+// Start registers all listener workers before Stop can begin waiting.
 func (s *Server) Start(ctx context.Context, errCh chan<- error) {
 	logger().InfoContext(ctx, "Starting server")
 	s.dnsCancelMu.Lock()
@@ -721,6 +721,26 @@ func (s *Server) Start(ctx context.Context, errCh chan<- error) {
 	// the DNS serve loops (see retryServe). It also cancels deferred HTTP binds.
 	dnsCtx, cancel := context.WithCancel(ctx)
 	s.dnsStartCancels = append(s.dnsStartCancels, cancel)
+	s.startDNS(dnsCtx, errCh)
+	s.startHTTP(ctx, dnsCtx, errCh)
+	s.startHTTP3(ctx, dnsCtx, errCh)
+	s.dnsCancelMu.Unlock()
+
+	registerPrintConfigurationTrigger(dnsCtx, s)
+}
+
+// Stop must be able to release workers even when nobody is reading errCh.
+func reportListenerError(ctx context.Context, errCh chan<- error, err error) {
+	if ctx.Err() != nil {
+		return
+	}
+	select {
+	case errCh <- err:
+	case <-ctx.Done():
+	}
+}
+
+func (s *Server) startDNS(dnsCtx context.Context, errCh chan<- error) {
 	s.bindWG.Add(len(s.dnsServers))
 
 	for _, srv := range s.dnsServers {
@@ -734,19 +754,14 @@ func (s *Server) Start(ctx context.Context, errCh chan<- error) {
 				}
 				ready()
 			}
-			if err := retryServe(dnsCtx, srv); err != nil && dnsCtx.Err() == nil {
-				// The error send is cancellation-aware: if the channel has no
-				// reader (or is full) while Stop cancels dnsCtx, we must not
-				// block, otherwise the serve goroutine never finishes and
-				// dnsServeWG.Wait() in Stop hangs past its deadline.
-				select {
-				case errCh <- fmt.Errorf("start %s listener failed: %w", srv.Net, err):
-				case <-dnsCtx.Done():
-				}
+			if err := retryServe(dnsCtx, srv); err != nil {
+				reportListenerError(dnsCtx, errCh, fmt.Errorf("start %s listener failed: %w", srv.Net, err))
 			}
 		})
 	}
+}
 
+func (s *Server) startHTTP(ctx, dnsCtx context.Context, errCh chan<- error) {
 	for name, srv := range s.serverConfigs {
 		addresses := s.cfg.Ports.HTTP
 		switch name {
@@ -760,22 +775,9 @@ func (s *Server) Start(ctx context.Context, errCh chan<- error) {
 			s.httpServeWG.Go(func() {
 				bound := sync.OnceFunc(s.bindWG.Done)
 				defer bound()
-				var listeners []net.Listener
-				var err error
-				if name == "http" {
-					listeners, err = newTCPListeners(dnsCtx, name, config.ListenConfig{address},
-						s.cfg.Ports.ProxyProtocol.Has(config.ProxyProtocolTypeHttp))
-				} else {
-					listeners, err = newTLSListeners(dnsCtx, name, config.ListenConfig{address}, s.serverTLSConfig,
-						name == httpsName && s.cfg.Ports.ProxyProtocol.Has(config.ProxyProtocolTypeHttps))
-				}
+				listeners, err := s.bindHTTP(dnsCtx, name, address)
 				if err != nil {
-					if dnsCtx.Err() == nil {
-						select {
-						case errCh <- err:
-						case <-dnsCtx.Done():
-						}
-					}
+					reportListenerError(dnsCtx, errCh, err)
 
 					return
 				}
@@ -792,16 +794,25 @@ func (s *Server) Start(ctx context.Context, errCh chan<- error) {
 				bound()
 				logger().InfoContext(ctx, fmt.Sprintf("%s server is up and running on address %s",
 					strings.ToUpper(srv.String()), listener.Addr()))
-				if err := srv.Serve(ctx, listener); err != nil && dnsCtx.Err() == nil {
-					select {
-					case errCh <- fmt.Errorf("%s on %s: %w", srv, listener.Addr(), err):
-					case <-dnsCtx.Done():
-					}
+				if err := srv.Serve(ctx, listener); err != nil {
+					reportListenerError(dnsCtx, errCh, fmt.Errorf("%s on %s: %w", srv, listener.Addr(), err))
 				}
 			})
 		}
 	}
+}
 
+func (s *Server) bindHTTP(ctx context.Context, name, address string) ([]net.Listener, error) {
+	proxy := s.cfg.Ports.ProxyProtocol
+	if name == "http" {
+		return newTCPListeners(ctx, name, config.ListenConfig{address}, proxy.Has(config.ProxyProtocolTypeHttp))
+	}
+
+	return newTLSListeners(ctx, name, config.ListenConfig{address}, s.serverTLSConfig,
+		name == httpsName && proxy.Has(config.ProxyProtocolTypeHttps))
+}
+
+func (s *Server) startHTTP3(ctx, dnsCtx context.Context, errCh chan<- error) {
 	if s.http3Server != nil {
 		for _, pc := range s.http3PacketConns {
 			s.httpServeWG.Go(func() {
@@ -812,30 +823,20 @@ func (s *Server) Start(ctx context.Context, errCh chan<- error) {
 					strings.ToUpper(s.http3Server.String()), pc.LocalAddr()))
 
 				err := s.http3Server.inner.Serve(pc)
-				if err != nil && dnsCtx.Err() == nil &&
+				if err != nil &&
 					!errors.Is(err, quic.ErrServerClosed) &&
 					!errors.Is(err, http.ErrServerClosed) &&
 					!errors.Is(err, net.ErrClosed) {
-					select {
-					case errCh <- fmt.Errorf("%s on %s: %w", s.http3Server, pc.LocalAddr(), err):
-					case <-dnsCtx.Done():
-					}
+					reportListenerError(dnsCtx, errCh, fmt.Errorf("%s on %s: %w", s.http3Server, pc.LocalAddr(), err))
 				}
 			})
 		}
 	}
-	// Register every worker before Stop can begin waiting.
-	s.dnsCancelMu.Unlock()
-
-	registerPrintConfigurationTrigger(dnsCtx, s)
 }
 
-// Stop stops the server
-//
-//nolint:funlen // Preserve shutdown ordering and the upstream layout to ease future merges.
+// Stop cancels pending binds before shutting down active listeners and resolvers.
 func (s *Server) Stop(ctx context.Context) error {
 	logger().InfoContext(ctx, "Stopping server")
-	var errs []error
 	if s.stopped.Swap(true) {
 		// A repeated Stop is only an error when DNS servers were configured;
 		// without them there is nothing left to double-stop (and the previous
@@ -858,6 +859,18 @@ func (s *Server) Stop(ctx context.Context) error {
 	s.dnsCancelMu.Unlock()
 	// Pending binds are cancellation-aware; wait before reading sockets or snapshotting listeners.
 	s.bindWG.Wait()
+	errs := s.stopHTTP(ctx)
+	if err := waitForListeners(ctx, &s.dnsServeWG, "DNS"); err != nil {
+		errs = append(errs, err)
+	}
+	closeDNSServers(s.dnsServers)
+	errs = append(errs, s.closeResolvers(ctx)...)
+
+	return errors.Join(errs...)
+}
+
+func (s *Server) stopHTTP(ctx context.Context) []error {
+	var errs []error
 
 	// Shut down HTTP/3 in order: server first (drains in-flight
 	// requests and unblocks the Serve goroutines), then UDP packet
@@ -887,31 +900,29 @@ func (s *Server) Stop(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("close %s listener: %w", srv.name, err))
 		}
 	}
-	httpDone := make(chan struct{})
-	go func() {
-		s.httpServeWG.Wait()
-		close(httpDone)
-	}()
-	select {
-	case <-httpDone:
-	case <-ctx.Done():
-		errs = append(errs, fmt.Errorf("stopping HTTP listeners timed out: %w", ctx.Err()))
+	if err := waitForListeners(ctx, &s.httpServeWG, "HTTP"); err != nil {
+		errs = append(errs, err)
 	}
 
-	// Wait for the DNS serve goroutines to finish, bounded by the shutdown
-	// timeout carried by ctx. Keep enforcing cancellation when ctx is already
-	// done so shutdown cannot wait indefinitely for an in-flight request.
-	dnsDone := make(chan struct{})
+	return errs
+}
+
+func waitForListeners(ctx context.Context, workers *sync.WaitGroup, protocol string) error {
+	done := make(chan struct{})
 	go func() {
-		s.dnsServeWG.Wait()
-		close(dnsDone)
+		workers.Wait()
+		close(done)
 	}()
 	select {
-	case <-dnsDone:
+	case <-done:
+		return nil
 	case <-ctx.Done():
-		errs = append(errs, fmt.Errorf("stopping DNS listeners timed out: %w", ctx.Err()))
+		return fmt.Errorf("stopping %s listeners timed out: %w", protocol, ctx.Err())
 	}
-	closeDNSServers(s.dnsServers)
+}
+
+func (s *Server) closeResolvers(ctx context.Context) []error {
+	var errs []error
 	resolver.ForEach(s.queryResolver, func(res resolver.Resolver) {
 		if c, ok := res.(interface {
 			CloseContext(ctx context.Context) error
@@ -926,13 +937,13 @@ func (s *Server) Stop(ctx context.Context) error {
 		}
 	})
 	if s.bootstrap == nil {
-		return errors.Join(errs...)
+		return errs
 	}
 	if err := s.bootstrap.Close(); err != nil {
 		errs = append(errs, fmt.Errorf("close bootstrap: %w", err))
 	}
 
-	return errors.Join(errs...)
+	return errs
 }
 
 const maxClientIDLength = 256

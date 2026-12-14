@@ -48,7 +48,8 @@ func TestListRefreshRouteKeepsBindingsAfterBlockingReload(t *testing.T) {
 	srv := &Server{cfg: cfg, queryResolver: chain}
 	impl, err := srv.createOpenAPIInterfaceImpl()
 	require.NoError(t, err)
-	router := createAdminRouter(impl, blocking, srv.cacheEntryCount, cfg)
+	router, err := createAdminRouter(impl, blocking, srv.cacheEntryCount, cfg)
+	require.NoError(t, err)
 	const updated = `blocking:
   denylists:
     family:

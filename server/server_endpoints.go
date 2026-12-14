@@ -280,7 +280,7 @@ func createAdminRouter(
 	listCounts listCountsProvider,
 	cacheEntryCount func() int,
 	cfg *config.Config,
-) *chi.Mux {
+) (*chi.Mux, error) {
 	router := chi.NewRouter()
 
 	api.RegisterOpenAPIEndpoints(router, openAPIImpl)
@@ -316,11 +316,13 @@ func createAdminRouter(
 		configureDebugHandler(router)
 	}
 
-	configureDashboardHandler(router)
+	if err := configureDashboardHandler(router); err != nil {
+		return nil, err
+	}
 
 	configureRobotsHandler(router)
 
-	return router
+	return router, nil
 }
 
 func (s *Server) createAdminHandler() (http.Handler, error) {
@@ -334,7 +336,10 @@ func (s *Server) createAdminHandler() (http.Handler, error) {
 	}
 
 	authentication := newAuthService(s.cfg)
-	router := createAdminRouter(openAPIImpl, listCounts, s.cacheEntryCount, s.cfg)
+	router, err := createAdminRouter(openAPIImpl, listCounts, s.cacheEntryCount, s.cfg)
+	if err != nil {
+		return nil, err
+	}
 	router.Get("/api/login", authentication.loginStatus)
 	router.Post("/api/login", authentication.login)
 	router.Post("/api/logout", authentication.logout)
@@ -342,14 +347,20 @@ func (s *Server) createAdminHandler() (http.Handler, error) {
 	return authentication.middleware(router), nil
 }
 
-func configureDashboardHandler(router *chi.Mux) {
+func configureDashboardHandler(router *chi.Mux) error {
 	fsys, err := web.DashboardFS()
-	util.FatalOnError("unable to load embedded dashboard files", err)
+	if err != nil {
+		return fmt.Errorf("load embedded dashboard files: %w", err)
+	}
 
 	dashboardFS, err := newSecureFileServer(fsys)
-	util.FatalOnError("unable to initialize dashboard content security policy", err)
+	if err != nil {
+		return fmt.Errorf("initialize dashboard content security policy: %w", err)
+	}
 
 	router.Handle("/*", dashboardFS)
+
+	return nil
 }
 
 func configureRobotsHandler(router *chi.Mux) {

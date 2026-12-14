@@ -135,16 +135,6 @@ linters:
           - staticcheck
         path: _test\.go
         text: "SA1012:"
-      # Legacy read-only dashboard APIs and server bootstrap helpers still own their contexts.
-      # Shutdown writes and maintenance now inherit cancellation and remain checked.
-      - linters:
-          - contextcheck
-        path: ^server/
-        text: should pass the context parameter
-      - linters:
-          - contextcheck
-        path: ^querylog/
-        text: Function `InitDB->ensureSchema` should pass the context parameter
       - linters:
           - lll
           - wrapcheck

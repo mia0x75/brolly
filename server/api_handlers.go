@@ -145,9 +145,9 @@ func writeErr(w http.ResponseWriter, code int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 
-	// error response; the status line is already written, so an encode failure
-	// cannot be surfaced to the client.
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg}) //nolint:errchkjson
+	if err := json.NewEncoder(w).Encode(map[string]string{"error": msg}); err != nil {
+		logger().Debug("Failed to write API error response", "status", code, "error", err)
+	}
 }
 
 func queryInt(r *http.Request, key string, def int) int {

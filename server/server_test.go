@@ -2396,38 +2396,22 @@ var _ = Describe("Running DNS server", func() {
 
 func requestServer(ctx context.Context, request *dns.Msg) *dns.Msg {
 	conn, err := (&net.Dialer{}).DialContext(ctx, "udp", GetHostPort("", dnsBasePort))
-	if err != nil {
-		util.FatalOnError("could not connect to server: ", err)
-	}
+	Expect(err).NotTo(HaveOccurred())
 	defer conn.Close()
 
 	msg, err := request.Pack()
-	if err != nil {
-		util.FatalOnError("can't pack request: ", err)
-	}
-
-	if _, err = conn.Write(msg); err != nil {
-		util.FatalOnError("can't send request to server: ", err)
-	}
+	Expect(err).NotTo(HaveOccurred())
+	_, err = conn.Write(msg)
+	Expect(err).NotTo(HaveOccurred())
 
 	out := make([]byte, 1024)
 
-	if _, err := conn.Read(out); err == nil {
-		response := new(dns.Msg)
+	n, err := conn.Read(out)
+	Expect(err).NotTo(HaveOccurred())
+	response := new(dns.Msg)
+	Expect(response.Unpack(out[:n])).To(Succeed())
 
-		err = response.Unpack(out)
-		if err != nil {
-			util.FatalOnError("can't unpack response: ", err)
-		}
-
-		return response
-	}
-
-	if err != nil {
-		util.FatalOnError("could not read from connection", err)
-	}
-
-	return nil
+	return response
 }
 
 func newProxyProtocolTestServer(ctx context.Context, configurePorts func(*config.Ports)) *Server {
