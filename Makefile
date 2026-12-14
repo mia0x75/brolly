@@ -111,18 +111,27 @@ clean: ## cleans output directory
 serve_docs: check-docker ## serves online docs using Docker
 	docker run --rm -p 8000:8000 -v $(PWD):/docs squidfunk/mkdocs-material:latest
 
+GENERATED_FILES := '*.gen.go' '*_enum.go' api/mocks_test.go lists/mocks_test.go \
+	'*_mock.go' '*_mock_test.go' docs/config.schema.json
+
+.PHONY: generate-go
+generate-go: check-go
+	@set -e; unset GOOS GOARCH; \
+	if ! go list -m -f '{{.Dir}}' | grep -Fxq "$(CURDIR)"; then export GOWORK=off; fi; \
+	go tool mockery; \
+	go generate ./...
+
 generate: check-go ## Go generate
 ifdef GO_SKIP_GENERATE
 	$(info skipping go generate)
 else
-	env -u GOOS -u GOARCH go tool mockery
-	env -u GOOS -u GOARCH go generate ./...
+generate: generate-go
 endif
 
-generate-check: check-go ## Verify generated files (mocks, enums, config schema) are up to date
-	env -u GOOS -u GOARCH go tool mockery
-	env -u GOOS -u GOARCH go generate ./...
-	@git diff --exit-code || { echo "generated files are out of date; run 'make generate' and commit the result"; exit 1; }
+generate-check: generate-go ## Verify generated files (OpenAPI, mocks, enums and config schema)
+	@git diff --exit-code -- $(GENERATED_FILES) || { echo "generated files are out of date; run 'make generate' and stage the result"; exit 1; }
+	@untracked=$$(git ls-files --others --exclude-standard -- $(GENERATED_FILES)); \
+	if test -n "$$untracked"; then echo "Untracked generated files:"; echo "$$untracked"; exit 1; fi
 
 dashboard: $(if $(GO_SKIP_DASHBOARD),,check-bun) ## Build the Brolly frontend dashboard (static export) into web/dashboard so it is embedded in the Go binary
 ifdef GO_SKIP_DASHBOARD
