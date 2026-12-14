@@ -12,18 +12,49 @@ jobs:
   auto-merge:
     name: Auto-merge Dependabot PRs
     runs-on: ubuntu-latest
-    # Only run for Dependabot PRs
-    if: github.actor == 'dependabot[bot]'
-
+    if: >-
+      github.actor == 'dependabot[bot]' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    concurrency:
+      group: dependabot-merge-${{ github.base_ref }}
+      queue: max
+    timeout-minutes: 5
     steps:
-      - name: Auto-approve PR
-        run: gh pr review --approve "$PR_URL"
+      - name: Approve and merge the Dependabot commit
         env:
+          GH_TOKEN: ${{ github.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Enable auto-merge
-        run: gh pr merge --auto --squash "$PR_URL"
-        env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          approved=false
+          # A base branch update can invalidate mergeability between the read and the merge.
+          for delay in 0 5 10 20 40; do
+            sleep "$delay"
+            snapshot=$(gh pr view "$PR_URL" --json state,headRefOid,baseRefOid,mergeStateStatus \
+              --jq '[.state, .headRefOid, .baseRefOid, .mergeStateStatus] | @tsv')
+            read -r state head base status <<< "$snapshot"
+            echo "PR $PR_NUMBER state=$state head=$head base=$base mergeStateStatus=$status"
+            if [[ $state != OPEN || $head != "$HEAD_SHA" ]]; then
+              echo 'The PR closed or another commit replaced this one.'
+              exit 0
+            fi
+            case "$status" in
+              UNKNOWN) continue ;;
+              DIRTY)
+                echo '::error::Merge conflict. Wait for Dependabot to rebase the PR.'
+                exit 1 ;;
+            esac
+            if [[ $approved == false ]]; then
+              gh api --silent "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews" \
+                -f event=APPROVE -f commit_id="$HEAD_SHA"
+              approved=true
+            fi
+            if gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"; then
+              exit 0
+            fi
+          done
+          echo '::error::Could not merge or enable auto-merge after five attempts.'
+          exit 1

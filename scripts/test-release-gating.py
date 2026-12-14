@@ -71,6 +71,51 @@ class WorkflowSecurityTest(unittest.TestCase):
                 with self.subTest(workflow=name, job=name_job):
                     self.assertEqual(job.get("permissions", workflow.get("permissions")), want)
 
+    def test_dependabot_merge_races(self):
+        job = self.workflows["dependabot-auto-merge.yml"]["jobs"]["auto-merge"]
+        script = "\n".join(step["run"] for step in job["steps"])
+        # Replay GitHub state changes without touching a live pull request.
+        fixture = r'''
+        sleep() { :; }
+        gh() {
+          if [[ $1 == api ]]; then echo "review $*" >> calls; return; fi
+          case "$2" in
+            view) head -1 states; sed -i '1d' states ;;
+            merge) echo "merge $*" >> calls; [[ $(grep -c '^merge ' calls) -gt $FAILURES ]] ;;
+            *) return 2 ;;
+          esac
+        }
+        '''
+        ready = "OPEN abc base CLEAN"
+        for states, failures, success, merges in [
+            ([ready], 0, True, 1),
+            (["OPEN abc base UNKNOWN", ready, "OPEN abc updated CLEAN"], 1, True, 2),
+            ([ready, "MERGED abc updated MERGED"], 1, True, 1),
+            (["OPEN newer base CLEAN"], 0, True, 0),
+            (["OPEN abc base DIRTY"], 0, False, 0),
+            ([ready] * 5, 5, False, 5),
+        ]:
+            with self.subTest(states=states), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory)
+                (path / "states").write_text("\n".join(states) + "\n")
+                (path / "calls").touch()
+                result = subprocess.run(
+                    ["bash", "-euc", fixture + script], cwd=path, capture_output=True, text=True,
+                    env={
+                        "PATH": os.defpath, "PR_URL": "mock", "HEAD_SHA": "abc",
+                        "GITHUB_REPOSITORY": "owner/repo", "PR_NUMBER": "1",
+                        "FAILURES": str(failures),
+                    }, timeout=5,
+                )
+                self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
+                self.assertEqual((path / "states").read_text(), "")
+                calls = (path / "calls").read_text().splitlines()
+                if merges:
+                    self.assertIn("commit_id=abc", calls[0])
+                self.assertEqual(len(calls), merges + int(merges > 0))
+                for call in calls[1:]:
+                    self.assertIn("--match-head-commit abc", call)
+
     def test_metadata_migration_retains_channel_gate(self):
         job = self.workflows["release.yml"]["jobs"]["docker"]
         meta = next(step for step in job["steps"] if step.get("id") == "docker_meta")
