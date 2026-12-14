@@ -189,19 +189,19 @@ rateLimit:
 		})
 
 		It("tracks one bucket per client prefix", func() {
-			Expect(sut.store.size.Load()).Should(BeZero())
+			Expect(sut.store.bucketCount()).Should(BeZero())
 			req := newRequestWithClient("example.com.", A, "1.2.3.4")
 			_, err := sut.Resolve(ctx, req)
 			Expect(err).Should(Succeed())
-			Expect(sut.store.size.Load()).Should(BeNumerically("==", 1))
+			Expect(sut.store.bucketCount()).Should(Equal(1))
 
 			_, err = sut.Resolve(ctx, req)
 			Expect(err).Should(MatchError(ErrRateLimited))
-			Expect(sut.store.size.Load()).Should(BeNumerically("==", 1))
+			Expect(sut.store.bucketCount()).Should(Equal(1))
 
 			_, err = sut.Resolve(ctx, newRequestWithClient("example.com.", A, "5.6.7.8"))
 			Expect(err).Should(Succeed())
-			Expect(sut.store.size.Load()).Should(BeNumerically("==", 2))
+			Expect(sut.store.bucketCount()).Should(Equal(2))
 		})
 
 		It("logs when a full store uses the shared fallback", func() {
@@ -227,7 +227,7 @@ rateLimit:
 			_, err = sut.Resolve(ctx, newRequestWithClient("second.example.", A, "5.6.7.8"))
 			Expect(err).Should(Succeed())
 			Eventually(hook.Records).Should(HaveLen(3))
-			Expect(sut.store.size.Load()).Should(BeNumerically("==", 1))
+			Expect(sut.store.bucketCount()).Should(Equal(1))
 		})
 
 		It("aggregates IPv6 by /64 into one bucket", func() {

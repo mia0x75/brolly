@@ -115,17 +115,16 @@ type NamedResolver interface {
 }
 
 // Chain creates a chain of resolvers
-func Chain(resolvers ...Resolver) ChainedResolver {
-	for i, res := range resolvers {
-		if i+1 < len(resolvers) {
-			if cr, ok := res.(ChainedResolver); ok {
-				cr.Next(resolvers[i+1])
-			}
+func Chain(first ChainedResolver, rest ...Resolver) ChainedResolver {
+	var previous Resolver = first
+	for _, next := range rest {
+		if chained, ok := previous.(ChainedResolver); ok {
+			chained.Next(next)
 		}
+		previous = next
 	}
 
-	//nolint:forcetypeassert // all resolvers in a chain implement ChainedResolver by construction
-	return resolvers[0].(ChainedResolver)
+	return first
 }
 
 func GetFromChainWithType[T any](resolver ChainedResolver) (result T, err error) {

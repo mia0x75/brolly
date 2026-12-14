@@ -43,13 +43,14 @@ func BenchmarkChainLoggingPlumbing(b *testing.B) {
 	log.SetLevel(log.Log(), slog.LevelInfo)
 	b.Cleanup(func() { log.SetLevel(log.Log(), prev) })
 
-	resolvers := make([]Resolver, 0, chainDepth+1)
-	for i := range chainDepth {
+	first := &loggingPassthrough{typed: withType(chainNodeName(0))}
+	resolvers := make([]Resolver, 0, chainDepth)
+	for i := 1; i < chainDepth; i++ {
 		resolvers = append(resolvers, &loggingPassthrough{typed: withType(chainNodeName(i))})
 	}
 	resolvers = append(resolvers, benchBackend{})
 
-	sut := Chain(resolvers...)
+	sut := Chain(first, resolvers...)
 
 	req := &model.Request{
 		Req:      util.NewMsgWithQuestion("example.com.", dns.Type(dns.TypeA)),

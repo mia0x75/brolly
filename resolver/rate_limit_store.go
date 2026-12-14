@@ -28,41 +28,14 @@ type bucketEntry struct {
 	lastLogged atomic.Int64
 }
 
-// bucketSyncMap is a type-safe wrapper around sync.Map for *bucketEntry values.
-type bucketSyncMap struct{ m sync.Map }
-
-func (m *bucketSyncMap) Load(key string) (*bucketEntry, bool) {
-	v, ok := m.m.Load(key)
-	if !ok {
-		return nil, false
-	}
-
-	return v.(*bucketEntry), true //nolint:forcetypeassert // only *bucketEntry is ever stored
-}
-
-func (m *bucketSyncMap) LoadOrStore(key string, val *bucketEntry) (*bucketEntry, bool) {
-	actual, loaded := m.m.LoadOrStore(key, val)
-
-	return actual.(*bucketEntry), loaded //nolint:forcetypeassert // only *bucketEntry is ever stored
-}
-
-func (m *bucketSyncMap) Delete(key string) { m.m.Delete(key) }
-
-func (m *bucketSyncMap) Range(f func(key string, val *bucketEntry) bool) {
-	m.m.Range(func(k, v any) bool {
-		return f(k.(string), v.(*bucketEntry)) //nolint:forcetypeassert // only string keys and *bucketEntry values are stored
-	})
-}
-
 type bucketStore struct {
 	// Keep consumption atomic with eviction so an active limiter cannot be replaced.
 	mu          sync.RWMutex
 	limit       rate.Limit
 	burst       int
 	maxBuckets  int
-	buckets     bucketSyncMap
+	buckets     map[string]*bucketEntry
 	fallback    *bucketEntry
-	size        atomic.Int64
 	janitorDone chan struct{} // closed when the janitor goroutine exits; nil until startJanitor is called
 }
 
@@ -71,6 +44,7 @@ func newBucketStore(limit rate.Limit, burst, maxBuckets int) *bucketStore {
 		limit:      limit,
 		burst:      burst,
 		maxBuckets: maxBuckets,
+		buckets:    make(map[string]*bucketEntry),
 		fallback:   &bucketEntry{limiter: rate.NewLimiter(limit, burst)},
 	}
 }
@@ -80,7 +54,7 @@ func newBucketStore(limit rate.Limit, burst, maxBuckets int) *bucketStore {
 // arrive after the per-prefix store reaches its cap.
 func (s *bucketStore) allowAt(key string, now time.Time) (*bucketEntry, bool) {
 	s.mu.RLock()
-	if e, ok := s.buckets.Load(key); ok {
+	if e, ok := s.buckets[key]; ok {
 		allowed := e.limiter.AllowN(now, 1)
 		s.mu.RUnlock()
 
@@ -91,14 +65,14 @@ func (s *bucketStore) allowAt(key string, now time.Time) (*bucketEntry, bool) {
 	// Publish new buckets before another request can choose the shared fallback.
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if e, ok := s.buckets.Load(key); ok {
+	if e, ok := s.buckets[key]; ok {
 		return e, e.limiter.AllowN(now, 1)
 	}
-	if s.size.Load() >= int64(s.maxBuckets) {
+	if len(s.buckets) >= s.maxBuckets {
 		return s.fallback, s.fallback.limiter.AllowN(now, 1)
 	}
-	e, _ := s.buckets.LoadOrStore(key, &bucketEntry{limiter: rate.NewLimiter(s.limit, s.burst)})
-	s.size.Add(1)
+	e := &bucketEntry{limiter: rate.NewLimiter(s.limit, s.burst)}
+	s.buckets[key] = e
 
 	return e, e.limiter.AllowN(now, 1)
 }
@@ -109,14 +83,11 @@ func (s *bucketStore) sweep() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.buckets.Range(func(key string, e *bucketEntry) bool {
+	for key, e := range s.buckets {
 		if e.limiter.Tokens() >= float64(s.burst) {
-			s.buckets.Delete(key)
-			s.size.Add(-1)
+			delete(s.buckets, key)
 		}
-
-		return true
-	})
+	}
 }
 
 // startJanitor launches a background sweep loop that exits when ctx is done.

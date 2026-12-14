@@ -72,7 +72,7 @@ var _ = Describe("bucketStore", func() {
 		_, okB := s.allowAt("b", now)
 		Expect(okA).Should(BeTrue())
 		Expect(okB).Should(BeTrue())
-		Expect(s.size.Load()).Should(BeNumerically("==", 2))
+		Expect(s.buckets).Should(HaveLen(2))
 	})
 
 	It("uses a shared fallback once cap is reached", func() {
@@ -84,7 +84,7 @@ var _ = Describe("bucketStore", func() {
 		Expect(fallback).ShouldNot(BeNil())
 		_, ok = s.allowAt("d", now)
 		Expect(ok).Should(BeFalse())
-		Expect(s.size.Load()).Should(BeNumerically("==", 2))
+		Expect(s.buckets).Should(HaveLen(2))
 	})
 
 	It("refills the shared fallback without creating a bucket", func() {
@@ -96,7 +96,7 @@ var _ = Describe("bucketStore", func() {
 		Expect(allowed).Should(BeFalse())
 		_, allowed = s.allowAt("c", now.Add(time.Second))
 		Expect(allowed).Should(BeTrue())
-		Expect(s.size.Load()).Should(BeNumerically("==", 1))
+		Expect(s.buckets).Should(HaveLen(1))
 	})
 
 	It("bounds concurrent overflow requests to one shared burst", func() {
@@ -114,7 +114,7 @@ var _ = Describe("bucketStore", func() {
 		}
 		wg.Wait()
 		Expect(admitted.Load()).Should(Equal(int64(5)))
-		Expect(s.size.Load()).Should(Equal(int64(1)))
+		Expect(s.buckets).Should(HaveLen(1))
 		_, allowed := s.allowAt("existing", now)
 		Expect(allowed).Should(BeTrue())
 	})
@@ -124,7 +124,7 @@ var _ = Describe("bucketStore", func() {
 		_, _ = s.allowAt("idle", now)                // bucket created, 0 tokens left
 		_, _ = s.allowAt("idle", now.Add(time.Hour)) // refills (capped at burst=1)
 		s.sweep()
-		Expect(s.size.Load()).Should(BeNumerically("==", 0))
+		Expect(s.buckets).Should(BeEmpty())
 	})
 
 	It("sweep keeps partially-drained buckets", func() {
@@ -132,7 +132,7 @@ var _ = Describe("bucketStore", func() {
 		recent := time.Now()               // Use current time so bucket appears partially drained
 		_, _ = s.allowAt("active", recent) // 4 tokens left, not full
 		s.sweep()
-		Expect(s.size.Load()).Should(BeNumerically("==", 1))
+		Expect(s.buckets).Should(HaveLen(1))
 	})
 
 	It("never restores consumed tokens when sweeping concurrently", func() {
@@ -140,8 +140,7 @@ var _ = Describe("bucketStore", func() {
 		const callers = 8
 		for range rounds {
 			s := newBucketStore(0, 1, 1)
-			_, _ = s.buckets.LoadOrStore("shared", &bucketEntry{limiter: rate.NewLimiter(0, 1)})
-			s.size.Store(1)
+			s.buckets["shared"] = &bucketEntry{limiter: rate.NewLimiter(0, 1)}
 			start := make(chan struct{})
 			var admitted atomic.Int64
 			var wg sync.WaitGroup
@@ -161,7 +160,7 @@ var _ = Describe("bucketStore", func() {
 			wg.Wait()
 
 			Expect(admitted.Load()).Should(Equal(int64(1)))
-			Expect(s.size.Load()).Should(Equal(int64(1)))
+			Expect(s.buckets).Should(HaveLen(1))
 			_, allowed := s.allowAt("shared", now)
 			Expect(allowed).Should(BeFalse())
 		}
@@ -182,7 +181,7 @@ var _ = Describe("bucketStore", func() {
 		}
 		wg.Wait()
 
-		Expect(s.size.Load()).Should(BeNumerically("==", capacity))
+		Expect(s.buckets).Should(HaveLen(capacity))
 	})
 
 	It("janitor exits when context is cancelled", func() {
@@ -196,7 +195,7 @@ var _ = Describe("bucketStore", func() {
 		Eventually(s.janitorDone).WithTimeout(2 * time.Second).Should(BeClosed())
 	})
 
-	It("exactly one limiter wins under concurrent LoadOrStore for same fresh key", func() {
+	It("creates one limiter for concurrent requests with the same fresh key", func() {
 		s := newBucketStore(rate.Limit(1000), 1000, 1024)
 		var wg sync.WaitGroup
 		const N = 200
@@ -206,6 +205,13 @@ var _ = Describe("bucketStore", func() {
 			})
 		}
 		wg.Wait()
-		Expect(s.size.Load()).Should(BeNumerically("==", 1))
+		Expect(s.buckets).Should(HaveLen(1))
 	})
 })
+
+func (s *bucketStore) bucketCount() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	return len(s.buckets)
+}
