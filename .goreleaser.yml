@@ -67,6 +67,7 @@ builds:
     tags:
       - netgo
       - osusergo
+      - sqlite_fts5
       - sqlite_omit_load_extension
     env:
       - CGO_ENABLED=1
@@ -88,6 +89,7 @@ builds:
     tags:
       - netgo
       - osusergo
+      - sqlite_fts5
       - sqlite_omit_load_extension
     env:
       - CGO_ENABLED=1

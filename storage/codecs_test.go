@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"database/sql"
 	"path/filepath"
 	"testing"
 
@@ -54,7 +53,7 @@ func TestStoredTypeCodesPreserveExactStrings(t *testing.T) {
 }
 
 func TestTypeCodeMigrationPreservesFallbacks(t *testing.T) {
-	conn, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "legacy-types.db"))
+	conn, err := openSQLite(filepath.Join(t.TempDir(), "legacy-types.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })
 	_, err = conn.ExecContext(t.Context(), legacyLogSchema+"PRAGMA user_version=3")

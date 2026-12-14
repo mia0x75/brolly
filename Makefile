@@ -15,6 +15,7 @@ GOARM?=$(shell go env GOARM)
 # explicit CGO_ENABLED=1 because Go disables cgo when GOARCH differs.
 CGO_ENABLED?=1
 export CGO_ENABLED
+export GOFLAGS := $(GOFLAGS) -tags=sqlite_fts5
 
 GO_BUILD_FLAGS?=-v -trimpath
 # Extra linker flags, e.g. `-linkmode external -extldflags -static` for the

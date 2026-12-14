@@ -187,7 +187,7 @@ func blockingDashboardMetrics(t *testing.T) (*sql.DB, <-chan struct{}, func()) {
 		invalidateDashboardCache()
 	})
 	require.NoError(t, storage.InitDB(path))
-	db, err := sql.Open("sqlite3", path)
+	db, err := sql.Open("brolly-sqlite3", path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	_, err = db.ExecContext(t.Context(), "ALTER TABLE metrics RENAME TO metrics_source")

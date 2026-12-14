@@ -34,10 +34,6 @@ const (
 	// without the operator having to name the file.
 	dbFileName = "brolly.db"
 
-	// schemaVersion is stored in PRAGMA user_version. A database created by a
-	// newer version of brolly is refused instead of being silently used.
-	schemaVersion = 4
-
 	// Leave two connections available for dictionary cleanup and writer prerequisites.
 	writeConnections = 8
 	readConnections  = writeConnections - 2
@@ -58,69 +54,6 @@ type database struct {
 	*sql.DB
 
 	readers chan struct{}
-}
-
-// A kind identifies a granularity/dimension pair. The metrics primary key
-// keeps bucket ranges contiguous; the secondary index supports entity series.
-//
-//   - series:      granularity + dimension + bucket range
-//   - top lists:   granularity + dimension (window rollups only have bucket 0)
-//   - retention:   granularity + bucket range
-//
-// Because the table is WITHOUT ROWID, scanning that range reads the full rows
-// from the B-tree without a second lookup. Entity-filtered series use a
-// secondary index with entity before the bucket range.
-//
-//nolint:gochecknoglobals // immutable schema definition
-var schemaStatements = []string{
-	`CREATE TABLE IF NOT EXISTS clients (
-		id INTEGER PRIMARY KEY AUTOINCREMENT,
-		ip TEXT NOT NULL, name TEXT NOT NULL,
-		revision INTEGER NOT NULL DEFAULT 1 CHECK(typeof(revision)='integer' AND revision>0),
-		UNIQUE(ip,name))`,
-	`CREATE TABLE IF NOT EXISTS entities (
-		id INTEGER PRIMARY KEY AUTOINCREMENT, value TEXT NOT NULL UNIQUE,
-		revision INTEGER NOT NULL DEFAULT 1 CHECK(typeof(revision)='integer' AND revision>0))`,
-	`CREATE TABLE IF NOT EXISTS kinds (
-		id INTEGER PRIMARY KEY AUTOINCREMENT,
-		granularity TEXT NOT NULL, dimension TEXT NOT NULL, UNIQUE(granularity,dimension))`,
-	`INSERT OR IGNORE INTO clients(id,ip,name) VALUES(0,'','')`,
-	`INSERT OR IGNORE INTO entities(id,value) VALUES(0,'')`,
-	`CREATE TABLE IF NOT EXISTS query_logs (
-		id            INTEGER PRIMARY KEY AUTOINCREMENT,
-		timestamp     INTEGER NOT NULL,
-		client_id     INTEGER NOT NULL,
-		domain_id     INTEGER NOT NULL,
-		query_type_code INTEGER NOT NULL DEFAULT 0,
-		query_type    TEXT    NOT NULL DEFAULT '',
-		response_type_code INTEGER NOT NULL DEFAULT 0,
-		response_type TEXT    NOT NULL DEFAULT '',
-		reason        TEXT    NOT NULL,
-		duration_ms   INTEGER NOT NULL
-	)`,
-	`CREATE INDEX IF NOT EXISTS idx_query_logs_timestamp ON query_logs (timestamp)`,
-	`CREATE INDEX IF NOT EXISTS idx_query_logs_client_id_id ON query_logs (client_id, id)`,
-	`CREATE INDEX IF NOT EXISTS idx_query_logs_domain_id_id ON query_logs (domain_id, id)`,
-	`CREATE TABLE IF NOT EXISTS metrics (
-		kind_id          INTEGER NOT NULL,
-		bucket_start     INTEGER NOT NULL,
-		entity_id        INTEGER NOT NULL,
-		entity_label_id  INTEGER NOT NULL DEFAULT 0,
-		total            INTEGER NOT NULL DEFAULT 0,
-		blocked          INTEGER NOT NULL DEFAULT 0,
-		cached           INTEGER NOT NULL DEFAULT 0,
-		forwarded        INTEGER NOT NULL DEFAULT 0,
-		filtered         INTEGER NOT NULL DEFAULT 0,
-		local            INTEGER NOT NULL DEFAULT 0,
-		other            INTEGER NOT NULL DEFAULT 0,
-		dropped          INTEGER NOT NULL DEFAULT 0,
-		errors           INTEGER NOT NULL DEFAULT 0,
-		total_latency_ms INTEGER NOT NULL DEFAULT 0,
-		updated_at       INTEGER NOT NULL DEFAULT 0,
-		PRIMARY KEY (kind_id, bucket_start, entity_id)
-	) WITHOUT ROWID`,
-	`CREATE INDEX IF NOT EXISTS idx_metrics_entity
-		ON metrics (kind_id, entity_id, bucket_start)`,
 }
 
 // InitDB opens (or reuses) the local SQLite database and creates the schema if
@@ -154,15 +87,7 @@ func InitDB(dbPath string) error {
 		}
 	}
 
-	sqliteDriverOnce.Do(func() {
-		sql.Register("brolly-sqlite3", &sqlite3.SQLiteDriver{
-			ConnectHook: func(conn *sqlite3.SQLiteConn) error {
-				// SQLite's built-in lower() only handles ASCII.
-				return conn.RegisterFunc("unicode_lower", strings.ToLower, true)
-			},
-		})
-	})
-	conn, err := sql.Open("brolly-sqlite3", dsn(path))
+	conn, err := openSQLite(path)
 	if err != nil {
 		return fmt.Errorf("can't open SQLite database: %w", err)
 	}
@@ -325,6 +250,44 @@ func dsn(path string) string {
 	return uri.String()
 }
 
+func openSQLite(path string) (*sql.DB, error) {
+	sqliteDriverOnce.Do(func() {
+		sql.Register("brolly-sqlite3", &sqlite3.SQLiteDriver{
+			ConnectHook: func(conn *sqlite3.SQLiteConn) error {
+				if err := conn.RegisterFunc("search_tokens", searchTokens, true); err != nil {
+					return err
+				}
+				// SQLite's built-in lower() only handles ASCII.
+				return conn.RegisterFunc("unicode_lower", strings.ToLower, true)
+			},
+		})
+	})
+
+	return sql.Open("brolly-sqlite3", dsn(path))
+}
+
+type schemaMigration struct {
+	version int
+	apply   func(context.Context, *sql.Tx) error
+}
+
+// Append migrations in ascending order. The last entry sets PRAGMA user_version.
+func schemaMigrations() []schemaMigration {
+	return []schemaMigration{
+		{1, migrateV1},
+		{2, migrateV2},
+		{3, migrateV3},
+		{normalizedSchemaVersion, migrateV4},
+		{5, migrateV5},
+	}
+}
+
+func schemaVersion() int {
+	migrations := schemaMigrations()
+
+	return migrations[len(migrations)-1].version
+}
+
 // ensureSchema creates the tables and validates the schema version.
 func ensureSchema(conn *sql.DB) error {
 	ctx := context.Background()
@@ -339,25 +302,40 @@ func ensureSchema(conn *sql.DB) error {
 		return fmt.Errorf("can't read SQLite schema version: %w", err)
 	}
 
-	if version > schemaVersion {
+	latest := schemaVersion()
+	if version > latest {
 		return fmt.Errorf("SQLite schema version %d is newer than this binary supports (%d)",
-			version, schemaVersion)
+			version, latest)
 	}
 
-	if version < schemaVersion {
-		if err := migrateStorage(ctx, tx); err != nil {
+	var fts5 bool
+	if err := tx.QueryRowContext(ctx, "SELECT sqlite_compileoption_used('ENABLE_FTS5')").Scan(&fts5); err != nil {
+		return fmt.Errorf("check SQLite FTS5 support: %w", err)
+	}
+	if !fts5 {
+		return errors.New("SQLite query logs require FTS5: rebuild with -tags=sqlite_fts5")
+	}
+
+	if version >= normalizedSchemaVersion {
+		if err := ensureNormalizedSchema(ctx, tx); err != nil {
+			return err
+		}
+		if err := ensureNormalizedIndexes(ctx, tx); err != nil {
 			return err
 		}
 	}
 
-	for _, statement := range schemaStatements {
-		if _, err := tx.ExecContext(ctx, statement); err != nil {
-			return fmt.Errorf("can't create SQLite schema: %w", err)
+	for _, migration := range schemaMigrations() {
+		if version >= migration.version {
+			continue
+		}
+		if err := migration.apply(ctx, tx); err != nil {
+			return fmt.Errorf("migrate SQLite schema to v%d: %w", migration.version, err)
 		}
 	}
 
-	if version < schemaVersion {
-		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
+	if version < latest {
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", latest)); err != nil {
 			return fmt.Errorf("can't set SQLite schema version: %w", err)
 		}
 	}

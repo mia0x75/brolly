@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -29,11 +28,13 @@ func TestAdministrativeReadsLeaveWriterCapacity(t *testing.T) {
 		require.NoError(t, err)
 		held = append(held, conn)
 		require.NoError(t, conn.Raw(func(raw any) error {
-			return raw.(*sqlite3.SQLiteConn).RegisterFunc("unicode_lower", func(value string) string {
-				active.Add(1)
-				<-release
+			return raw.(*sqlite3.SQLiteConn).RegisterFunc("search_tokens", func(value string) string {
+				if value == "blocked" {
+					active.Add(1)
+					<-release
+				}
 
-				return strings.ToLower(value)
+				return searchTokens(value)
 			}, false)
 		}))
 	}

@@ -16,7 +16,7 @@ func TestMetricSeriesEntityIndex(t *testing.T) {
 			name = "version_2"
 		}
 		t.Run(name, func(t *testing.T) {
-			conn, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "metrics.db"))
+			conn, err := openSQLite(filepath.Join(t.TempDir(), "metrics.db"))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, conn.Close()) })
 			if upgrade {
@@ -66,7 +66,7 @@ func TestMetricSeriesEntityIndex(t *testing.T) {
 			}
 			var version int
 			require.NoError(t, conn.QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&version))
-			require.Equal(t, 4, version)
+			require.Equal(t, schemaVersion(), version)
 		})
 	}
 }

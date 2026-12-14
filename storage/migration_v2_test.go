@@ -88,7 +88,7 @@ func TestQueryLogIDMigration(t *testing.T) {
 		}
 		conn, err := getDB()
 		require.NoError(t, err)
-		assertQueryLogsVersionAndIndex(t, conn, schemaVersion)
+		assertQueryLogsVersionAndIndex(t, conn, schemaVersion())
 		require.NoError(t, CloseDB())
 	}
 	require.NoError(t, InitDB(path))
@@ -105,7 +105,7 @@ func TestQueryLogIDMigration(t *testing.T) {
 }
 
 func TestQueryLogIDMigrationRollback(t *testing.T) {
-	for _, stage := range []string{"copy", "index", "swap", "version", "commit"} {
+	for _, stage := range []string{"copy_v2", "index_v2", "swap_v2", "copy_v4", "swap_v4", "version", "commit"} {
 		t.Run(stage, func(t *testing.T) {
 			conn := openLegacyQueryLogs(t, filepath.Join(t.TempDir(), "rollback.db"))
 			_, err := conn.ExecContext(t.Context(), `INSERT INTO query_logs
@@ -113,7 +113,14 @@ func TestQueryLogIDMigrationRollback(t *testing.T) {
 				VALUES (42, 123, '', '', 'rollback.test', 'A', 'RESOLVED', '', 17)`)
 			require.NoError(t, err)
 			setMigrationFailure(t, conn, stage)
-			require.Error(t, ensureSchema(conn))
+			migrationErr := ensureSchema(conn)
+			require.Error(t, migrationErr)
+			if stage == "copy_v2" || stage == "index_v2" || stage == "swap_v2" {
+				require.ErrorContains(t, migrationErr, "migrate SQLite schema to v2")
+			}
+			if stage == "copy_v4" || stage == "swap_v4" {
+				require.ErrorContains(t, migrationErr, "migrate SQLite schema to v4")
+			}
 			setMigrationFailure(t, conn, "")
 			assertQueryLogsVersionAndIndex(t, conn, 1)
 			var schema string
@@ -124,12 +131,32 @@ func TestQueryLogIDMigrationRollback(t *testing.T) {
 			require.NoError(t, conn.QueryRowContext(t.Context(), "SELECT id FROM query_logs").Scan(&id))
 			require.Equal(t, 42, id)
 			require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT count(*) FROM sqlite_schema
-				WHERE name IN ('query_logs_legacy', 'sqlite_sequence', 'metrics', 'clients', 'entities', 'kinds')`).Scan(&count))
+				WHERE name IN ('query_logs_v2', 'query_logs_legacy', 'sqlite_sequence', 'metrics',
+					'clients', 'entities', 'kinds')`).Scan(&count))
 			require.Zero(t, count)
 			require.NoError(t, ensureSchema(conn))
-			assertQueryLogsVersionAndIndex(t, conn, schemaVersion)
+			assertQueryLogsVersionAndIndex(t, conn, schemaVersion())
 		})
 	}
+}
+
+func TestV3MigrationRollback(t *testing.T) {
+	conn, err := openSQLite(filepath.Join(t.TempDir(), "v2.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+	_, err = conn.ExecContext(t.Context(), legacyLogSchema+legacyMetricSchema+"PRAGMA user_version=2")
+	require.NoError(t, err)
+
+	setMigrationFailure(t, conn, "v3_index")
+	require.ErrorContains(t, ensureSchema(conn), "migrate SQLite schema to v3")
+	setMigrationFailure(t, conn, "")
+	assertQueryLogsVersionAndIndex(t, conn, 2)
+	var indexes int
+	require.NoError(t, conn.QueryRowContext(t.Context(),
+		"SELECT count(*) FROM sqlite_schema WHERE name='idx_metrics_entity'").Scan(&indexes))
+	require.Zero(t, indexes)
+	require.NoError(t, ensureSchema(conn))
+	assertQueryLogsVersionAndIndex(t, conn, schemaVersion())
 }
 
 func TestQueryLogIDsAtInt64Limit(t *testing.T) {
@@ -179,7 +206,7 @@ func TestQueryLogIDMigrationPreservesMaxInt64(t *testing.T) {
 	var id int64
 	require.NoError(t, conn.QueryRowContext(t.Context(), "SELECT id FROM query_logs").Scan(&id))
 	require.Equal(t, int64(math.MaxInt64), id)
-	assertQueryLogsVersionAndIndex(t, conn, schemaVersion)
+	assertQueryLogsVersionAndIndex(t, conn, schemaVersion())
 	_, err = conn.ExecContext(t.Context(), insertQueryLogSQL, 0, 0, 0, 1, "", 1, "", "", 0)
 	var sqliteErr sqlite3.Error
 	require.ErrorAs(t, err, &sqliteErr)
@@ -188,7 +215,7 @@ func TestQueryLogIDMigrationPreservesMaxInt64(t *testing.T) {
 
 func openLegacyQueryLogs(t *testing.T, path string) *sql.DB {
 	t.Helper()
-	conn, err := sql.Open("sqlite3", dsn(path))
+	conn, err := openSQLite(path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })
 	conn.SetMaxOpenConns(1)
@@ -215,22 +242,14 @@ func assertQueryLogsVersionAndIndex(t *testing.T, conn *sql.DB, version int) {
 
 func setMigrationFailure(t *testing.T, conn *sql.DB, stage string) {
 	t.Helper()
+	conn.SetMaxOpenConns(1)
 	raw, err := conn.Conn(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, raw.Raw(func(driverConn any) error {
 		sqlite, ok := driverConn.(*sqlite3.SQLiteConn)
 		require.True(t, ok)
 		sqlite.RegisterAuthorizer(func(op int, first, second, _ string) int {
-			if stage == "index" && op == sqlite3.SQLITE_CREATE_INDEX {
-				return sqlite3.SQLITE_DENY
-			}
-			if stage == "copy" && op == sqlite3.SQLITE_INSERT && first == "query_logs" {
-				return sqlite3.SQLITE_DENY
-			}
-			if stage == "swap" && op == sqlite3.SQLITE_DROP_TABLE && first == "query_logs_legacy" {
-				return sqlite3.SQLITE_DENY
-			}
-			if stage == "version" && op == sqlite3.SQLITE_PRAGMA && first == "user_version" && second != "" {
+			if denyMigrationAction(stage, op, first, second) {
 				return sqlite3.SQLITE_DENY
 			}
 
@@ -247,4 +266,25 @@ func setMigrationFailure(t *testing.T, conn *sql.DB, stage string) {
 		return nil
 	}))
 	require.NoError(t, raw.Close())
+}
+
+func denyMigrationAction(stage string, op int, first, second string) bool {
+	switch stage {
+	case "index_v2":
+		return op == sqlite3.SQLITE_CREATE_INDEX && first == "idx_query_logs_timestamp"
+	case "v3_index":
+		return op == sqlite3.SQLITE_CREATE_INDEX && first == "idx_metrics_entity"
+	case "copy_v2":
+		return op == sqlite3.SQLITE_INSERT && first == "query_logs_v2"
+	case "copy_v4":
+		return op == sqlite3.SQLITE_INSERT && first == "query_logs"
+	case "swap_v2":
+		return op == sqlite3.SQLITE_DROP_TABLE && first == "query_logs"
+	case "swap_v4":
+		return op == sqlite3.SQLITE_DROP_TABLE && first == "query_logs_legacy"
+	case "version":
+		return op == sqlite3.SQLITE_PRAGMA && first == "user_version" && second != ""
+	default:
+		return false
+	}
 }

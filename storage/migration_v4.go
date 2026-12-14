@@ -8,6 +8,83 @@ import (
 	"strings"
 )
 
+const normalizedSchemaVersion = 4
+
+// The primary key keeps bucket ranges contiguous. The secondary index groups buckets by entity.
+const normalizedSchema = `CREATE TABLE IF NOT EXISTS clients (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		ip TEXT NOT NULL, name TEXT NOT NULL,
+		revision INTEGER NOT NULL DEFAULT 1 CHECK(typeof(revision)='integer' AND revision>0),
+		UNIQUE(ip,name));
+CREATE TABLE IF NOT EXISTS entities (
+		id INTEGER PRIMARY KEY AUTOINCREMENT, value TEXT NOT NULL UNIQUE,
+		revision INTEGER NOT NULL DEFAULT 1 CHECK(typeof(revision)='integer' AND revision>0));
+CREATE TABLE IF NOT EXISTS kinds (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		granularity TEXT NOT NULL, dimension TEXT NOT NULL, UNIQUE(granularity,dimension));
+INSERT OR IGNORE INTO clients(id,ip,name) VALUES(0,'','');
+INSERT OR IGNORE INTO entities(id,value) VALUES(0,'');
+CREATE TABLE IF NOT EXISTS query_logs (
+		id            INTEGER PRIMARY KEY AUTOINCREMENT,
+		timestamp     INTEGER NOT NULL,
+		client_id     INTEGER NOT NULL,
+		domain_id     INTEGER NOT NULL,
+		query_type_code INTEGER NOT NULL DEFAULT 0,
+		query_type    TEXT    NOT NULL DEFAULT '',
+		response_type_code INTEGER NOT NULL DEFAULT 0,
+		response_type TEXT    NOT NULL DEFAULT '',
+		reason        TEXT    NOT NULL,
+		duration_ms   INTEGER NOT NULL
+	);
+CREATE TABLE IF NOT EXISTS metrics (
+		kind_id          INTEGER NOT NULL,
+		bucket_start     INTEGER NOT NULL,
+		entity_id        INTEGER NOT NULL,
+		entity_label_id  INTEGER NOT NULL DEFAULT 0,
+		total            INTEGER NOT NULL DEFAULT 0,
+		blocked          INTEGER NOT NULL DEFAULT 0,
+		cached           INTEGER NOT NULL DEFAULT 0,
+		forwarded        INTEGER NOT NULL DEFAULT 0,
+		filtered         INTEGER NOT NULL DEFAULT 0,
+		local            INTEGER NOT NULL DEFAULT 0,
+		other            INTEGER NOT NULL DEFAULT 0,
+		dropped          INTEGER NOT NULL DEFAULT 0,
+		errors           INTEGER NOT NULL DEFAULT 0,
+		total_latency_ms INTEGER NOT NULL DEFAULT 0,
+		updated_at       INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (kind_id, bucket_start, entity_id)
+	) WITHOUT ROWID`
+
+func ensureNormalizedSchema(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, normalizedSchema); err != nil {
+		return fmt.Errorf("create normalized schema: %w", err)
+	}
+
+	return nil
+}
+
+func ensureNormalizedIndexes(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `
+        CREATE INDEX IF NOT EXISTS idx_query_logs_timestamp ON query_logs (timestamp);
+        CREATE INDEX IF NOT EXISTS idx_metrics_entity ON metrics (kind_id, entity_id, bucket_start)`)
+	if err != nil {
+		return fmt.Errorf("create SQLite v4 indexes: %w", err)
+	}
+
+	return nil
+}
+
+func restoreLogSequence(ctx context.Context, tx *sql.Tx, sequence int64) error {
+	_, err := tx.ExecContext(ctx, `UPDATE sqlite_sequence SET seq=MAX(seq,?) WHERE name='query_logs';
+        INSERT INTO sqlite_sequence(name,seq) SELECT 'query_logs',?
+        WHERE NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name='query_logs')`, sequence, sequence)
+	if err != nil {
+		return fmt.Errorf("can't restore query log sequence: %w", err)
+	}
+
+	return nil
+}
+
 func tableExists(ctx context.Context, tx *sql.Tx, name string) (bool, error) {
 	var exists bool
 	err := tx.QueryRowContext(ctx,
@@ -16,7 +93,8 @@ func tableExists(ctx context.Context, tx *sql.Tx, name string) (bool, error) {
 	return exists, err
 }
 
-func migrateStorage(ctx context.Context, tx *sql.Tx) error {
+// Convert the v3 tables to the normalized v4 schema.
+func migrateV4(ctx context.Context, tx *sql.Tx) error {
 	logs, err := tableExists(ctx, tx, "query_logs")
 	if err != nil {
 		return fmt.Errorf("can't inspect legacy logs: %w", err)
@@ -37,10 +115,8 @@ func migrateStorage(ctx context.Context, tx *sql.Tx) error {
 			return err
 		}
 	}
-	for _, statement := range schemaStatements {
-		if _, err := tx.ExecContext(ctx, statement); err != nil {
-			return fmt.Errorf("can't create normalized schema: %w", err)
-		}
+	if err := ensureNormalizedSchema(ctx, tx); err != nil {
+		return err
 	}
 	if logs {
 		if err := migrateLogs(ctx, tx); err != nil {
@@ -56,10 +132,8 @@ func migrateStorage(ctx context.Context, tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, "DROP TABLE query_logs_legacy"); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE sqlite_sequence SET seq=MAX(seq,?) WHERE name='query_logs';
-			INSERT INTO sqlite_sequence(name,seq) SELECT 'query_logs',?
-			WHERE NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name='query_logs')`, sequence, sequence); err != nil {
-			return fmt.Errorf("can't restore query log sequence: %w", err)
+		if err := restoreLogSequence(ctx, tx, sequence); err != nil {
+			return err
 		}
 	}
 	if metrics {
@@ -68,7 +142,7 @@ func migrateStorage(ctx context.Context, tx *sql.Tx) error {
 		}
 	}
 
-	return nil
+	return ensureNormalizedIndexes(ctx, tx)
 }
 
 func stageLegacyLogs(ctx context.Context, tx *sql.Tx) (int64, error) {

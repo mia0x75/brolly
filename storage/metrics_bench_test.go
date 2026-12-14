@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"database/sql"
 	"path/filepath"
 	"testing"
 
@@ -9,7 +8,7 @@ import (
 )
 
 func BenchmarkClientMetricSeries(b *testing.B) {
-	conn, err := sql.Open("sqlite3", filepath.Join(b.TempDir(), "metrics.db"))
+	conn, err := openSQLite(filepath.Join(b.TempDir(), "metrics.db"))
 	require.NoError(b, err)
 	b.Cleanup(func() { require.NoError(b, conn.Close()) })
 	require.NoError(b, ensureSchema(conn))

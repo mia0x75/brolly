@@ -29,7 +29,7 @@ ARG OPTS=""
 # setup go environment
 ENV GO_SKIP_GENERATE=1\
   GO_SKIP_DASHBOARD=1 \
-  GO_BUILD_FLAGS="-tags netgo,osusergo,sqlite_omit_load_extension -v ${OPTS}" \
+  GO_BUILD_FLAGS="-tags netgo,osusergo,sqlite_fts5,sqlite_omit_load_extension -v ${OPTS}" \
   EXTRA_LD_FLAGS="-linkmode external -extldflags -static" \
   CGO_ENABLED=1 \
   BIN_USER=100\

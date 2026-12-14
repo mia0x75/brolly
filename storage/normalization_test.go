@@ -35,7 +35,7 @@ func TestNewerSchemaIsRefusedWithoutMigration(t *testing.T) {
 	conn, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })
-	const newer = schemaVersion + 1
+	newer := schemaVersion() + 1
 	_, err = conn.ExecContext(t.Context(), fmt.Sprintf(`PRAGMA user_version = %d;
 		CREATE TABLE marker (value TEXT);
 		INSERT INTO marker VALUES ('preserved')`, newer))
@@ -105,10 +105,17 @@ func TestNormalizedUpgradePreservesHighWater(t *testing.T) {
 	for _, version := range []int{1, 2, 3} {
 		for _, empty := range []bool{false, true} {
 			t.Run(fmt.Sprintf("v%d/empty=%t", version, empty), func(t *testing.T) {
-				conn, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "upgrade.db"))
+				conn, err := openSQLite(filepath.Join(t.TempDir(), "upgrade.db"))
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, conn.Close()) })
-				_, err = conn.ExecContext(t.Context(), legacyLogSchema+legacyMetricSchema)
+				schema := legacyLogSchema + legacyMetricSchema
+				switch version {
+				case 1:
+					schema = legacyQueryLogsSchema + `; CREATE INDEX idx_query_logs_timestamp ON query_logs(timestamp);` + legacyMetricSchema
+				case 3:
+					schema += `CREATE INDEX idx_metrics_entity ON metrics(granularity, dimension, entity, bucket_start);`
+				}
+				_, err = conn.ExecContext(t.Context(), schema)
 				require.NoError(t, err)
 				_, err = conn.ExecContext(t.Context(), `INSERT INTO query_logs VALUES
 					(9007199254741001,1,'2001:db8::1',' old ','Ä.example.','AAAA','RESOLVED','dynamic reason',7),
@@ -126,10 +133,22 @@ func TestNormalizedUpgradePreservesHighWater(t *testing.T) {
 				require.NoError(t, ensureSchema(conn))
 				var current int
 				require.NoError(t, conn.QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&current))
-				require.Equal(t, 4, current)
+				require.Equal(t, schemaVersion(), current)
 				var high int64
 				require.NoError(t, conn.QueryRowContext(t.Context(), "SELECT seq FROM sqlite_sequence WHERE name='query_logs'").Scan(&high))
-				require.Equal(t, int64(9007199254741101), high)
+				want := int64(9007199254741101)
+				if version == 1 {
+					// Without AUTOINCREMENT only the largest surviving ID is available.
+					want = 9007199254741001
+					if empty {
+						want = 0
+					}
+				}
+				require.Equal(t, want, high)
+				var columns string
+				require.NoError(t, conn.QueryRowContext(t.Context(),
+					`SELECT group_concat(name ORDER BY seqno) FROM pragma_index_info('idx_metrics_entity')`).Scan(&columns))
+				require.Equal(t, "kind_id,entity_id,bucket_start", columns)
 				var total, complete int
 				require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT total,other FROM metrics
 					WHERE kind_id=(SELECT id FROM kinds WHERE granularity='window_state' AND dimension='meta')`).Scan(&total, &complete))

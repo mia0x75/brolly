@@ -145,20 +145,44 @@ type queryLogFilter struct {
 	questionType string
 }
 
+const searchPhrase = `('"'||search_tokens(?)||'"')`
+
+// Start at the posting list so LIMIT and the cursor apply before fetching log rows.
+// The sentinel cannot match a client token and avoids an empty MATCH expression.
+const clientLogSource = `log_clients CROSS JOIN query_logs l ON l.id=log_clients.rowid
+WHERE log_clients MATCH (SELECT coalesce(group_concat('c'||rowid,' OR '),'missing')
+ FROM client_search WHERE client_search MATCH ` + searchPhrase + `)`
+
+// Combined filters use the domain index to avoid materializing every log ID for a busy client.
+const domainLogSource = `query_logs l INDEXED BY idx_query_logs_domain
+WHERE domain_id IN (SELECT rowid FROM entity_search WHERE entity_search MATCH ` + searchPhrase + `)`
+
 // queryLogsPageQuery builds the keyset page statement without an offset scan.
-// Sparse filters can still scan all rows below the cursor.
+// Type-only filters can still scan all rows below the cursor.
 func queryLogsPageQuery(cursor string, limit int, filter queryLogFilter) (string, []any, error) {
 	var (
 		builder strings.Builder
 		args    []any
 	)
 
+	clientOnly := filter.client != "" && filter.search == ""
+	orderID := "l.id"
 	builder.WriteString(`
 SELECT l.id, timestamp, c.ip, c.name, d.value, query_type_code, query_type,
        response_type_code, response_type, reason, duration_ms
-FROM (SELECT id, timestamp, client_id, domain_id, query_type_code, query_type,
-             response_type_code, response_type, reason, duration_ms FROM query_logs l
-WHERE 1 = 1`)
+FROM (SELECT l.id, timestamp, client_id, domain_id, query_type_code, query_type,
+             response_type_code, response_type, reason, duration_ms FROM `)
+	switch {
+	case clientOnly:
+		builder.WriteString(clientLogSource)
+		args = append(args, filter.client)
+		orderID = "log_clients.rowid"
+	case filter.search != "":
+		builder.WriteString(domainLogSource)
+		args = append(args, filter.search)
+	default:
+		builder.WriteString("query_logs l WHERE 1 = 1")
+	}
 
 	if cursor != "" {
 		pivotID, err := parseQueryLogsCursor(cursor)
@@ -166,13 +190,8 @@ WHERE 1 = 1`)
 			return "", nil, err
 		}
 
-		builder.WriteString(" AND l.id < ?")
+		builder.WriteString(" AND " + orderID + " < ?")
 		args = append(args, pivotID)
-	}
-
-	if filter.search != "" {
-		builder.WriteString(` AND domain_id IN (SELECT id FROM entities WHERE instr(unicode_lower(value), ?) > 0)`)
-		args = append(args, strings.ToLower(filter.search))
 	}
 
 	if filter.responseType != "" {
@@ -181,11 +200,10 @@ WHERE 1 = 1`)
 		args = append(args, code, typeFallback(code, filter.responseType))
 	}
 
-	if filter.client != "" {
-		builder.WriteString(` AND client_id IN
-  (SELECT id FROM clients WHERE instr(unicode_lower(ip), ?) > 0 OR instr(unicode_lower(name), ?) > 0)`)
-		query := strings.ToLower(filter.client)
-		args = append(args, query, query)
+	if filter.client != "" && filter.search != "" {
+		builder.WriteString(` AND client_id IN (SELECT rowid FROM client_search
+ WHERE client_search MATCH ` + searchPhrase + `)`)
+		args = append(args, filter.client)
 	}
 
 	if filter.questionType != "" {
@@ -194,7 +212,7 @@ WHERE 1 = 1`)
 		args = append(args, code, typeFallback(code, filter.questionType))
 	}
 
-	builder.WriteString(" ORDER BY l.id DESC LIMIT ?")
+	builder.WriteString(" ORDER BY " + orderID + " DESC LIMIT ?")
 	args = append(args, limit+1)
 	// Apply the page bound before decoding immutable dictionary references.
 	builder.WriteString(`) l JOIN clients c ON c.id=l.client_id
