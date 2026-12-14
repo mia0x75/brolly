@@ -14,12 +14,14 @@ func TestHealthcheckRequiresSuccessfulDNSResponse(t *testing.T) {
 			listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 			require.NoError(t, err)
 			started, stopped := make(chan struct{}), make(chan error, 1)
-			server := &dns.Server{Listener: listener, NotifyStartedFunc: func() { close(started) },
+			server := &dns.Server{
+				Listener: listener, NotifyStartedFunc: func() { close(started) },
 				Handler: dns.HandlerFunc(func(w dns.ResponseWriter, req *dns.Msg) {
 					if err := w.WriteMsg(new(dns.Msg).SetRcode(req, code)); err != nil {
 						t.Error(err)
 					}
-				})}
+				}),
+			}
 			go func() { stopped <- server.ActivateAndServe() }()
 			<-started
 			t.Cleanup(func() {

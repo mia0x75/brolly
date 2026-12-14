@@ -37,8 +37,10 @@ func TestRefreshCommandAllowsServerWorkBudget(t *testing.T) {
 				http.DefaultTransport = managementRoundTrip(func(request *http.Request) (*http.Response, error) {
 					select {
 					case <-time.After(tc.work):
-						return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
-							Body: io.NopCloser(strings.NewReader(`{"enabled":true}`))}, nil
+						return &http.Response{
+							StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
+							Body: io.NopCloser(strings.NewReader(`{"enabled":true}`)),
+						}, nil
 					case <-request.Context().Done():
 						return nil, request.Context().Err()
 					}

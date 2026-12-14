@@ -228,8 +228,10 @@ func TestQueryLogAnswerFormatting(t *testing.T) {
 		{name: "console", kind: config.QueryLogTypeConsole, level: slog.LevelInfo, formats: 1},
 		{name: "console privacy", kind: config.QueryLogTypeConsole, privacy: true, level: slog.LevelInfo, formats: 1},
 		{name: "ignored sqlite debug", kind: config.QueryLogTypeSqlite, ignored: true, level: slog.LevelDebug, formats: 1},
-		{name: "ignored sqlite debug privacy", kind: config.QueryLogTypeSqlite, ignored: true, privacy: true,
-			level: slog.LevelDebug, formats: 1},
+		{
+			name: "ignored sqlite debug privacy", kind: config.QueryLogTypeSqlite, ignored: true, privacy: true,
+			level: slog.LevelDebug, formats: 1,
+		},
 		{name: "ignored sqlite info", kind: config.QueryLogTypeSqlite, ignored: true, level: slog.LevelInfo},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

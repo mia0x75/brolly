@@ -31,11 +31,15 @@ func TestLateFlushPreservesCurrentWindowMetrics(t *testing.T) {
 			require.NoError(t, storage.CommitBatch(batch))
 			require.NoError(t, storage.MaintainWindowRollups(now.AddDate(0, 0, -1)))
 			entries := make([]*storage.QueryLogEntry, 1, 6)
-			entries[0] = &storage.QueryLogEntry{Timestamp: expired.UnixMilli(), Domain: "late.test",
-				ClientName: "late.test", ResponseType: "BLOCKED", DurationMs: 2}
+			entries[0] = &storage.QueryLogEntry{
+				Timestamp: expired.UnixMilli(), Domain: "late.test",
+				ClientName: "late.test", ResponseType: "BLOCKED", DurationMs: 2,
+			}
 			for range 5 {
-				entries = append(entries, &storage.QueryLogEntry{Timestamp: now.UnixMilli(), Domain: "late.test",
-					ClientName: "late.test", ResponseType: "BLOCKED", DurationMs: 2})
+				entries = append(entries, &storage.QueryLogEntry{
+					Timestamp: now.UnixMilli(), Domain: "late.test",
+					ClientName: "late.test", ResponseType: "BLOCKED", DurationMs: 2,
+				})
 			}
 			w := &AsyncLogWriter{}
 			require.NoError(t, w.flushContext(t.Context(), entries, newAggregationMaps()))

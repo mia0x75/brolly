@@ -97,10 +97,14 @@ func TestTopSnapshotReadsOneDatabaseSnapshot(t *testing.T) {
 		}
 		defer storage.RollbackBatch(batch)
 		if err := storage.UpsertMetrics(batch, []storage.MetricInput{
-			{Dimension: storage.DimensionGlobal, Granularity: storage.GranularityMinute, BucketStart: bucket,
-				Delta: storage.MetricsDelta{Total: 1, Blocked: 1}},
-			{Dimension: storage.DimensionDomain, Granularity: storage.GranularityMinute, BucketStart: bucket,
-				Entity: "only.test", EntityLabel: "only.test", Delta: storage.MetricsDelta{Total: 1, Blocked: 1}},
+			{
+				Dimension: storage.DimensionGlobal, Granularity: storage.GranularityMinute, BucketStart: bucket,
+				Delta: storage.MetricsDelta{Total: 1, Blocked: 1},
+			},
+			{
+				Dimension: storage.DimensionDomain, Granularity: storage.GranularityMinute, BucketStart: bucket,
+				Entity: "only.test", EntityLabel: "only.test", Delta: storage.MetricsDelta{Total: 1, Blocked: 1},
+			},
 		}); err != nil {
 			return err
 		}

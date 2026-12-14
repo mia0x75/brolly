@@ -46,8 +46,10 @@ func TestStatsOverflowDoesNotBlockDNS(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		ctx, _ = log.NewCtx(ctx, logger)
-		r := &StatsResolver{typed: withType("stats"), collector: stats.NewCollector(),
-			samples: make(chan stats.Sample, 1)}
+		r := &StatsResolver{
+			typed: withType("stats"), collector: stats.NewCollector(),
+			samples: make(chan stats.Sample, 1),
+		}
 		r.samples <- stats.Sample{}
 		backend := &mockResolver{}
 		backend.On("Resolve", mock.Anything).Return(&Response{Res: new(dns.Msg), RType: ResponseTypeCACHED}, nil)
@@ -98,8 +100,10 @@ func TestStatsOverflowReportsCumulativeDrops(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		ctx, _ = log.NewCtx(ctx, logger)
-		r := &StatsResolver{typed: withType("stats"), collector: stats.NewCollector(),
-			samples: make(chan stats.Sample, 1)}
+		r := &StatsResolver{
+			typed: withType("stats"), collector: stats.NewCollector(),
+			samples: make(chan stats.Sample, 1),
+		}
 		r.dropped.Add(17)
 		done := make(chan struct{})
 		go func() {

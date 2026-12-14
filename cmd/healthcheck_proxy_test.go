@@ -41,13 +41,15 @@ func TestHealthcheckProxyOnlyListeners(t *testing.T) {
 			var requests atomic.Int32
 			if protocol == "tls" {
 				started, stopped := make(chan struct{}), make(chan error, 1)
-				server := &dns.Server{Listener: wrapped, NotifyStartedFunc: func() { close(started) },
+				server := &dns.Server{
+					Listener: wrapped, NotifyStartedFunc: func() { close(started) },
 					Handler: dns.HandlerFunc(func(w dns.ResponseWriter, request *dns.Msg) {
 						requests.Add(1)
 						if err := w.WriteMsg(new(dns.Msg).SetReply(request)); err != nil {
 							t.Error(err)
 						}
-					})}
+					}),
+				}
 				go func() { stopped <- server.ActivateAndServe() }()
 				<-started
 				t.Cleanup(func() { require.NoError(t, server.Shutdown()); require.NoError(t, <-stopped) })

@@ -29,10 +29,14 @@ func TestWindowReadsDoNotWaitForLogWriter(t *testing.T) {
 					total uint64
 				}{{storage.WindowStart(now, window.days), 10}, {storage.DayBucket(now), 5}} {
 					require.NoError(t, storage.UpsertMetrics(batch, []storage.MetricInput{
-						{Dimension: dimension, Granularity: storage.GranularityDay, BucketStart: bucket.start,
-							Entity: "only.example", EntityLabel: "only.example", Delta: storage.MetricsDelta{Total: bucket.total}},
-						{Dimension: storage.DimensionGlobal, Granularity: storage.GranularityDay, BucketStart: bucket.start,
-							Delta: storage.MetricsDelta{Total: bucket.total}},
+						{
+							Dimension: dimension, Granularity: storage.GranularityDay, BucketStart: bucket.start,
+							Entity: "only.example", EntityLabel: "only.example", Delta: storage.MetricsDelta{Total: bucket.total},
+						},
+						{
+							Dimension: storage.DimensionGlobal, Granularity: storage.GranularityDay, BucketStart: bucket.start,
+							Delta: storage.MetricsDelta{Total: bucket.total},
+						},
 					}))
 				}
 				require.NoError(t, storage.CommitBatch(batch))

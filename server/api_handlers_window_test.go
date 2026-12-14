@@ -79,10 +79,14 @@ func TestQueryTypesWindowAcrossMidnightDST(t *testing.T) {
 					bucket := storage.DayBucket(time.Date(2026, time.September, entry.day, 12, 0, 0, 0, time.Local))
 					delta := storage.MetricsDelta{Total: entry.count}
 					require.NoError(t, storage.UpsertMetrics(batch, []storage.MetricInput{
-						{Dimension: storage.DimensionQueryType, Granularity: storage.GranularityDay,
-							BucketStart: bucket, Entity: entry.queryType, Delta: delta},
-						{Dimension: storage.DimensionDomain, Granularity: storage.GranularityDay,
-							BucketStart: bucket, Entity: "boundary.example", Delta: delta},
+						{
+							Dimension: storage.DimensionQueryType, Granularity: storage.GranularityDay,
+							BucketStart: bucket, Entity: entry.queryType, Delta: delta,
+						},
+						{
+							Dimension: storage.DimensionDomain, Granularity: storage.GranularityDay,
+							BucketStart: bucket, Entity: "boundary.example", Delta: delta,
+						},
 					}))
 				}
 				require.NoError(t, storage.CommitBatch(batch))

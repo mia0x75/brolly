@@ -115,9 +115,11 @@ func TestBlockingResponseTargetsAndAddressHints(t *testing.T) {
 			}
 			deny, allow, err := newListCaches(t.Context(), cfg, nil)
 			require.NoError(t, err)
-			r := &BlockingResolver{configurable: withConfig(&cfg), typed: withType("blocking"),
+			r := &BlockingResolver{
+				configurable: withConfig(&cfg), typed: withType("blocking"),
 				denylistMatcher: deny, allowlistMatcher: allow, status: &status{},
-				clientGroups: newClientGroupsIndex(cfg), blockHandler: nxDomainBlockHandler{BlockTimeSec: 60}}
+				clientGroups: newClientGroupsIndex(cfg), blockHandler: nxDomainBlockHandler{BlockTimeSec: 60},
+			}
 			rr, err := dns.NewRR("host.example. 60 IN " + tc.record)
 			require.NoError(t, err)
 			upstream := NewMockChainedResolver(t)

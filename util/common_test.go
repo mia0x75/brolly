@@ -187,7 +187,6 @@ var _ = Describe("Common function tests", func() {
 				Expect(hook.LastRecord().Message).Should(Equal("message test"))
 			})
 		})
-
 	})
 
 	Describe("Domain cache key generate/extract", func() {

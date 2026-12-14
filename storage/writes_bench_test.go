@@ -22,10 +22,14 @@ func BenchmarkStorageBatch(b *testing.B) {
 			metrics := make([]MetricInput, 100)
 			for i := range logs {
 				domain := fmt.Sprintf("host-%06d.example", i)
-				logs[i] = &QueryLogEntry{Timestamp: 1795824000000, ClientIP: "192.0.2.1", ClientName: "client", Domain: domain,
-					QueryType: "A", ResponseType: "RESOLVED", Reason: "RESOLVED (upstream: mock)"}
-				metrics[i] = MetricInput{Granularity: GranularityDay, Dimension: DimensionDomain, Entity: domain,
-					EntityLabel: domain, Delta: MetricsDelta{Total: 1}}
+				logs[i] = &QueryLogEntry{
+					Timestamp: 1795824000000, ClientIP: "192.0.2.1", ClientName: "client", Domain: domain,
+					QueryType: "A", ResponseType: "RESOLVED", Reason: "RESOLVED (upstream: mock)",
+				}
+				metrics[i] = MetricInput{
+					Granularity: GranularityDay, Dimension: DimensionDomain, Entity: domain,
+					EntityLabel: domain, Delta: MetricsDelta{Total: 1},
+				}
 			}
 			var beginTime, logTime, metricTime, commitTime time.Duration
 			iteration := 0

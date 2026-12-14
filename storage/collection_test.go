@@ -157,8 +157,10 @@ func TestDictionaryAndFactWritesRollbackTogether(t *testing.T) {
 				if err := BatchInsertQueryLogs([]*QueryLogEntry{{ClientIP: "192.0.2.1", Domain: "atomic.example"}}, batch); err != nil {
 					return err
 				}
-				if err := UpsertMetrics(batch, []MetricInput{{Dimension: DimensionDomain, Granularity: GranularityDay,
-					Entity: "atomic.example", Delta: MetricsDelta{Total: 1}}}); err != nil {
+				if err := UpsertMetrics(batch, []MetricInput{{
+					Dimension: DimensionDomain, Granularity: GranularityDay,
+					Entity: "atomic.example", Delta: MetricsDelta{Total: 1},
+				}}); err != nil {
 					return err
 				}
 

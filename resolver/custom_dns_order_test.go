@@ -14,8 +14,10 @@ import (
 func TestCustomDNSReverseNamesChooseStableClientView(t *testing.T) {
 	for _, address := range []string{"192.0.2.10", "2001:db8::10"} {
 		t.Run(address, func(t *testing.T) {
-			cfg := config.CustomDNS{CustomTTL: config.Duration(time.Minute), Mapping: make(config.CustomDNSMapping),
-				ClientMapping: make(config.CustomDNSClientMapping)}
+			cfg := config.CustomDNS{
+				CustomTTL: config.Duration(time.Minute), Mapping: make(config.CustomDNSMapping),
+				ClientMapping: make(config.CustomDNSClientMapping),
+			}
 			for i := range 8 {
 				name := fmt.Sprintf("client%d.example", i)
 				if net.ParseIP(address).To4() != nil {

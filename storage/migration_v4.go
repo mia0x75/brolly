@@ -163,7 +163,7 @@ func stageLegacyLogs(ctx context.Context, tx *sql.Tx) (int64, error) {
 	return sequence, err
 }
 
-func codecSQL(column string, query bool, decode bool) string {
+func codecSQL(column string, query, decode bool) string {
 	codes := queryTypes()
 	if !query {
 		codes = responseTypes()

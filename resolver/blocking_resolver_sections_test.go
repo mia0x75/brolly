@@ -37,9 +37,11 @@ func TestBlockingResponseSections(t *testing.T) {
 				}
 				deny, allow, err := newListCaches(t.Context(), cfg, nil)
 				require.NoError(t, err)
-				blocking := &BlockingResolver{configurable: withConfig(&cfg), typed: withType("blocking"),
+				blocking := &BlockingResolver{
+					configurable: withConfig(&cfg), typed: withType("blocking"),
 					denylistMatcher: deny, allowlistMatcher: allow, status: &status{},
-					clientGroups: newClientGroupsIndex(cfg), blockHandler: nxDomainBlockHandler{BlockTimeSec: 60}}
+					clientGroups: newClientGroupsIndex(cfg), blockHandler: nxDomainBlockHandler{BlockTimeSec: 60},
+				}
 				request := newRequestWithClient("host.example.", dns.Type(dns.TypeHTTPS), "198.51.100.1")
 				msg := new(dns.Msg).SetReply(request.Req)
 				rr, err := dns.NewRR(tc.rr)

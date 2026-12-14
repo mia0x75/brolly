@@ -138,8 +138,10 @@ func TestHostsReverseNamesMergePolicyAcrossRefresh(t *testing.T) {
 		{name: "ordered name", ip: "192.0.2.10", order: []uint{9, 2, 1}, want: []string{"beta"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := config.HostsFile{Sources: []config.BytesSource{{Type: config.BytesSourceTypeText,
-				From: tc.ip + " zeta shared\n" + tc.ip + " alpha beta shared\n192.0.2.99 unrelated\n"}}}
+			cfg := config.HostsFile{Sources: []config.BytesSource{{
+				Type: config.BytesSourceTypeText,
+				From: tc.ip + " zeta shared\n" + tc.ip + " alpha beta shared\n192.0.2.99 unrelated\n",
+			}}}
 			hosts := &HostsFileResolver{configurable: withConfig(&cfg), typed: withType("hosts_file")}
 			hosts.hosts.Store(&splitHostsFileData{})
 			client, err := NewClientNamesResolver(t.Context(), config.ClientLookup{SingleNameOrder: tc.order},
@@ -224,8 +226,10 @@ func BenchmarkHostsReverseLookup(b *testing.B) {
 		b.Run(strconv.Itoa(size), func(b *testing.B) {
 			d := newSplitHostsDataWithSameCapacity(splitHostsFileData{})
 			for i := range size {
-				d.add(&HostsFileEntry{IP: net.IPv4(192, byte(i>>16), byte(i>>8), byte(i)),
-					Name: fmt.Sprintf("host%d.example", i), Aliases: []string{fmt.Sprintf("alias%d.example", i)}})
+				d.add(&HostsFileEntry{
+					IP:   net.IPv4(192, byte(i>>16), byte(i>>8), byte(i)),
+					Name: fmt.Sprintf("host%d.example", i), Aliases: []string{fmt.Sprintf("alias%d.example", i)},
+				})
 			}
 			d.v4.indexReverse()
 			r := &HostsFileResolver{configurable: withConfig(&config.HostsFile{})}

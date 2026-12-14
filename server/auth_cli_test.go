@@ -39,8 +39,10 @@ func TestManagementCommandsReleaseRealServerSessions(t *testing.T) {
 		command.SetOut(io.Discard)
 		command.SetErr(io.Discard)
 		command.SetIn(strings.NewReader("MOCK_PASSWORD\n"))
-		command.SetArgs([]string{"--config", path, "--apiHost", endpoint.Hostname(), "--apiPort", endpoint.Port(),
-			"--insecure", "cache", "flush", "--password-stdin"})
+		command.SetArgs([]string{
+			"--config", path, "--apiHost", endpoint.Hostname(), "--apiPort", endpoint.Port(),
+			"--insecure", "cache", "flush", "--password-stdin",
+		})
 		require.NoError(t, command.Execute())
 		require.Equal(t, 127, count(), "the finished command must leave the server's session capacity unchanged")
 	}

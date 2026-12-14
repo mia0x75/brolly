@@ -102,8 +102,10 @@ func TestManagementSessionCleanupTimeout(t *testing.T) {
 				return nil, request.Context().Err()
 			}
 
-			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
-				Body: io.NopCloser(bytes.NewBufferString(body))}, nil
+			return &http.Response{
+				StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
+				Body: io.NopCloser(bytes.NewBufferString(body)),
+			}, nil
 		})
 		command := secureLoginTestCommand(t, &httptest.Server{URL: "https://localhost:4000"},
 			loginTestConfig(t, true), "MOCK_PASSWORD\n", "blocking", "status", "--password-stdin")

@@ -8,18 +8,46 @@ type typeCode struct {
 // These assignments are storage contracts, independent of dependency enum ordering.
 func queryTypes() []typeCode {
 	return []typeCode{
-		{1, "A"}, {2, "NS"}, {5, "CNAME"}, {6, "SOA"}, {12, "PTR"}, {15, "MX"}, {16, "TXT"},
-		{28, "AAAA"}, {33, "SRV"}, {35, "NAPTR"}, {43, "DS"}, {46, "RRSIG"}, {47, "NSEC"},
-		{48, "DNSKEY"}, {50, "NSEC3"}, {51, "NSEC3PARAM"}, {52, "TLSA"}, {64, "SVCB"},
-		{65, "HTTPS"}, {252, "AXFR"}, {255, "ANY"}, {256, "URI"}, {257, "CAA"},
+		{1, "A"},
+		{2, "NS"},
+		{5, "CNAME"},
+		{6, "SOA"},
+		{12, "PTR"},
+		{15, "MX"},
+		{16, "TXT"},
+		{28, "AAAA"},
+		{33, "SRV"},
+		{35, "NAPTR"},
+		{43, "DS"},
+		{46, "RRSIG"},
+		{47, "NSEC"},
+		{48, "DNSKEY"},
+		{50, "NSEC3"},
+		{51, "NSEC3PARAM"},
+		{52, "TLSA"},
+		{64, "SVCB"},
+		{65, "HTTPS"},
+		{252, "AXFR"},
+		{255, "ANY"},
+		{256, "URI"},
+		{257, "CAA"},
 	}
 }
 
 func responseTypes() []typeCode {
 	return []typeCode{
-		{1, "RESOLVED"}, {2, "CACHED"}, {3, "BLOCKED"}, {4, "CONDITIONAL"},
-		{5, "CUSTOMDNS"}, {6, "HOSTSFILE"}, {7, "FILTERED"}, {8, "NOTFQDN"},
-		{9, "SPECIAL"}, {10, "SYNTHESIZED"}, {11, "REBIND"}, {12, "BOGUS"},
+		{1, "RESOLVED"},
+		{2, "CACHED"},
+		{3, "BLOCKED"},
+		{4, "CONDITIONAL"},
+		{5, "CUSTOMDNS"},
+		{6, "HOSTSFILE"},
+		{7, "FILTERED"},
+		{8, "NOTFQDN"},
+		{9, "SPECIAL"},
+		{10, "SYNTHESIZED"},
+		{11, "REBIND"},
+		{12, "BOGUS"},
 	}
 }
 

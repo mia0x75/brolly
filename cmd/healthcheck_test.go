@@ -69,14 +69,16 @@ func TestHealthcheckTLSOnly(t *testing.T) {
 			})
 			require.NoError(t, err)
 			started, stopped := make(chan struct{}), make(chan error, 1)
-			server := &dns.Server{Listener: listener, NotifyStartedFunc: func() { close(started) },
+			server := &dns.Server{
+				Listener: listener, NotifyStartedFunc: func() { close(started) },
 				Handler: dns.HandlerFunc(func(w dns.ResponseWriter, req *dns.Msg) {
 					reply := new(dns.Msg).SetRcode(req, tc.rcode)
 					tc.editReply(reply)
 					if err := w.WriteMsg(reply); err != nil {
 						t.Error(err)
 					}
-				})}
+				}),
+			}
 			go func() { stopped <- server.ActivateAndServe() }()
 			<-started
 			t.Cleanup(func() {

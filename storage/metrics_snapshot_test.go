@@ -29,10 +29,14 @@ func seedWindowSnapshot(t *testing.T, now time.Time, days int, dimension string)
 		count  uint64
 	}{{source.Start, 10}, {source.End, 5}} {
 		require.NoError(t, UpsertMetrics(batch, []MetricInput{
-			{Dimension: dimension, Granularity: GranularityDay, BucketStart: entry.bucket,
-				Entity: "only.example", EntityLabel: "only.example", Delta: MetricsDelta{Total: entry.count, Blocked: entry.count}},
-			{Dimension: DimensionGlobal, Granularity: GranularityDay, BucketStart: entry.bucket,
-				Delta: MetricsDelta{Total: entry.count, Blocked: entry.count}},
+			{
+				Dimension: dimension, Granularity: GranularityDay, BucketStart: entry.bucket,
+				Entity: "only.example", EntityLabel: "only.example", Delta: MetricsDelta{Total: entry.count, Blocked: entry.count},
+			},
+			{
+				Dimension: DimensionGlobal, Granularity: GranularityDay, BucketStart: entry.bucket,
+				Delta: MetricsDelta{Total: entry.count, Blocked: entry.count},
+			},
 		}))
 	}
 	require.NoError(t, CommitBatch(batch))
@@ -57,10 +61,12 @@ WHERE kind_id = (SELECT id FROM kinds WHERE granularity = ? AND dimension = ?) A
 					start, end int64
 					complete   int
 					want       uint64
-				}{{"complete", source.Start, source.End, 1, 99},
+				}{
+					{"complete", source.Start, source.End, 1, 99},
 					{"wrong start", source.Start - 1, source.End, 1, 15},
 					{"wrong end", source.Start, source.End - 1, 1, 15},
-					{"incomplete", source.Start, source.End, 0, 15}} {
+					{"incomplete", source.Start, source.End, 0, 15},
+				} {
 					t.Run(state.name, func(t *testing.T) {
 						_, err := db.ExecContext(t.Context(), `UPDATE metrics SET total = ?, blocked = ?, other = ?
 WHERE kind_id = (SELECT id FROM kinds WHERE granularity = ? AND dimension = ?) AND entity_id = (SELECT id FROM entities WHERE value = ?)`, state.start, state.end, state.complete,

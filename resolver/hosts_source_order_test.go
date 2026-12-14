@@ -38,8 +38,10 @@ func TestHostsSourceOrderIgnoresCompletionOrder(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, delayed := range []string{"a", "b"} {
-				cfg := config.HostsFile{Sources: config.NewBytesSources("https://lists.example/a", "https://lists.example/b"),
-					Loading: config.SourceLoading{Concurrency: 2}}
+				cfg := config.HostsFile{
+					Sources: config.NewBytesSources("https://lists.example/a", "https://lists.example/b"),
+					Loading: config.SourceLoading{Concurrency: 2},
+				}
 				r := &HostsFileResolver{configurable: withConfig(&cfg), typed: withType("hosts_file")}
 				r.hosts.Store(&splitHostsFileData{})
 				accepted := make(chan struct{})
