@@ -173,7 +173,10 @@ export function TopListEntry({
   children,
 }: TopListEntryProps) {
   return (
-    <FloatingCard content={details}>
+    <FloatingCard
+      content={details}
+      className="grid w-fit max-w-[14rem] min-w-[8rem] items-start gap-1 p-3 text-xs shadow-xl"
+    >
       <div className="cursor-default space-y-1 py-1.5">
         <div className="flex items-center justify-between gap-2">
           <span className="truncate font-mono text-sm">{name}</span>

@@ -383,6 +383,7 @@ export function TrendChart({ range, onRangeChange }: TrendChartProps) {
               <ChartTooltip
                 content={
                   <ChartTooltipContent
+                    className="border-border bg-popover text-popover-foreground p-3"
                     indicator="line"
                     labelFormatter={formatTooltipLabel}
                   />

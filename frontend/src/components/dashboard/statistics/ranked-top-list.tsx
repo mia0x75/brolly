@@ -30,38 +30,39 @@ function TopListDetails({
     item.total > 0 ? (item.blocked / item.total) * 100 : 0;
 
   return (
-    <div className="space-y-3">
-      <p className="truncate font-mono text-sm font-medium" title={item.name}>
+    <div className="grid gap-1">
+      <p className="truncate font-medium" title={item.name}>
         {item.name}
       </p>
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div
-              className={cn(
-                "h-2 w-2 rounded-full",
-                isBlockedFilter
-                  ? "bg-[var(--chart-5-muted)]"
-                  : "bg-[var(--chart-1)]/75",
-              )}
-            />
-            <span className="text-muted-foreground text-sm">
+      <div className="grid gap-1">
+        <div className="flex items-stretch gap-2">
+          <div
+            className={cn(
+              "w-1 shrink-0 rounded-[2px]",
+              isBlockedFilter
+                ? "bg-[var(--chart-5-muted)]"
+                : "bg-[var(--chart-1)]/75",
+            )}
+          />
+          <div className="flex flex-1 items-center justify-between gap-3 leading-none">
+            <span className="text-muted-foreground">
               {isBlockedFilter ? "Blocked" : "Total"}
             </span>
+            <span className="text-foreground font-mono font-medium tabular-nums">
+              {formatCount(item.count)} ({formatPercent(item.percentage)}%)
+            </span>
           </div>
-          <span className="font-medium tabular-nums">
-            {formatCount(item.count)} ({formatPercent(item.percentage)}%)
-          </span>
         </div>
         {!isBlockedFilter && item.blocked > 0 && (
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <div className="h-2 w-2 rounded-full bg-[var(--chart-5-muted)]" />
-              <span className="text-muted-foreground text-sm">Blocked</span>
+          <div className="flex items-stretch gap-2">
+            <div className="w-1 shrink-0 rounded-[2px] bg-[var(--chart-5-muted)]" />
+            <div className="flex flex-1 items-center justify-between gap-3 leading-none">
+              <span className="text-muted-foreground">Blocked</span>
+              <span className="text-foreground font-mono font-medium tabular-nums">
+                {formatCount(item.blocked)} ({formatPercent(blockedPercentage)}
+                %)
+              </span>
             </div>
-            <span className="font-medium tabular-nums">
-              {formatCount(item.blocked)} ({formatPercent(blockedPercentage)}%)
-            </span>
           </div>
         )}
       </div>
