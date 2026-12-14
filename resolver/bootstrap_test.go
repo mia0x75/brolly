@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"reflect"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -25,6 +26,25 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+func TestIPSetConcurrentRotation(t *testing.T) {
+	ips := newIPSet([]net.IP{net.IPv4zero, net.IPv6zero})
+	var workers sync.WaitGroup
+	for range 4 {
+		workers.Go(func() {
+			for range 100 {
+				ips.Next()
+				_ = ips.Current()
+			}
+		})
+	}
+	workers.Wait()
+	current := ips.Current()
+	ips.Next()
+	require.NotEqual(t, current, ips.Current())
+	ips.Next()
+	require.Equal(t, current, ips.Current())
+}
 
 func TestBootstrapKeepsPartialSuccess(t *testing.T) {
 	for _, goodType := range []uint16{dns.TypeA, dns.TypeAAAA} {

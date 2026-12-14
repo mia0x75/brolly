@@ -484,7 +484,7 @@ func (br bootstrapedResolvers) Resolvers() []Resolver {
 
 type IPSet struct {
 	values []net.IP
-	index  uint32
+	index  atomic.Int64
 }
 
 func newIPSet(ips []net.IP) *IPSet {
@@ -492,16 +492,11 @@ func newIPSet(ips []net.IP) *IPSet {
 }
 
 func (ips *IPSet) Current() net.IP {
-	idx := atomic.LoadUint32(&ips.index)
-
-	return ips.values[idx]
+	return ips.values[ips.index.Load()]
 }
 
 func (ips *IPSet) Next() {
-	oldIP := ips.index
-	newIP := uint32(int(ips.index+1) % len(ips.values)) //nolint:gosec // index and len are small practical values
-
-	// We don't care about the result: if the call fails,
-	// it means the value was incremented by another goroutine
-	_ = atomic.CompareAndSwapUint32(&ips.index, oldIP, newIP)
+	current := ips.index.Load()
+	// A concurrent switch already advanced the set if the swap fails.
+	ips.index.CompareAndSwap(current, (current+1)%int64(len(ips.values)))
 }
