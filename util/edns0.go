@@ -31,6 +31,36 @@ func RemoveEdns0Record(msg *dns.Msg) bool {
 	return false
 }
 
+// miekg/dns does not name these registered EDNS option codes.
+const (
+	edns0Chain         uint16 = 13
+	edns0ReportChannel uint16 = 18
+	edns0ZoneVersion   uint16 = 19
+)
+
+func isEdns0HopOption(code uint16) bool {
+	switch code {
+	case dns.EDNS0LLQ, dns.EDNS0NSID, dns.EDNS0EXPIRE, dns.EDNS0COOKIE,
+		dns.EDNS0TCPKEEPALIVE, dns.EDNS0PADDING, edns0Chain, edns0ReportChannel, edns0ZoneVersion:
+		return true
+	default:
+		return false
+	}
+}
+
+// RemoveEdns0HopOptions drops EDNS options scoped to one network hop, keeping
+// query options and the OPT record's UDP size and DNSSEC flag.
+func RemoveEdns0HopOptions(msg *dns.Msg) {
+	if msg == nil {
+		return
+	}
+	if opt := msg.IsEdns0(); opt != nil {
+		opt.Option = slices.DeleteFunc(opt.Option, func(option dns.EDNS0) bool {
+			return isEdns0HopOption(option.Option())
+		})
+	}
+}
+
 // GetEdns0Option returns the option with the given code from the OPT record in the
 // Extra section of the given message.
 // If the option is not found, nil will be returned.

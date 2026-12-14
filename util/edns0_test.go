@@ -192,6 +192,36 @@ var _ = Describe("EDNS0 utils", func() {
 		})
 	})
 
+	Describe("RemoveEdns0HopOptions", func() {
+		It("removes hop-only options while keeping query options and the OPT header", func() {
+			queryOption := &dns.EDNS0_LOCAL{Code: 65001, Data: []byte{1}}
+			baseMsg.SetEdns0(1232, true)
+			baseMsg.IsEdns0().Option = []dns.EDNS0{
+				&dns.EDNS0_LOCAL{Code: 1}, &dns.EDNS0_LOCAL{Code: 3}, &dns.EDNS0_LOCAL{Code: 9},
+				&dns.EDNS0_LOCAL{Code: 10}, &dns.EDNS0_LOCAL{Code: 11}, &dns.EDNS0_LOCAL{Code: 12},
+				&dns.EDNS0_LOCAL{Code: 13}, &dns.EDNS0_LOCAL{Code: 18}, &dns.EDNS0_LOCAL{Code: 19},
+				queryOption,
+			}
+
+			RemoveEdns0HopOptions(baseMsg)
+
+			Expect(baseMsg.IsEdns0().Option).Should(Equal([]dns.EDNS0{queryOption}))
+			Expect(baseMsg.IsEdns0().UDPSize()).Should(BeNumerically("==", 1232))
+			Expect(baseMsg.IsEdns0().Do()).Should(BeTrue())
+		})
+
+		It("keeps an empty OPT record and handles nil messages", func() {
+			baseMsg.SetEdns0(1232, false)
+			baseMsg.IsEdns0().Option = []dns.EDNS0{&dns.EDNS0_LOCAL{Code: 10}}
+
+			RemoveEdns0HopOptions(baseMsg)
+
+			Expect(baseMsg.IsEdns0()).ShouldNot(BeNil())
+			Expect(baseMsg.IsEdns0().Option).Should(BeEmpty())
+			Expect(func() { RemoveEdns0HopOptions(nil) }).ShouldNot(Panic())
+		})
+	})
+
 	Describe("SetEdns0Option", func() {
 		When("Option is not present", func() {
 			var eso *dns.EDNS0_SUBNET

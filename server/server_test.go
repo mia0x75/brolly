@@ -515,7 +515,10 @@ var _ = Describe("Running DNS server", func() {
 				response.SetReply(msg)
 				upstream := NewMockChainedResolver(GinkgoT())
 				upstream.EXPECT().Resolve(mock.Anything, mock.MatchedBy(func(req *model.Request) bool {
-					return req.Req.Len() == size && req.Req.Question[0].Name == name
+					opt := req.Req.IsEdns0()
+
+					return req.Req.Len() < size && req.Req.Question[0].Name == name &&
+						opt != nil && len(opt.Option) == 0 && opt.UDPSize() == dns.MaxMsgSize
 				})).Return(&model.Response{Res: response}, nil).Once()
 				server := &Server{queryResolver: upstream, cfg: &config.Config{
 					Upstreams: config.Upstreams{Timeout: config.Duration(time.Second)},
@@ -1962,6 +1965,41 @@ var _ = Describe("Running DNS server", func() {
 				Expect(upstreamRequest.IsEdns0()).ShouldNot(BeNil())
 				Expect(upstreamRequest.IsEdns0().Do()).Should(BeTrue())
 				Expect(upstreamRequest.IsEdns0().UDPSize()).Should(BeNumerically("==", 1232))
+			})
+		})
+
+		When("the client and upstream sent hop-only EDNS options", func() {
+			var upstreamRequest *dns.Msg
+
+			queryOption := &dns.EDNS0_LOCAL{Code: 65001, Data: []byte{1}}
+			options := func() []dns.EDNS0 {
+				return []dns.EDNS0{
+					&dns.EDNS0_LOCAL{Code: 1}, &dns.EDNS0_LOCAL{Code: 3}, &dns.EDNS0_LOCAL{Code: 9},
+					&dns.EDNS0_LOCAL{Code: 10}, &dns.EDNS0_LOCAL{Code: 11}, &dns.EDNS0_LOCAL{Code: 12},
+					&dns.EDNS0_LOCAL{Code: 13}, &dns.EDNS0_LOCAL{Code: 18}, &dns.EDNS0_LOCAL{Code: 19},
+					queryOption,
+				}
+			}
+			chainWithOptions := func(req *model.Request) *dns.Msg {
+				upstreamRequest = req.Req.Copy()
+				res := chainResponse.SetReply(req.Req)
+				res.SetEdns0(4096, false)
+				res.IsEdns0().Option = options()
+
+				return res
+			}
+
+			It("keeps only query-specific options on the upstream request and reply", func() {
+				s := newServerWithChain(chainWithOptions)
+				clientMsg := util.NewMsgWithQuestion("example.com.", A)
+				clientMsg.SetEdns0(1232, false)
+				clientMsg.IsEdns0().Option = options()
+				_, req := newRequest(ctx, net.ParseIP("1.2.3.4"), "", model.RequestProtocolTCP, clientMsg)
+
+				resp, err := s.resolve(ctx, req)
+				Expect(err).Should(Succeed())
+				Expect(upstreamRequest.IsEdns0().Option).Should(Equal([]dns.EDNS0{queryOption}))
+				Expect(resp.Res.IsEdns0().Option).Should(Equal([]dns.EDNS0{queryOption}))
 			})
 		})
 

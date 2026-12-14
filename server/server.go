@@ -1071,13 +1071,8 @@ func (s *Server) resolveQuery(
 
 	defer cancel()
 
-	// Brolly doesn't implement DNS Cookies (RFC 7873), so a Server Cookie a client returns is one
-	// an upstream issued and brolly can neither validate nor reissue it. Forwarding it is worse
-	// than dropping it: it is likely to reach a different upstream than the one that issued it
-	// (`parallel_best` picks at random), which can't validate it either and may answer BADCOOKIE.
-	// The OPT record itself is kept, since it still carries the DO bit and the buffer size the
-	// client advertised.
-	util.RemoveEdns0OptionKeepRecord[*dns.EDNS0_COOKIE](request.Req)
+	// Hop-scoped EDNS options belong to the client or upstream on the other side of this hop.
+	util.RemoveEdns0HopOptions(request.Req)
 
 	switch {
 	case len(request.Req.Question) != 1:
