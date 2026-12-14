@@ -231,7 +231,7 @@ func TestCleanupPreservesFullDashboardHistory(t *testing.T) {
 					Timestamp: at.UnixMilli(), Domain: "history.test", QueryType: "A", ResponseType: "RESOLVED",
 				}}, batch))
 				for _, granularity := range []string{GranularityMinute, GranularityHour, GranularityDay} {
-					for _, dimension := range cleanupDimensions {
+					for _, dimension := range cleanupDimensions() {
 						require.NoError(t, UpsertMetrics(batch, []MetricInput{{
 							Dimension: dimension, Granularity: granularity, BucketStart: BucketStart(at, granularity),
 							Entity: "history.test", EntityLabel: "history.test", Delta: MetricsDelta{Total: 7, Blocked: 2},
@@ -251,7 +251,7 @@ func TestCleanupPreservesFullDashboardHistory(t *testing.T) {
 			require.Equal(t, now.UnixMilli(), page.Entries[0].Timestamp)
 
 			for _, granularity := range []string{GranularityMinute, GranularityHour, GranularityDay} {
-				for _, dimension := range cleanupDimensions {
+				for _, dimension := range cleanupDimensions() {
 					rows, err := GetMetricSeries(dimension, granularity, "history.test",
 						BucketStart(chartStart, granularity), BucketStart(now, granularity))
 					require.NoError(t, err)

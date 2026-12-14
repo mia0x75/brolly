@@ -58,10 +58,9 @@ func RedactURLError(err error) error {
 }
 
 //nolint:gochecknoglobals
-var baseTransport *http.Transport
+var baseTransport = defaultTransport()
 
-//nolint:gochecknoinits
-func init() {
+func defaultTransport() *http.Transport {
 	base, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		panic(fmt.Errorf(
@@ -70,7 +69,7 @@ func init() {
 		))
 	}
 
-	baseTransport = base
+	return base
 }
 
 // DefaultHTTPTransport returns a new Transport with the same defaults as net/http.

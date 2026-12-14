@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"sync/atomic"
+	"time"
 
 	"github.com/onsi/ginkgo/v2"
 )
@@ -28,9 +29,10 @@ func TestHTTPProxy() *HTTPProxy {
 		Addr: proxyListener.Addr(),
 	}
 
-	proxySrv := http.Server{ //nolint:gosec
-		Addr:    "127.0.0.1:0",
-		Handler: proxy,
+	proxySrv := http.Server{
+		Addr:              "127.0.0.1:0",
+		Handler:           proxy,
+		ReadHeaderTimeout: 5 * time.Second,
 	}
 
 	go func() { _ = proxySrv.Serve(proxyListener) }()

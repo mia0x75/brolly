@@ -57,8 +57,10 @@ Complete documentation is available at https://github.com/mia0x75/brolly`,
 	}
 
 	c.PersistentFlags().StringVarP(&configPath, "config", "c", defaultConfigPath, "path to config file or folder")
-	c.PersistentFlags().StringVar(&apiHost, "apiHost", defaultHost, "host of brolly (API). Default overridden by config and CLI.") //nolint:lll
-	c.PersistentFlags().Uint16Var(&apiPort, "apiPort", defaultPort, "port of brolly (API). Default overridden by config and CLI.") //nolint:lll
+	c.PersistentFlags().StringVar(&apiHost, "apiHost", defaultHost,
+		"host of brolly (API). Default overridden by config and CLI.")
+	c.PersistentFlags().Uint16Var(&apiPort, "apiPort", defaultPort,
+		"port of brolly (API). Default overridden by config and CLI.")
 	c.PersistentFlags().Bool("insecure", false, "skip HTTPS certificate verification for the management API")
 
 	serveCommand := newServeCommand()
@@ -130,7 +132,7 @@ func newManagementHTTPClient(insecure bool) (*http.Client, error) {
 		if transport.TLSClientConfig != nil {
 			tlsConfig = transport.TLSClientConfig.Clone()
 		}
-		// #nosec G402 -- certificate verification is disabled only after explicit --insecure opt-in.
+		// Only an explicit --insecure flag disables certificate verification.
 		tlsConfig.InsecureSkipVerify = true
 		transport.TLSClientConfig = tlsConfig
 	}

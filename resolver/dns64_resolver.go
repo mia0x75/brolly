@@ -192,9 +192,7 @@ func (r *DNS64Resolver) isInExclusionSet(ipv6 net.IP) bool {
 	return false
 }
 
-// synthesizeFromA queries for A records and synthesizes AAAA records
-//
-//nolint:funlen // Sequential DNS64 synthesis logic naturally exceeds length limit
+// synthesizeFromA queries for A records and synthesizes AAAA records.
 func (r *DNS64Resolver) synthesizeFromA(
 	ctx context.Context,
 	originalRequest *model.Request,
@@ -258,12 +256,17 @@ func (r *DNS64Resolver) synthesizeFromA(
 			aResponse.RType, aResponse.Reason), nil
 	}
 
-	// Extract A records from response
+	return r.synthesizeAnswer(ctx, originalRequest, aaaaResponse, aResponse, logger), nil
+}
+
+func (r *DNS64Resolver) synthesizeAnswer(
+	ctx context.Context, originalRequest *model.Request, aaaaResponse, aResponse *model.Response, logger *slog.Logger,
+) *model.Response {
 	aRecords := util.ExtractRecords[*dns.A](aResponse.Res)
 	if len(aRecords) == 0 {
 		logger.DebugContext(ctx, "no A records found, returning empty AAAA response")
 
-		return aaaaResponse, nil
+		return aaaaResponse
 	}
 
 	if logger.Enabled(ctx, slog.LevelDebug) {
@@ -290,7 +293,17 @@ func (r *DNS64Resolver) synthesizeFromA(
 	synthesizedAAAA := r.synthesizeAAAARecords(ctx, aRecords, cnameRecords, dnameRecords,
 		dns64NegativeTTL(aaaaResponse.Res), logger)
 
-	// Build response
+	if logger.Enabled(ctx, slog.LevelInfo) {
+		logger.InfoContext(ctx, fmt.Sprintf("synthesized %d AAAA records from %d A records",
+			len(synthesizedAAAA), len(aRecords)))
+	}
+
+	return dns64Response(originalRequest, aResponse, cnameRecords, dnameRecords, synthesizedAAAA)
+}
+
+func dns64Response(originalRequest *model.Request, aResponse *model.Response, cnameRecords []*dns.CNAME,
+	dnameRecords []*dns.DNAME, synthesizedAAAA []*dns.AAAA,
+) *model.Response {
 	syntheticResponse := new(dns.Msg)
 	syntheticResponse.SetReply(originalRequest.Req)
 	syntheticResponse.Authoritative = aResponse.Res.Authoritative
@@ -316,19 +329,11 @@ func (r *DNS64Resolver) synthesizeFromA(
 	// Copy additional section unchanged (RFC 6147 Section 5.3.2)
 	syntheticResponse.Extra = aResponse.Res.Extra
 
-	if logger.Enabled(ctx, slog.LevelInfo) {
-		logger.InfoContext(ctx, fmt.Sprintf(
-			"synthesized %d AAAA records from %d A records",
-			len(synthesizedAAAA),
-			len(aRecords),
-		))
-	}
-
 	return &model.Response{
 		Res:    syntheticResponse,
 		RType:  model.ResponseTypeSYNTHESIZED,
 		Reason: "DNS64",
-	}, nil
+	}
 }
 
 // calculateMinimumTTL calculates the minimum TTL across all records in the resolution chain

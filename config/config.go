@@ -57,6 +57,21 @@ type Configurable interface {
 // )
 type NetProtocol uint16
 
+func (n NetProtocol) defaultPort() uint16 {
+	switch n {
+	case NetProtocolTcpUdp:
+		return udpPort
+	case NetProtocolTcpTls:
+		return tlsPort
+	case NetProtocolHttps:
+		return httpsPort
+	case NetProtocolQuic:
+		return quicPort
+	}
+
+	return 0
+}
+
 // IPVersion represents IP protocol version(s). ENUM(
 // dual // Use both IPv4 and IPv6.
 // v4 // Use IPv4 only.
@@ -65,16 +80,26 @@ type NetProtocol uint16
 type IPVersion uint8
 
 func (ipv IPVersion) Net() string {
-	if net, ok := ipVersionNets[ipv]; ok {
-		return net
+	switch ipv {
+	case IPVersionDual:
+		return "ip"
+	case IPVersionV4:
+		return "ip4"
+	case IPVersionV6:
+		return "ip6"
 	}
 
 	panic(fmt.Errorf("bad value: %s", ipv))
 }
 
 func (ipv IPVersion) QTypes() []dns.Type {
-	if qtypes, ok := ipVersionQTypes[ipv]; ok {
-		return qtypes
+	switch ipv {
+	case IPVersionDual:
+		return []dns.Type{dns.Type(dns.TypeA), dns.Type(dns.TypeAAAA)}
+	case IPVersionV4:
+		return []dns.Type{dns.Type(dns.TypeA)}
+	case IPVersionV6:
+		return []dns.Type{dns.Type(dns.TypeAAAA)}
 	}
 
 	panic(fmt.Errorf("bad value: %s", ipv))
@@ -86,7 +111,7 @@ func (ipv IPVersion) QTypes() []dns.Type {
 // 1.2
 // 1.3
 // )
-type TLSVersion int // values MUST match `tls.VersionTLS*`
+type TLSVersion uint16 // values MUST match `tls.VersionTLS*`
 
 func (v *TLSVersion) validate(logger *slog.Logger) {
 	// So we get a linting error if it is considered insecure in the future
@@ -156,28 +181,6 @@ type ProxyProtocolType string
 // random // Picks one random weighted resolver per query; another is tried on failure.
 // )
 type UpstreamStrategy uint8
-
-//nolint:gochecknoglobals
-var netDefaultPort = map[NetProtocol]uint16{
-	NetProtocolTcpUdp: udpPort,
-	NetProtocolTcpTls: tlsPort,
-	NetProtocolHttps:  httpsPort,
-	NetProtocolQuic:   quicPort,
-}
-
-//nolint:gochecknoglobals
-var ipVersionNets = map[IPVersion]string{
-	IPVersionDual: "ip",
-	IPVersionV4:   "ip4",
-	IPVersionV6:   "ip6",
-}
-
-//nolint:gochecknoglobals
-var ipVersionQTypes = map[IPVersion][]dns.Type{
-	IPVersionDual: {dns.Type(dns.TypeA), dns.Type(dns.TypeAAAA)},
-	IPVersionV4:   {dns.Type(dns.TypeA)},
-	IPVersionV6:   {dns.Type(dns.TypeAAAA)},
-}
 
 // ListenConfig is a list of address(es) to listen on
 type ListenConfig []string
@@ -411,8 +414,10 @@ func (c *Ports) validate() error {
 		name      string
 		addresses ListenConfig
 	}{
-		{string(ProxyProtocolTypeDns), c.DNS}, {"admin", c.Admin},
-		{string(ProxyProtocolTypeHttp), c.HTTP}, {string(ProxyProtocolTypeHttps), c.HTTPS},
+		{string(ProxyProtocolTypeDns), c.DNS},
+		{"admin", c.Admin},
+		{string(ProxyProtocolTypeHttp), c.HTTP},
+		{string(ProxyProtocolTypeHttps), c.HTTPS},
 		{string(ProxyProtocolTypeTls), c.TLS},
 	} {
 		if err := listener.addresses.validate(); err != nil {

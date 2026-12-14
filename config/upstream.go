@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"regexp"
 	"strconv"
@@ -62,7 +63,7 @@ func (u Upstream) String() string {
 		sb.WriteString(u.Host)
 	}
 
-	if u.Port != netDefaultPort[u.Net] {
+	if u.Port != u.Net.defaultPort() {
 		sb.WriteRune(':')
 		sb.WriteString(strconv.FormatUint(uint64(u.Port), 10))
 	}
@@ -150,7 +151,7 @@ func ParseUpstream(upstream string) (_ Upstream, rerr error) {
 	} else {
 		// only host, use default port
 		host = upstream
-		port = netDefaultPort[n]
+		port = n.defaultPort()
 
 		// trim any IPv6 brackets
 		host = strings.TrimPrefix(host, "[")
@@ -353,9 +354,13 @@ func stampWithoutAddrPort(stampStr string) (string, string, bool) {
 		host = "[" + host + "]" // re-bracket IPv6 literal
 	}
 
+	hostLen := len(host)
+	if hostLen > math.MaxUint8 {
+		return "", "", false
+	}
 	out := make([]byte, 0, len(bin))
 	out = append(out, bin[:addrLenPos]...)
-	out = append(out, byte(len(host))) //nolint:gosec // DNS hostnames are bounded to 253 chars, safe for byte
+	out = append(out, byte(hostLen))
 	out = append(out, host...)
 	out = append(out, bin[addrEnd:]...)
 
@@ -403,7 +408,7 @@ func stampPort(netProto NetProtocol, hostnamePort, addrPort string) (uint16, err
 	}
 
 	if portStr == "" {
-		return netDefaultPort[netProto], nil
+		return netProto.defaultPort(), nil
 	}
 
 	port, err := ConvertPort(portStr)

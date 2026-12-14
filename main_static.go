@@ -10,11 +10,6 @@ import (
 	_ "github.com/breml/rootcerts"
 )
 
-//nolint:gochecknoinits
-func init() {
-	setLocaltime()
-}
-
 // Prefer an explicit valid TZ, falling back to the host timezone.
 func setLocaltime() {
 	if tz := os.Getenv("TZ"); tz != "" {

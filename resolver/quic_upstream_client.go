@@ -144,13 +144,14 @@ func (r *quicUpstreamClient) exchangeDoQ(
 		return nil, err
 	}
 
-	if len(packed) > math.MaxUint16 {
-		return nil, fmt.Errorf("DNS message too large for DoQ: %d bytes", len(packed))
+	size := len(packed)
+	if size > math.MaxUint16 {
+		return nil, fmt.Errorf("DNS message too large for DoQ: %d bytes", size)
 	}
 
 	// Write 2-byte length prefix + DNS message (RFC 9250 Section 4.2)
-	buf := make([]byte, 2+len(packed))
-	binary.BigEndian.PutUint16(buf, uint16(len(packed))) //nolint:gosec // DNS messages are bounded well below 64 KiB
+	buf := make([]byte, 2+size)
+	binary.BigEndian.PutUint16(buf, uint16(size))
 	copy(buf[2:], packed)
 
 	if _, err = stream.Write(buf); err != nil {

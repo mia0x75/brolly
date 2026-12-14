@@ -21,8 +21,10 @@ func TestCleanupAdvancesDelayedWindowBeforeDeletingBuckets(t *testing.T) {
 	defer RollbackBatch(batch)
 	for _, dimension := range []string{DimensionDomain, DimensionClient} {
 		require.NoError(t, UpsertMetrics(batch, []MetricInput{
-			{Dimension: dimension, Granularity: GranularityDay, BucketStart: expired,
-				Entity: "expired.test", EntityLabel: "expired.test", Delta: MetricsDelta{Total: 10}},
+			{
+				Dimension: dimension, Granularity: GranularityDay, BucketStart: expired,
+				Entity: "expired.test", EntityLabel: "expired.test", Delta: MetricsDelta{Total: 10},
+			},
 		}))
 	}
 	require.NoError(t, CommitBatch(batch))
@@ -135,7 +137,7 @@ func TestCleanupRemovesEpochAndMinimumMetricBuckets(t *testing.T) {
 	defer RollbackBatch(batch)
 	for _, bucket := range []int64{0, math.MinInt64} {
 		for _, granularity := range []string{GranularityMinute, GranularityHour, GranularityDay, GranularityAllTime} {
-			for _, dimension := range cleanupDimensions {
+			for _, dimension := range cleanupDimensions() {
 				require.NoError(t, UpsertMetrics(batch, []MetricInput{{
 					Dimension: dimension, Granularity: granularity, BucketStart: bucket, Delta: MetricsDelta{Total: 1},
 				}}))

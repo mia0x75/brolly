@@ -475,7 +475,7 @@ func cleanupMetrics(ctx context.Context, cutoff, now time.Time) (int, error) {
 
 	// Resolve each granularity/dimension pair to one contiguous (kind_id, bucket_start) range.
 	for _, granularity := range []string{GranularityMinute, GranularityHour} {
-		for _, dimension := range cleanupDimensions {
+		for _, dimension := range cleanupDimensions() {
 			deleted, err := cleanupMetricBuckets(ctx, granularity, dimension, cutoffSec, now)
 			total += deleted
 			if err != nil {
@@ -484,7 +484,7 @@ func cleanupMetrics(ctx context.Context, cutoff, now time.Time) (int, error) {
 		}
 	}
 
-	for _, dimension := range cleanupDimensions {
+	for _, dimension := range cleanupDimensions() {
 		if dimension == DimensionGlobal {
 			// Global daily metrics are the long-term history and are kept.
 			continue
@@ -502,13 +502,8 @@ func cleanupMetrics(ctx context.Context, cutoff, now time.Time) (int, error) {
 
 // cleanupDimensions lists every dimension the writer creates, so cleanup can
 // address each primary-key prefix without scanning the whole granularity.
-//
-//nolint:gochecknoglobals // immutable list
-var cleanupDimensions = []string{
-	DimensionGlobal,
-	DimensionDomain,
-	DimensionClient,
-	DimensionQueryType,
+func cleanupDimensions() []string {
+	return []string{DimensionGlobal, DimensionDomain, DimensionClient, DimensionQueryType}
 }
 
 type metricCleanupCursor struct {
