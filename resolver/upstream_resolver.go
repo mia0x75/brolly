@@ -712,9 +712,11 @@ func (r *UpstreamResolver) Resolve(ctx context.Context, request *model.Request) 
 
 	var resp *dns.Msg
 	var ip net.IP
+	var attempts int
 
 	err = retry.Do(
 		func() error {
+			attempts++
 			ip = ips.Current()
 			upstreamURL := r.upstreamClient.fmtURL(ip, r.cfg.Port, r.cfg.Path)
 
@@ -739,11 +741,7 @@ func (r *UpstreamResolver) Resolve(ctx context.Context, request *model.Request) 
 		retry.DelayType(retry.FixedDelay),
 		retry.Delay(1*time.Millisecond),
 		retry.LastErrorOnly(true),
-		retry.RetryIf(func(err error) bool {
-			var networkError *net.OpError
-
-			return isTimeout(err) || errors.As(err, &networkError)
-		}),
+		retry.RetryIf(isRetryableUpstreamError),
 		retry.OnRetry(func(n uint, err error) {
 			if logger.Enabled(ctx, slog.LevelDebug) {
 				logger.LogAttrs(ctx, slog.LevelDebug, fmt.Sprintf("%s, retrying...", err),
@@ -755,7 +753,7 @@ func (r *UpstreamResolver) Resolve(ctx context.Context, request *model.Request) 
 			ips.Next()
 		}))
 	if err != nil {
-		return nil, fmt.Errorf("all %d attempts to resolve via upstream %s failed: %w", retryAttempts, r.cfg.String(), err)
+		return nil, fmt.Errorf("upstream %s failed (attempts=%d): %w", r.cfg.String(), attempts, err)
 	}
 
 	if util.IsFailureRcode(resp.Rcode) {
@@ -788,6 +786,12 @@ func (r *UpstreamResolver) logResponse(
 		slog.Any(logFieldProtocol, request.Protocol),
 		slog.Any("net", r.cfg.Net),
 		slog.Int64("response_time_ms", rtt.Milliseconds()))
+}
+
+func isRetryableUpstreamError(err error) bool {
+	var networkError *net.OpError
+
+	return isTimeout(err) || errors.As(err, &networkError)
 }
 
 func isTimeout(err error) bool {

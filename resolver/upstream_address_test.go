@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -96,6 +97,7 @@ func TestUpstreamRetryBoundaries(t *testing.T) {
 			_, err := upstream.Resolve(ctx, newRequest("host.example.", dns.Type(dns.TypeA)))
 			require.Error(t, err)
 			require.Equal(t, tc.attempts, calls.Load())
+			require.ErrorContains(t, err, fmt.Sprintf("attempts=%d", tc.attempts))
 		})
 	}
 }

@@ -572,7 +572,7 @@ var _ = Describe("CachingResolver", func() {
 				mockAnswer, _ = util.NewMsgWithAnswer("example.com.", 1, A, "123.122.121.120")
 			})
 
-			It("should reload a hot domain through the cache loader", func() {
+			It("refreshes a live hot domain", func() {
 				m.ResolveFn = func(_ context.Context, _ *Request) (*Response, error) {
 					return &Response{Res: mockAnswer, RType: ResponseTypeRESOLVED}, nil
 				}
@@ -592,19 +592,14 @@ var _ = Describe("CachingResolver", func() {
 					Expect(m.Calls).Should(HaveLen(1))
 				})
 
-				By("waiting for the entry to expire", func() {
-					time.Sleep(1200 * time.Millisecond)
-				})
+				By("serving the cached answer while refreshing it before expiry", func() {
+					Eventually(func() bool {
+						response, resolveErr := sut.Resolve(ctx, newRequest("example.com.", A))
+						Expect(resolveErr).NotTo(HaveOccurred())
+						Expect(response).To(HaveResponseType(ResponseTypeCACHED))
 
-				By("reloading the expired hot entry through the loader", func() {
-					// The first Get after expiry triggers the loader, which
-					// re-resolves upstream and serves the refreshed answer from cache.
-					Expect(sut.Resolve(ctx, newRequest("example.com.", A))).
-						Should(
-							SatisfyAll(
-								HaveResponseType(ResponseTypeCACHED),
-								BeDNSRecord("example.com.", A, "123.122.121.120"),
-							))
+						return len(domainPrefetched) > 0
+					}, "2s", "10ms").Should(BeTrue())
 					Eventually(domainPrefetched, "6s").Should(Receive(Equal(true)))
 					// the reload performed a second upstream query
 					Expect(m.Calls).Should(HaveLen(2))

@@ -2,101 +2,48 @@ package cache
 
 import (
 	"context"
-	"sync"
+	"strconv"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
 )
 
-func TestPrefetchWaiterCancellationPreservesSharedReload(t *testing.T) {
-	started, release := make(chan struct{}), make(chan struct{})
-	var releaseOnce sync.Once
-	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
-	var reloads atomic.Int32
-	deadlines := make(chan time.Time, 1)
-	c := NewPrefetchingCache[string](t.Context(), Options{}, PrefetchingOptions[string]{
-		PrefetchExpires: time.Minute,
-		ReloadFn: func(ctx context.Context, _ string) (*string, time.Duration) {
-			deadline, _ := ctx.Deadline()
-			deadlines <- deadline
-			reloads.Add(1)
-			close(started)
-			select {
-			case <-release:
-			case <-ctx.Done():
+func TestPrefetchLimitsWorkAndStopsWithCache(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var started, stopped atomic.Int32
+		c := NewPrefetchingCache[string](t.Context(), Options{}, PrefetchingOptions[string]{
+			PrefetchExpires: time.Hour,
+			ReloadFn: func(ctx context.Context, _ string) (*string, time.Duration) {
+				started.Add(1)
+				if _, ok := ctx.Deadline(); !ok {
+					t.Error("missing refresh deadline")
+				}
+				<-ctx.Done()
+				stopped.Add(1)
+
 				return nil, 0
-			}
-			value := "fresh"
-
-			return &value, time.Minute
-		},
-	})
-	defer c.Stop()
-	value := "old"
-	c.Put("hot", &value, time.Minute)
-	_, _ = c.Get("hot")
-	c.Del("hot")
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	cancelled := make(chan *string, 1)
-	go func() { got, _ := c.GetContext(ctx, "hot"); cancelled <- got }()
-	select {
-	case <-started:
-	case <-time.After(time.Second):
-		t.Fatal("shared reload did not start")
-	}
-	require.WithinDuration(t, time.Now().Add(30*time.Second), <-deadlines, time.Second)
-	live := make(chan *string, 1)
-	go func() { got, _ := c.GetContext(t.Context(), "hot"); live <- got }()
-	cancel()
-	select {
-	case got := <-cancelled:
+			},
+		})
+		defer c.Stop()
+		value := "old"
+		for i := range 64 {
+			key := strconv.Itoa(i)
+			c.Put(key, &value, time.Minute)
+			_, _ = c.Get(key)
+		}
+		time.Sleep(55 * time.Second)
+		for i := range 64 {
+			got, _ := c.Get(strconv.Itoa(i))
+			require.Equal(t, &value, got)
+		}
+		synctest.Wait()
+		require.EqualValues(t, maxConcurrentRefreshes, started.Load())
+		c.Stop()
+		require.Equal(t, started.Load(), stopped.Load())
+		got, _ := c.GetContext(t.Context(), "0")
 		require.Nil(t, got)
-	case <-time.After(time.Second):
-		t.Fatal("cancelled waiter is still blocked")
-	}
-	releaseOnce.Do(func() { close(release) })
-	select {
-	case got := <-live:
-		require.NotNil(t, got)
-		require.Equal(t, "fresh", *got)
-	case <-time.After(time.Second):
-		t.Fatal("live waiter did not receive the shared reload")
-	}
-	require.EqualValues(t, 1, reloads.Load())
-	_, _ = c.GetContext(ctx, "another")
-	require.EqualValues(t, 1, reloads.Load())
-}
-
-func TestPrefetchReloadStopsWithCache(t *testing.T) {
-	started := make(chan struct{})
-	c := NewPrefetchingCache[string](t.Context(), Options{}, PrefetchingOptions[string]{
-		PrefetchExpires: time.Minute,
-		ReloadFn: func(ctx context.Context, _ string) (*string, time.Duration) {
-			close(started)
-			<-ctx.Done()
-
-			return nil, 0
-		},
 	})
-	defer c.Stop()
-	value := "old"
-	c.Put("hot", &value, time.Minute)
-	_, _ = c.Get("hot")
-	c.Del("hot")
-	done := make(chan struct{})
-	go func() { defer close(done); _, _ = c.GetContext(t.Context(), "hot") }()
-	select {
-	case <-started:
-	case <-time.After(time.Second):
-		t.Fatal("reload did not start")
-	}
-	c.Stop()
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("cache shutdown did not cancel shared reload")
-	}
 }

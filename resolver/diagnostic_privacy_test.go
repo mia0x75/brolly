@@ -3,6 +3,7 @@ package resolver
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"testing"
 
 	"github.com/mia0x75/brolly/config"
@@ -48,6 +49,8 @@ func TestPrefetchFailureDiagnosticPrivacy(t *testing.T) {
 	require.Nil(t, value)
 	require.Zero(t, ttl)
 	record := recorder.LastRecord()
+	require.Equal(t, slog.LevelDebug, record.Level)
+	require.Equal(t, "can't prefetch", record.Message)
 	fields, err := json.Marshal(log.RecordFields(record))
 	require.NoError(t, err)
 	output := record.Message + string(fields)

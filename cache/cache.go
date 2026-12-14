@@ -2,16 +2,17 @@ package cache
 
 import (
 	"context"
-	"strconv"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/jellydator/ttlcache/v3"
-	"golang.org/x/sync/singleflight"
 )
 
-const prefetchReloadTimeout = 30 * time.Second
+const (
+	prefetchReloadTimeout  = 30 * time.Second
+	refreshWindowDivisor   = 10
+	maxConcurrentRefreshes = 16
+)
 
 // Options configures an in-memory expiring cache.
 type Options struct {
@@ -32,14 +33,14 @@ type Options struct {
 // or nil to let the entry be removed.
 type OnExpirationCallback[T any] func(ctx context.Context, key string) (*T, time.Duration)
 
-// ReloadEntryFn reloads a cache entry by key. It is used by prefetching to
-// refresh frequently queried entries transparently through a ttlcache Loader.
+// ReloadEntryFn fetches a fresh value for a live cache entry.
 type ReloadEntryFn[T any] func(ctx context.Context, key string) (*T, time.Duration)
 
 // PrefetchingOptions configures the prefetching behaviour of a cache.
 type PrefetchingOptions[T any] struct {
-	// ReloadFn reloads a missing-but-hot entry from upstream.
-	ReloadFn ReloadEntryFn[T]
+	// CanRefresh excludes values such as negative DNS answers.
+	CanRefresh func(T) bool
+	ReloadFn   ReloadEntryFn[T]
 	// PrefetchExpires bounds each query-count window, starting at its first lookup.
 	PrefetchExpires time.Duration
 	// PrefetchThreshold is the minimum query count within PrefetchExpires for an
@@ -211,57 +212,62 @@ func (c *ttlCache[T]) Clear() {
 	c.cache.DeleteAll()
 }
 
-// prefetchingCache wraps a TTL cache and, through a ttlcache Loader, refreshes
-// frequently queried entries transparently when they are looked up after
-// expiring. Cold keys are left to the caller's normal resolution path.
-type prefetchingCache[T any] struct {
-	*ttlCache[T]
+// A distinct pointer for each write prevents late refreshes from replacing newer answers.
+type prefetchValue[T any] struct {
+	value     T
+	attempted bool
+}
 
-	counts                  *ttlcache.Cache[string, *atomic.Uint32]
-	entryMu                 sync.RWMutex
-	generation              uint64
+type prefetchingCache[T any] struct {
+	*ttlCache[*prefetchValue[T]]
+
+	counts                  *ttlcache.Cache[string, *uint32]
+	entryMu                 sync.Mutex
 	countsCleanupCancel     context.CancelFunc
 	countsCleanupDone       chan struct{}
-	reloadFn                ReloadEntryFn[T]
-	reloadGroup             singleflight.Group
+	refreshEntry            func(string, *prefetchValue[T], time.Time)
+	done                    <-chan struct{}
+	canRefresh              func(T) bool
+	workers                 sync.WaitGroup
+	slots                   chan struct{}
 	prefetchExpires         time.Duration
 	prefetchThreshold       int
 	onPrefetchEntryReloaded func(key string)
 	onPrefetchCacheHit      func(key string)
-
-	// ctx backs reloadFn, which is invoked from Get/ttlcache callbacks that do
-	// not carry a request context.
-	//
-	//nolint:containedctx
-	ctx context.Context
 }
 
-// NewPrefetchingCache creates a cache that reloads hot entries via a Loader.
+// NewPrefetchingCache refreshes popular entries in the last tenth of their lifetime.
 func NewPrefetchingCache[T any](
 	ctx context.Context, opts Options, popts PrefetchingOptions[T],
 ) *prefetchingCache[T] {
-	base := NewCacheWithOnExpired[T](opts, nil)
+	base := NewCache[*prefetchValue[T]](opts)
 
 	pc := &prefetchingCache[T]{
 		ttlCache:                base,
-		reloadFn:                popts.ReloadFn,
 		prefetchExpires:         popts.PrefetchExpires,
 		prefetchThreshold:       popts.PrefetchThreshold,
 		onPrefetchEntryReloaded: popts.OnPrefetchEntryReloaded,
 		onPrefetchCacheHit:      popts.OnPrefetchCacheHit,
-		ctx:                     ctx,
+		canRefresh:              popts.CanRefresh,
+		slots:                   make(chan struct{}, maxConcurrentRefreshes),
 	}
 
-	countOpts := []ttlcache.Option[string, *atomic.Uint32]{
-		ttlcache.WithDisableTouchOnHit[string, *atomic.Uint32](),
+	countOpts := []ttlcache.Option[string, *uint32]{
+		ttlcache.WithDisableTouchOnHit[string, *uint32](),
 	}
 	if popts.MaxItemsCount > 0 {
-		countOpts = append(countOpts, ttlcache.WithCapacity[string, *atomic.Uint32](uint64(popts.MaxItemsCount)))
+		countOpts = append(countOpts, ttlcache.WithCapacity[string, *uint32](uint64(popts.MaxItemsCount)))
 	}
 
 	pc.counts = ttlcache.New(countOpts...)
-	countsCtx, cancel := context.WithCancel(ctx)
-	pc.ctx = countsCtx
+	cacheCtx, cancel := context.WithCancel(ctx)
+	pc.done = cacheCtx.Done()
+	if reload := popts.ReloadFn; reload != nil {
+		// Refresh work belongs to the cache and survives cancellation of a single lookup.
+		pc.refreshEntry = func(key string, original *prefetchValue[T], expiresAt time.Time) {
+			pc.refresh(cacheCtx, reload, key, original, expiresAt)
+		}
+	}
 	pc.countsCleanupCancel = cancel
 	pc.countsCleanupDone = make(chan struct{})
 	go func() {
@@ -271,7 +277,7 @@ func NewPrefetchingCache[T any](
 		defer ticker.Stop()
 		for {
 			select {
-			case <-countsCtx.Done():
+			case <-cacheCtx.Done():
 				return
 			case <-ticker.C:
 				pc.counts.DeleteExpired()
@@ -284,162 +290,127 @@ func NewPrefetchingCache[T any](
 	return pc
 }
 
-// Get counts the lookup, serves a hit or prefetches a hot expired entry.
+// Get returns a live value without waiting for a refresh.
 func (c *prefetchingCache[T]) Get(key string) (*T, time.Duration) {
-	return c.GetContext(c.ctx, key)
+	value, ttl := c.lookup(key)
+	if value == nil {
+		if c.onMiss != nil {
+			c.onMiss(key)
+		}
+
+		return nil, 0
+	}
+	if c.onPrefetchCacheHit != nil {
+		c.onPrefetchCacheHit(key)
+	}
+
+	return value, ttl
 }
 
 func (c *prefetchingCache[T]) GetContext(ctx context.Context, key string) (*T, time.Duration) {
 	if ctx.Err() != nil {
 		return nil, 0
 	}
-	// A key is only eligible for prefetching once it has been seen before: the
-	// first lookup of a new key must go through the caller's normal resolution
-	// path, not the loader.
-	previousCount := c.trackQuery(key)
 
-	val, expiresAt := c.getEntry(key)
-	if val != nil {
-		if c.onPrefetchCacheHit != nil {
-			c.onPrefetchCacheHit(key)
-		}
+	return c.Get(key)
+}
 
-		remaining := max(time.Until(expiresAt), 0)
-
-		return val, remaining
-	}
-
-	if c.onMiss != nil {
-		c.onMiss(key)
-	}
-
-	// Prefetch only entries that were seen often enough. Cold keys fall through
-	// to the caller, which resolves them normally.
-	if previousCount == 0 || !c.shouldPrefetch(key) || c.reloadFn == nil {
-		return nil, 0
-	}
-
-	result := c.reload(ctx, key)
+func (c *prefetchingCache[T]) lookup(key string) (*T, time.Duration) {
+	c.entryMu.Lock()
+	defer c.entryMu.Unlock()
 	select {
-	case <-ctx.Done():
+	case <-c.done:
 		return nil, 0
-	case reloaded := <-result:
-		if ctx.Err() != nil {
-			return nil, 0
-		}
-
-		c.entryMu.RLock()
-		defer c.entryMu.RUnlock()
-
-		return copyPrefetchResult[T](reloaded.Val, reloaded.Err, c.generation)
+	default:
 	}
-}
-
-func (c *prefetchingCache[T]) reload(ctx context.Context, key string) <-chan singleflight.Result {
-	c.entryMu.RLock()
-	generation := c.generation
-	c.entryMu.RUnlock()
-
-	flightKey := strconv.FormatUint(generation, 10) + ":" + key
-
-	return c.reloadGroup.DoChan(flightKey, func() (any, error) {
-		if val, expiresAt := c.getEntry(key); val != nil {
-			return prefetchResult[T]{value: val, expiresAt: expiresAt, generation: generation}, nil
-		}
-
-		// Shared work outlives a single waiter, but never the cache lifetime or this deadline.
-		reloadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), prefetchReloadTimeout)
-		defer cancel()
-		go func() {
-			select {
-			case <-c.ctx.Done():
-				cancel()
-			case <-reloadCtx.Done():
-			}
-		}()
-		val, ttl := c.reloadFn(reloadCtx, key)
-		if val == nil || ttl <= 0 {
-			return prefetchResult[T]{}, nil
-		}
-
-		c.entryMu.Lock()
-		if generation != c.generation {
-			c.entryMu.Unlock()
-
-			return prefetchResult[T]{}, nil
-		}
-		expiresAt := time.Now().Add(ttl)
-		c.cache.Set(key, cacheEntry[T]{value: *val, expiresAt: expiresAt}, ttl)
-		c.entryMu.Unlock()
-
-		if c.onPrefetchEntryReloaded != nil {
-			c.onPrefetchEntryReloaded(key)
-		}
-
-		if c.onPut != nil {
-			c.onPut(c.TotalCount())
-		}
-
-		return prefetchResult[T]{value: val, expiresAt: expiresAt, generation: generation}, nil
-	})
-}
-
-func (c *prefetchingCache[T]) getEntry(key string) (*T, time.Time) {
-	c.entryMu.RLock()
-	defer c.entryMu.RUnlock()
-
+	previous := c.trackQuery(key)
 	item := c.cache.Get(key)
 	if item == nil {
-		return nil, time.Time{}
+		return nil, 0
 	}
-
 	entry := item.Value()
-	if !time.Now().Before(entry.expiresAt) {
-		return nil, time.Time{}
+	remaining := time.Until(entry.expiresAt)
+	if remaining <= 0 {
+		return nil, 0
 	}
+	current := entry.value
+	hot := previous > 0 && int64(previous) >= int64(c.prefetchThreshold)
+	if hot && !current.attempted && c.refreshEntry != nil &&
+		remaining <= item.TTL()/refreshWindowDivisor {
+		select {
+		case c.slots <- struct{}{}:
+			current.attempted = true
+			c.workers.Go(func() { c.refreshEntry(key, current, entry.expiresAt) })
+		default:
+			// A later hit can retry admission without queueing work behind slow upstreams.
+		}
+	}
+	value := current.value
 
-	return &entry.value, entry.expiresAt
+	return &value, remaining
 }
 
-func copyPrefetchResult[T any](result any, err error, generation uint64) (*T, time.Duration) {
-	if err != nil {
-		return nil, 0
+func (c *prefetchingCache[T]) refresh(
+	parent context.Context, reload ReloadEntryFn[T], key string, original *prefetchValue[T], expiresAt time.Time,
+) {
+	defer func() { <-c.slots }()
+	if c.canRefresh != nil && !c.canRefresh(original.value) {
+		return
 	}
-
-	reloaded, ok := result.(prefetchResult[T])
-	if !ok || reloaded.value == nil || reloaded.generation != generation {
-		return nil, 0
+	ctx, cancel := context.WithTimeout(parent, min(time.Until(expiresAt), prefetchReloadTimeout))
+	defer cancel()
+	if ctx.Err() != nil {
+		return
 	}
-
-	value := *reloaded.value
-	ttl := time.Until(reloaded.expiresAt)
-	if ttl <= 0 {
-		return nil, 0
+	val, ttl := reload(ctx, key)
+	if val == nil || ttl <= 0 {
+		return
 	}
+	c.entryMu.Lock()
+	item := c.cache.Get(key)
+	if item == nil || item.Value().value != original || ctx.Err() != nil || !time.Now().Before(expiresAt) {
+		c.entryMu.Unlock()
 
-	return &value, ttl
-}
-
-type prefetchResult[T any] struct {
-	value      *T
-	expiresAt  time.Time
-	generation uint64
+		return
+	}
+	c.store(key, *val, ttl)
+	c.entryMu.Unlock()
+	if c.onPrefetchEntryReloaded != nil {
+		c.onPrefetchEntryReloaded(key)
+	}
+	if c.onPut != nil {
+		c.onPut(c.TotalCount())
+	}
 }
 
 func (c *prefetchingCache[T]) Stop() {
+	c.entryMu.Lock()
 	c.countsCleanupCancel()
+	c.entryMu.Unlock()
+	c.workers.Wait()
 	c.ttlCache.Stop()
 	<-c.countsCleanupDone
 }
 
-// put stores a value without counting it as a query.
+func (c *prefetchingCache[T]) Del(key string) {
+	c.entryMu.Lock()
+	defer c.entryMu.Unlock()
+	c.ttlCache.Del(key)
+}
+
+func (c *prefetchingCache[T]) store(key string, value T, ttl time.Duration) {
+	entry := cacheEntry[*prefetchValue[T]]{value: &prefetchValue[T]{value: value}, expiresAt: time.Now().Add(ttl)}
+	c.cache.Set(key, entry, ttl)
+}
+
+// Put stores a value without counting it as a query.
 func (c *prefetchingCache[T]) Put(key string, val *T, expiration time.Duration) {
 	if expiration <= 0 || val == nil {
 		return
 	}
 
 	c.entryMu.Lock()
-	c.cache.Set(key, cacheEntry[T]{value: *val, expiresAt: time.Now().Add(expiration)}, expiration)
+	c.store(key, *val, expiration)
 	c.entryMu.Unlock()
 
 	if c.onPut != nil {
@@ -448,41 +419,26 @@ func (c *prefetchingCache[T]) Put(key string, val *T, expiration time.Duration) 
 }
 
 // trackQuery increments the fixed-window query counter for a key and returns
-// the count observed before this lookup (0 for the first ever query).
+// the previous count. The caller holds entryMu.
 func (c *prefetchingCache[T]) trackQuery(key string) uint32 {
-	c.entryMu.Lock()
-	defer c.entryMu.Unlock()
 	item := c.counts.Get(key)
 	if item != nil {
-		return item.Value().Add(1) - 1
+		counter := item.Value()
+		*counter++
+
+		return *counter - 1
 	}
 
-	counter := new(atomic.Uint32)
-	counter.Store(1)
+	counter := new(uint32(1))
 	c.counts.Set(key, counter, c.prefetchExpires)
 
 	return 0
-}
-
-// shouldPrefetch reports whether a key was queried often enough to be reloaded.
-func (c *prefetchingCache[T]) shouldPrefetch(key string) bool {
-	if c.prefetchThreshold == 0 {
-		return true
-	}
-
-	item := c.counts.Get(key)
-	if item == nil {
-		return false
-	}
-
-	return int64(item.Value().Load()) > int64(c.prefetchThreshold)
 }
 
 // Clear removes cached answers and the query counters.
 func (c *prefetchingCache[T]) Clear() {
 	c.entryMu.Lock()
 	defer c.entryMu.Unlock()
-	c.generation++
 	c.ttlCache.Clear()
 	c.counts.DeleteAll()
 }

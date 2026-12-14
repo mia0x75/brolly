@@ -212,36 +212,88 @@ func TestNewCacheWithOnExpired_Remove(t *testing.T) {
 	}, time.Second, time.Millisecond)
 }
 
-func TestNewPrefetchingCache_ReloadsHotEntry(t *testing.T) {
-	var reloads atomic.Int32
+func TestPrefetchRefreshAhead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		release := make(chan struct{})
+		c := NewPrefetchingCache[string](t.Context(), Options{}, PrefetchingOptions[string]{
+			PrefetchExpires: time.Hour, PrefetchThreshold: 2,
+			ReloadFn: func(ctx context.Context, _ string) (*string, time.Duration) {
+				calls.Add(1)
+				select {
+				case <-release:
+				case <-ctx.Done():
+					return nil, 0
+				}
+				fresh := "fresh"
 
-	c := NewPrefetchingCache[string](t.Context(), Options{CleanupInterval: time.Millisecond}, PrefetchingOptions[string]{
-		PrefetchExpires:   time.Minute,
-		PrefetchThreshold: 0, // every known entry is eligible
-		ReloadFn: func(_ context.Context, _ string) (*string, time.Duration) {
-			reloads.Add(1)
-			fresh := "reloaded"
-
-			return &fresh, 10 * time.Millisecond
-		},
+				return &fresh, time.Minute
+			},
+		})
+		defer c.Stop()
+		for range 10 {
+			got, _ := c.Get("missing")
+			require.Nil(t, got)
+		}
+		old := "old"
+		c.Put("hot", &old, time.Minute)
+		for range 3 {
+			_, _ = c.Get("hot")
+		}
+		time.Sleep(54*time.Second - time.Nanosecond)
+		_, _ = c.Get("hot")
+		synctest.Wait()
+		require.Zero(t, calls.Load())
+		time.Sleep(time.Nanosecond)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		got, ttl := c.GetContext(ctx, "hot")
+		cancel()
+		require.Equal(t, &old, got)
+		require.Equal(t, 6*time.Second, ttl)
+		var readers sync.WaitGroup
+		for range 32 {
+			readers.Go(func() { v, _ := c.Get("hot"); assert.Equal(t, &old, v) })
+		}
+		readers.Wait()
+		synctest.Wait()
+		require.EqualValues(t, 1, calls.Load())
+		close(release)
+		synctest.Wait()
+		time.Sleep(7 * time.Second)
+		got, ttl = c.Get("hot")
+		require.NotNil(t, got)
+		require.Equal(t, "fresh", *got)
+		require.Equal(t, 53*time.Second, ttl)
 	})
-	defer c.Stop()
+}
 
-	val := "initial"
-	c.Put("k", &val, 5*time.Millisecond)
+func TestPrefetchFailureKeepsOriginalExpiry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		c := NewPrefetchingCache[string](t.Context(), Options{}, PrefetchingOptions[string]{
+			PrefetchExpires: time.Hour,
+			ReloadFn: func(context.Context, string) (*string, time.Duration) {
+				calls.Add(1)
 
-	// First Get counts the query; the entry is still live.
-	got, _ := c.Get("k")
-	require.NotNil(t, got)
-
-	// After expiry the Loader transparently reloads the hot entry.
-	require.Eventually(t, func() bool {
-		got, _ := c.Get("k")
-
-		return got != nil && *got == "reloaded"
-	}, time.Second, time.Millisecond)
-
-	assert.Positive(t, reloads.Load(), "reload must have run")
+				return nil, 0
+			},
+		})
+		defer c.Stop()
+		old := "old"
+		c.Put("hot", &old, time.Minute)
+		_, _ = c.Get("hot")
+		time.Sleep(55 * time.Second)
+		for range 5 {
+			got, _ := c.Get("hot")
+			require.Equal(t, &old, got)
+			synctest.Wait()
+			time.Sleep(time.Second)
+		}
+		got, _ := c.Get("hot")
+		require.Nil(t, got)
+		require.EqualValues(t, 1, calls.Load())
+	})
 }
 
 func TestNewPrefetchingCache_LeavesColdKeysToCaller(t *testing.T) {
@@ -263,144 +315,6 @@ func TestNewPrefetchingCache_LeavesColdKeysToCaller(t *testing.T) {
 	got, _ := c.Get("cold")
 	assert.Nil(t, got)
 	assert.Zero(t, reloads.Load())
-}
-
-func TestNewPrefetchingCache_CoalescesConcurrentReloads(t *testing.T) {
-	const requests = 10
-
-	var (
-		reloads atomic.Int32
-		misses  atomic.Int32
-	)
-	reloadStarted := make(chan struct{}, 1)
-	releaseReload := make(chan struct{})
-	c := NewPrefetchingCache[string](t.Context(), Options{
-		CleanupInterval: time.Millisecond,
-		OnCacheMissFn:   func(string) { misses.Add(1) },
-	}, PrefetchingOptions[string]{
-		PrefetchExpires:   time.Minute,
-		PrefetchThreshold: 0,
-		ReloadFn: func(_ context.Context, _ string) (*string, time.Duration) {
-			reloads.Add(1)
-			select {
-			case reloadStarted <- struct{}{}:
-			default:
-			}
-			<-releaseReload
-			fresh := "reloaded"
-
-			return &fresh, time.Minute
-		},
-	})
-	defer c.Stop()
-
-	initial := "initial"
-	c.Put("k", &initial, time.Minute)
-	_, _ = c.Get("k") // Make the key eligible for prefetching.
-	c.Del("k")
-
-	results := make(chan *string, requests)
-	var wg sync.WaitGroup
-	for range requests {
-		wg.Go(func() {
-			got, _ := c.Get("k")
-			results <- got
-		})
-	}
-
-	select {
-	case <-reloadStarted:
-	case <-time.After(time.Second):
-		t.Fatal("prefetch reload did not start")
-	}
-	require.Eventually(t, func() bool { return misses.Load() == requests }, time.Second, time.Millisecond)
-	close(releaseReload)
-	wg.Wait()
-	close(results)
-
-	for got := range results {
-		require.NotNil(t, got)
-		assert.Equal(t, "reloaded", *got)
-	}
-	assert.Equal(t, int32(1), reloads.Load())
-}
-
-func TestNewPrefetchingCache_ReturnsRemainingReloadTTL(t *testing.T) {
-	const reloadTTL = time.Second
-
-	t.Run("returns remaining TTL", func(t *testing.T) {
-		value, ttl := testPrefetchReloadTTL(t, reloadTTL, 50*time.Millisecond)
-		require.NotNil(t, value)
-		assert.Equal(t, "reloaded", *value)
-		assert.Less(t, ttl, reloadTTL-25*time.Millisecond)
-	})
-	t.Run("does not return expired value", func(t *testing.T) {
-		value, ttl := testPrefetchReloadTTL(t, reloadTTL, reloadTTL+25*time.Millisecond)
-		assert.Nil(t, value)
-		assert.Zero(t, ttl)
-	})
-}
-
-func testPrefetchReloadTTL(
-	t *testing.T,
-	reloadTTL time.Duration,
-	delay time.Duration,
-) (*string, time.Duration) {
-	t.Helper()
-	callbackStarted := make(chan struct{})
-	releaseCallback := make(chan struct{})
-	var releaseOnce sync.Once
-	release := func() { releaseOnce.Do(func() { close(releaseCallback) }) }
-	c := NewPrefetchingCache[string](t.Context(), Options{CleanupInterval: time.Hour}, PrefetchingOptions[string]{
-		PrefetchExpires:   time.Minute,
-		PrefetchThreshold: 0,
-		ReloadFn: func(_ context.Context, _ string) (*string, time.Duration) {
-			value := "reloaded"
-
-			return &value, reloadTTL
-		},
-		OnPrefetchEntryReloaded: func(string) {
-			close(callbackStarted)
-			<-releaseCallback
-		},
-	})
-	defer c.Stop()
-	defer release()
-
-	initial := "initial"
-	c.Put("k", &initial, time.Minute)
-	_, _ = c.Get("k") // Make the key eligible for prefetching.
-	c.Del("k")
-
-	type result struct {
-		value *string
-		ttl   time.Duration
-	}
-	got := make(chan result, 1)
-	go func() {
-		value, ttl := c.Get("k")
-		got <- result{value: value, ttl: ttl}
-	}()
-
-	select {
-	case <-callbackStarted:
-	case <-time.After(time.Second):
-		t.Fatal("reload callback did not start")
-	}
-	time.Sleep(delay)
-	// An in-flight normal lookup can replace the entry while reload callbacks run.
-	replacement := "replacement"
-	c.Put("k", &replacement, time.Hour)
-	release()
-
-	select {
-	case reloaded := <-got:
-		return reloaded.value, reloaded.ttl
-	case <-time.After(time.Second):
-		t.Fatal("cache Get did not return")
-
-		return nil, 0
-	}
 }
 
 func TestNewCache_NilValueNotStored(t *testing.T) {
@@ -469,135 +383,67 @@ func TestPrefetchingCache_ClearForgetsEntriesAndCounters(t *testing.T) {
 	assert.Zero(t, reloads.Load(), "a cleared query counter must not trigger a reload")
 }
 
-func TestPrefetchingCache_ClearDiscardsInFlightReload(t *testing.T) {
-	for _, replacement := range []string{"", "new answer"} {
-		name := "empty cache"
-		if replacement != "" {
-			name = "new answer after clear"
-		}
-		t.Run(name, func(t *testing.T) {
-			started := make(chan struct{})
-			release := make(chan struct{})
-			var releaseOnce sync.Once
-			unblock := func() { releaseOnce.Do(func() { close(release) }) }
-			var reloaded atomic.Int32
-			c := NewPrefetchingCache[string](t.Context(), Options{CleanupInterval: time.Hour}, PrefetchingOptions[string]{
-				PrefetchExpires: time.Minute,
-				ReloadFn: func(_ context.Context, _ string) (*string, time.Duration) {
-					close(started)
-					<-release
-					old := "old answer"
-
-					return &old, time.Minute
-				},
-				OnPrefetchEntryReloaded: func(string) { reloaded.Add(1) },
-			})
-			defer c.Stop()
-			defer unblock()
-			_, _ = c.Get("k")
-			result := make(chan *string, 1)
-			go func() {
-				got, _ := c.Get("k")
-				result <- got
-			}()
-			select {
-			case <-started:
-			case <-time.After(time.Second):
-				t.Fatal("reload did not start")
-			}
-
-			c.Clear()
-			if replacement != "" {
-				c.Put("k", &replacement, time.Minute)
-			}
-			unblock()
-			select {
-			case got := <-result:
-				assert.Nil(t, got, "an invalidated reload must not return its old answer")
-			case <-time.After(time.Second):
-				t.Fatal("invalidated reload did not return")
-			}
-			assert.Zero(t, reloaded.Load(), "discarded reloads must not report a successful refresh")
-			got, _ := c.Get("k")
-			if replacement == "" {
-				assert.Nil(t, got)
-				assert.Zero(t, c.TotalCount())
-			} else {
-				require.NotNil(t, got)
-				assert.Equal(t, replacement, *got)
-			}
-		})
-	}
-}
-
-func TestPrefetchingCache_ClearIsolatesReloadGenerations(t *testing.T) {
-	tests := []struct {
-		name       string
-		threshold  int
-		afterWrite bool
-	}{
-		{name: "zero threshold/upstream", threshold: 0},
-		{name: "zero threshold/callback", threshold: 0, afterWrite: true},
-		{name: "default threshold/upstream", threshold: 5},
-		{name: "default threshold/callback", threshold: 5, afterWrite: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+func TestPrefetchDiscardsObsoleteRefresh(t *testing.T) {
+	for _, action := range []string{"clear", "replace", "delete", "expire", "clear and replace"} {
+		t.Run(action, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				started, release := make(chan struct{}), make(chan struct{})
-				var once sync.Once
-				unblock := func() { once.Do(func() { close(release) }) }
-				block := func() { close(started); <-release }
-				var reloads, callbacks atomic.Int32
-				c := NewPrefetchingCache[string](t.Context(), Options{CleanupInterval: time.Hour}, PrefetchingOptions[string]{
-					PrefetchExpires: time.Minute, PrefetchThreshold: tt.threshold,
-					ReloadFn: func(context.Context, string) (*string, time.Duration) {
-						value := "new answer"
-						if reloads.Add(1) == 1 {
-							value = "old answer"
-							if !tt.afterWrite {
-								block()
+				release := make(chan struct{})
+				var calls, stored atomic.Int32
+				c := NewPrefetchingCache[string](t.Context(), Options{}, PrefetchingOptions[string]{
+					PrefetchExpires:         time.Hour,
+					OnPrefetchEntryReloaded: func(string) { stored.Add(1) },
+					ReloadFn: func(ctx context.Context, _ string) (*string, time.Duration) {
+						if calls.Add(1) == 1 {
+							select {
+							case <-release:
+							case <-ctx.Done():
+								return nil, 0
 							}
 						}
+						fresh := "refreshed"
 
-						return &value, time.Minute
-					},
-					OnPrefetchEntryReloaded: func(string) {
-						if tt.afterWrite && callbacks.Add(1) == 1 {
-							block()
-						}
+						return &fresh, time.Minute
 					},
 				})
 				defer c.Stop()
-				defer unblock()
-				for range max(tt.threshold, 1) {
-					_, _ = c.Get("hot")
-				}
-				oldDone := make(chan *string, 1)
-				go func() { got, _ := c.Get("hot"); oldDone <- got }()
-				<-started
-				c.Clear()
-				for range max(tt.threshold, 1) {
-					got, _ := c.Get("hot")
-					require.Nil(t, got)
-				}
-				newDone := make(chan *string, 1)
-				go func() { got, _ := c.Get("hot"); newDone <- got }()
+				old, replacement := "old", "new"
+				c.Put("k", &old, time.Minute)
+				_, _ = c.Get("k")
+				time.Sleep(55 * time.Second)
+				_, _ = c.Get("k")
 				synctest.Wait()
-				select {
-				case got := <-newDone:
-					require.NotNil(t, got)
-					assert.Equal(t, "new answer", *got)
-				default:
-					t.Error("a new generation waited for the invalidated reload")
+				require.EqualValues(t, 1, calls.Load())
+				var want *string
+				switch action {
+				case "clear":
+					c.Clear()
+				case "delete":
+					c.Del("k")
+				case "expire":
+					time.Sleep(5 * time.Second)
+				case "replace":
+					c.Put("k", &replacement, 5*time.Second)
+					want = &replacement
+				case "clear and replace":
+					c.Clear()
+					c.Put("k", &replacement, time.Second)
+					_, _ = c.Get("k")
+					time.Sleep(950 * time.Millisecond)
+					_, _ = c.Get("k")
+					synctest.Wait()
+					require.EqualValues(t, 2, calls.Load())
+					replacement = "refreshed"
+					want = &replacement
 				}
-				unblock()
+				close(release)
 				synctest.Wait()
-				assert.Nil(t, <-oldDone, "a completed reload invalidated before delivery must be discarded")
-				assert.EqualValues(t, 2, reloads.Load())
-				got, _ := c.Get("hot")
-				require.NotNil(t, got)
-				assert.Equal(t, "new answer", *got)
+				got, _ := c.Get("k")
+				require.Equal(t, want, got)
+				if action == "clear and replace" {
+					require.EqualValues(t, 1, stored.Load())
+				} else {
+					require.Zero(t, stored.Load())
+				}
 			})
 		})
 	}
@@ -641,61 +487,6 @@ func TestPrefetchingCache_ThresholdKeepsColdKeysCold(t *testing.T) {
 	got, _ := c.Get("k")
 	assert.Nil(t, got)
 	assert.Zero(t, reloads.Load())
-}
-
-func TestPrefetchingCache_ThresholdPassesHotKey(t *testing.T) {
-	var reloads atomic.Int32
-
-	c := NewPrefetchingCache[string](t.Context(), Options{CleanupInterval: time.Millisecond}, PrefetchingOptions[string]{
-		PrefetchExpires:   time.Minute,
-		PrefetchThreshold: 2,
-		ReloadFn: func(_ context.Context, _ string) (*string, time.Duration) {
-			reloads.Add(1)
-			fresh := "reloaded"
-
-			return &fresh, 10 * time.Millisecond
-		},
-	})
-	defer c.Stop()
-
-	val := "initial"
-	c.Put("k", &val, 5*time.Millisecond)
-	_, _ = c.Get("k")
-	_, _ = c.Get("k") // third observed query crosses the threshold
-
-	require.Eventually(t, func() bool {
-		got, _ := c.Get("k")
-
-		return got != nil && *got == "reloaded"
-	}, time.Second, time.Millisecond)
-
-	assert.Positive(t, reloads.Load())
-}
-
-func TestPrefetchingCache_ReloadWithoutValue(t *testing.T) {
-	var reloads atomic.Int32
-
-	c := NewPrefetchingCache[string](t.Context(), Options{CleanupInterval: time.Millisecond}, PrefetchingOptions[string]{
-		PrefetchExpires:   time.Minute,
-		PrefetchThreshold: 0,
-		ReloadFn: func(_ context.Context, _ string) (*string, time.Duration) {
-			reloads.Add(1)
-
-			return nil, 0
-		},
-	})
-	defer c.Stop()
-
-	val := "initial"
-	c.Put("k", &val, 5*time.Millisecond)
-	_, _ = c.Get("k") // make the key eligible
-
-	// The loader ran but produced no value: Get reports a miss without an error.
-	require.Eventually(t, func() bool {
-		got, _ := c.Get("k")
-
-		return got == nil && reloads.Load() > 0
-	}, time.Second, time.Millisecond)
 }
 
 func TestPrefetchingCache_CacheHitCallback(t *testing.T) {
@@ -753,7 +544,7 @@ func TestNewPrefetchingCache_CleanupStopsWithLifecycle(t *testing.T) {
 			c := NewPrefetchingCache[string](ctx, Options{CleanupInterval: time.Millisecond}, PrefetchingOptions[string]{
 				PrefetchExpires: time.Millisecond,
 			})
-			c.trackQuery("k")
+			_, _ = c.Get("k")
 
 			require.Eventually(t, func() bool { return c.counts.Metrics().Evictions == 1 }, time.Second, time.Millisecond)
 			if stopExplicitly {

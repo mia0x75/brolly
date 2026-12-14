@@ -95,7 +95,7 @@ func (r *CachingResolver) reloadCacheEntry(ctx context.Context, cacheKey string)
 
 	response, err := r.next.Resolve(ctx, req)
 	if err != nil {
-		logger.ErrorContext(ctx, "can't prefetch",
+		logger.DebugContext(ctx, "can't prefetch",
 			"domain", util.Obfuscated(domainName), "error", util.Obfuscated(err.Error()))
 
 		return nil, 0
@@ -104,7 +104,7 @@ func (r *CachingResolver) reloadCacheEntry(ctx context.Context, cacheKey string)
 	// only refresh entries the normal put path would cache: upstream-derived,
 	// successful, not truncated and without the CD flag (mirrors putInCache).
 	if !isCacheableResponseType(response.RType) ||
-		response.Res.Rcode != dns.RcodeSuccess || !isResponseCacheable(response.Res) ||
+		util.IsNegativeResponse(response.Res) || !isResponseCacheable(response.Res) ||
 		!responseMatchesRequest(req.Req, response.Res) {
 		return nil, 0
 	}
@@ -143,6 +143,11 @@ func configureCaches(ctx context.Context, c *CachingResolver, cfg *config.Cachin
 	}
 
 	c.resultCache = cache.NewPrefetchingCache[[]byte](ctx, options, cache.PrefetchingOptions[[]byte]{
+		CanRefresh: func(packed []byte) bool {
+			var msg dns.Msg
+
+			return msg.Unpack(packed) == nil && !util.IsNegativeResponse(&msg)
+		},
 		ReloadFn:          c.reloadCacheEntry,
 		PrefetchExpires:   time.Duration(cfg.PrefetchExpires),
 		PrefetchThreshold: cfg.PrefetchThreshold,
