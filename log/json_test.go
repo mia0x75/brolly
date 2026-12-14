@@ -136,7 +136,9 @@ func FuzzJSONString(f *testing.F) {
 			t.Fatal(err)
 		}
 		var got bytes.Buffer
-		writeJSONString(&got, value)
+		if err := writeJSONString(&got, value); err != nil {
+			t.Fatal(err)
+		}
 		if !bytes.Equal(got.Bytes(), want) {
 			t.Fatalf("JSON string = %q, want %q", got.Bytes(), want)
 		}

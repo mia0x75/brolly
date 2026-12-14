@@ -177,15 +177,20 @@ func LogOnError(ctx context.Context, message string, err error) {
 
 // FatalOnError logs the message only if error is not nil and exits the program execution
 func FatalOnError(message string, err error) {
+	FatalOnErrorContext(context.Background(), message, err)
+}
+
+// FatalOnErrorContext logs a fatal error with the caller's context before exiting.
+func FatalOnErrorContext(ctx context.Context, message string, err error) {
 	if err != nil {
 		logger := log.Log()
 
 		// Make sure the error is printed even if the log has been silenced.
 		if log.IsSilenced(logger) {
-			log.ConfigureLogger(logger, log.DefaultConfig())
+			log.SetOutput(logger, os.Stdout)
 		}
 
-		logger.Log(context.TODO(), log.LevelFatal, fmt.Sprint(message, err))
+		logger.Log(ctx, log.LevelFatal, fmt.Sprint(message, err))
 		os.Exit(1)
 	}
 }

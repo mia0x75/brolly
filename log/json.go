@@ -60,7 +60,9 @@ func writeJSONAttrs(buffer *bytes.Buffer, attrs []slog.Attr) error {
 		if i > 0 {
 			buffer.WriteByte(',')
 		}
-		writeJSONString(buffer, attr.Key)
+		if err := writeJSONString(buffer, attr.Key); err != nil {
+			return err
+		}
 		buffer.WriteByte(':')
 		if err := writeJSONValue(buffer, attr.Value); err != nil {
 			return err
@@ -74,7 +76,7 @@ func writeJSONAttrs(buffer *bytes.Buffer, attrs []slog.Attr) error {
 func writeJSONValue(buffer *bytes.Buffer, value slog.Value) error {
 	switch value.Kind() {
 	case slog.KindString:
-		writeJSONString(buffer, value.String())
+		return writeJSONString(buffer, value.String())
 	case slog.KindBool:
 		buffer.Write(strconv.AppendBool(buffer.AvailableBuffer(), value.Bool()))
 	case slog.KindInt64:
@@ -98,18 +100,21 @@ func writeJSONValue(buffer *bytes.Buffer, value slog.Value) error {
 	return nil
 }
 
-func writeJSONString(buffer *bytes.Buffer, value string) {
+func writeJSONString(buffer *bytes.Buffer, value string) error {
 	if !plainJSONString(value) {
-		// Marshaling a string cannot fail. Keep escaping (including HTML,
-		// invalid UTF-8 and Unicode separators) identical to encoding/json.
-		data, _ := json.Marshal(value) //nolint:errchkjson // strings cannot fail to marshal
+		data, err := json.Marshal(value)
+		if err != nil {
+			return err
+		}
 		buffer.Write(data)
 
-		return
+		return nil
 	}
 	buffer.WriteByte('"')
 	buffer.WriteString(value)
 	buffer.WriteByte('"')
+
+	return nil
 }
 
 func plainJSONString(value string) bool {

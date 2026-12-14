@@ -150,9 +150,9 @@ type mutableKey struct {
 }
 
 func cloneMutable(value reflect.Value, seen map[mutableKey]reflect.Value) reflect.Value {
-	//nolint:exhaustive // only collections are copied; other Any values are immutable by contract
-	switch value.Kind() {
-	case reflect.Interface:
+	// Only collections need snapshots. Other Any values are immutable by contract.
+	kind := value.Kind()
+	if kind == reflect.Interface {
 		if value.IsNil() {
 			return value
 		}
@@ -161,42 +161,40 @@ func cloneMutable(value reflect.Value, seen map[mutableKey]reflect.Value) reflec
 		result.Set(cloneMutable(value.Elem(), seen))
 
 		return result
-	case reflect.Array:
+	}
+	if kind == reflect.Array {
 		result := reflect.New(value.Type()).Elem()
 		for i := range value.Len() {
 			result.Index(i).Set(cloneMutable(value.Index(i), seen))
 		}
 
 		return result
-	case reflect.Map, reflect.Slice:
-		if value.IsNil() {
-			return value
-		}
+	}
+	if (kind != reflect.Map && kind != reflect.Slice) || value.IsNil() {
+		return value
+	}
 
-		key := mutableKey{typeOf: value.Type(), pointer: value.Pointer(), length: value.Len()}
-		if result, found := seen[key]; found {
-			return result
-		}
+	key := mutableKey{typeOf: value.Type(), pointer: value.Pointer(), length: value.Len()}
+	if result, found := seen[key]; found {
+		return result
+	}
 
-		if value.Kind() == reflect.Map {
-			result := reflect.MakeMapWithSize(value.Type(), value.Len())
-			seen[key] = result
-			iter := value.MapRange()
-			for iter.Next() {
-				result.SetMapIndex(iter.Key(), cloneMutable(iter.Value(), seen))
-			}
-
-			return result
-		}
-
-		result := reflect.MakeSlice(value.Type(), value.Len(), value.Len())
+	if kind == reflect.Map {
+		result := reflect.MakeMapWithSize(value.Type(), value.Len())
 		seen[key] = result
-		for i := range value.Len() {
-			result.Index(i).Set(cloneMutable(value.Index(i), seen))
+		iter := value.MapRange()
+		for iter.Next() {
+			result.SetMapIndex(iter.Key(), cloneMutable(iter.Value(), seen))
 		}
 
 		return result
-	default:
-		return value
 	}
+
+	result := reflect.MakeSlice(value.Type(), value.Len(), value.Len())
+	seen[key] = result
+	for i := range value.Len() {
+		result.Index(i).Set(cloneMutable(value.Index(i), seen))
+	}
+
+	return result
 }

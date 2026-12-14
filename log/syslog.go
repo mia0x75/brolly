@@ -10,26 +10,26 @@ import (
 	"strings"
 )
 
-// Facilities a DNS server can sensibly claim: the system daemon facility and the
-// eight reserved for local use.
-//
-//nolint:gochecknoglobals
-var syslogFacilities = map[SyslogFacility]syslog.Priority{
-	SyslogFacilityDaemon: syslog.LOG_DAEMON,
-	SyslogFacilityUser:   syslog.LOG_USER,
-	SyslogFacilityLocal0: syslog.LOG_LOCAL0,
-	SyslogFacilityLocal1: syslog.LOG_LOCAL1,
-	SyslogFacilityLocal2: syslog.LOG_LOCAL2,
-	SyslogFacilityLocal3: syslog.LOG_LOCAL3,
-	SyslogFacilityLocal4: syslog.LOG_LOCAL4,
-	SyslogFacilityLocal5: syslog.LOG_LOCAL5,
-	SyslogFacilityLocal6: syslog.LOG_LOCAL6,
-	SyslogFacilityLocal7: syslog.LOG_LOCAL7,
+func syslogPriority(facility SyslogFacility) (syslog.Priority, bool) {
+	priority, ok := map[SyslogFacility]syslog.Priority{
+		SyslogFacilityDaemon: syslog.LOG_DAEMON,
+		SyslogFacilityUser:   syslog.LOG_USER,
+		SyslogFacilityLocal0: syslog.LOG_LOCAL0,
+		SyslogFacilityLocal1: syslog.LOG_LOCAL1,
+		SyslogFacilityLocal2: syslog.LOG_LOCAL2,
+		SyslogFacilityLocal3: syslog.LOG_LOCAL3,
+		SyslogFacilityLocal4: syslog.LOG_LOCAL4,
+		SyslogFacilityLocal5: syslog.LOG_LOCAL5,
+		SyslogFacilityLocal6: syslog.LOG_LOCAL6,
+		SyslogFacilityLocal7: syslog.LOG_LOCAL7,
+	}[facility]
+
+	return priority, ok
 }
 
 // newSyslogWriter connects to syslog, accepting each record's severity directly.
 func newSyslogWriter(cfg SyslogConfig) (syslogTransport, error) {
-	facility, found := syslogFacilities[cfg.Facility]
+	facility, found := syslogPriority(cfg.Facility)
 	if !found {
 		names := SyslogFacilityNames()
 		slices.Sort(names)

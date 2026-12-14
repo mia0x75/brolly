@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/creasty/defaults"
 	"github.com/mattn/go-colorable"
@@ -20,10 +21,7 @@ const prefixField = "prefix"
 // The global logger is stable: every derived logger shares its switching sink.
 //
 //nolint:gochecknoglobals
-var logger *slog.Logger
-
-//nolint:gochecknoinits // Reflection-based defaults need the generated enum maps initialized first.
-func init() { logger = NewLogger(DefaultConfig()) }
+var defaultLogger = sync.OnceValue(func() *slog.Logger { return NewLogger(DefaultConfig()) })
 
 // FormatType format for logging ENUM(
 // text // Human-readable text.
@@ -88,10 +86,10 @@ func NewLogger(cfg *Config) *slog.Logger {
 }
 
 // Log returns the global logger.
-func Log() *slog.Logger { return logger }
+func Log() *slog.Logger { return defaultLogger() }
 
 // PrefixedLog returns the global logger with prefix.
-func PrefixedLog(prefix string) *slog.Logger { return SetPrefix(logger, prefix) }
+func PrefixedLog(prefix string) *slog.Logger { return SetPrefix(Log(), prefix) }
 
 // SetPrefix replaces the logger's resolver prefix without accumulating earlier
 // resolvers' prefixes. Request-scoped fields remain in the logging context.
@@ -141,7 +139,7 @@ func EscapeInput(input string) string {
 }
 
 // Configure applies configuration to the global logger.
-func Configure(cfg *Config) { ConfigureLogger(logger, cfg) }
+func Configure(cfg *Config) { ConfigureLogger(Log(), cfg) }
 
 // ConfigureLogger configures a logger created by NewLogger (or derived from it).
 // A syslog setup failure falls back to stderr and logs the failure there.
@@ -202,7 +200,7 @@ func noColor() bool { return os.Getenv("NO_COLOR") != "" }
 // Silence disables the global output, but keeps the global logger identity.
 // Recorders installed afterwards can still capture enabled events.
 func Silence() {
-	sink := managedSink(logger)
+	sink := managedSink(Log())
 	sink.mu.Lock()
 	sink.cfg = *DefaultConfig()
 	sink.recorders = nil

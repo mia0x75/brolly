@@ -26,7 +26,7 @@ type outputSink struct {
 // Like the standard slog handlers, reuse rendering buffers across writes.
 //
 //nolint:gochecknoglobals
-var outputBuffers = sync.Pool{New: func() any { return new(bytes.Buffer) }}
+var outputBuffers sync.Pool
 
 func (*outputSink) Enabled(context.Context, slog.Level) bool { return true }
 
@@ -35,11 +35,14 @@ func (s *outputSink) Handle(_ context.Context, record slog.Record, indent string
 }
 
 func (s *outputSink) handleAttrs(record slog.Record, attrs []slog.Attr, indent string) error {
-	buffer := outputBuffers.Get().(*bytes.Buffer) //nolint:forcetypeassert // pool only holds buffers
-	buffer.Reset()
+	buffer, ok := outputBuffers.Get().(*bytes.Buffer)
+	if !ok {
+		buffer = new(bytes.Buffer)
+	}
 	defer func() {
 		// Do not keep unusually large messages alive in the pool.
 		if buffer.Cap() <= 64*1024 {
+			buffer.Reset()
 			outputBuffers.Put(buffer)
 		}
 	}()

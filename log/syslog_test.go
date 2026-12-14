@@ -65,7 +65,7 @@ var _ = Describe("Syslog target", func() {
 
 	It("maps every declared facility to a syslog priority", func() {
 		for _, facility := range SyslogFacilityNames() {
-			_, found := syslogFacilities[SyslogFacility(facility)]
+			_, found := syslogPriority(SyslogFacility(facility))
 			Expect(found).Should(BeTrue(), "facility %q must have a syslog priority", facility)
 		}
 	})

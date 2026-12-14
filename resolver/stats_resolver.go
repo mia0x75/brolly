@@ -65,7 +65,7 @@ func NewStatsResolver(ctx context.Context, cfg config.Statistics) *StatsResolver
 
 	// Subscribe before starting the consumer so subscriptions is fully written
 	// before the goroutine that reads it on shutdown begins.
-	r.subscribeEvents() //nolint:contextcheck // subscription failures are process-wide FatalOnError events
+	r.subscribeEvents(ctx)
 
 	go r.consume(ctx)
 
@@ -104,9 +104,9 @@ func (r *StatsResolver) consume(ctx context.Context) {
 
 // subscribeEvents keeps the point-in-time list/cache counts up to date from
 // local cache events.
-func (r *StatsResolver) subscribeEvents() {
+func (r *StatsResolver) subscribeEvents(ctx context.Context) {
 	subscribe := func(topic string, fn any) {
-		util.FatalOnError(fmt.Sprintf("can't subscribe topic '%s'", topic), evt.Bus().Subscribe(topic, fn))
+		util.FatalOnErrorContext(ctx, fmt.Sprintf("can't subscribe topic '%s'", topic), evt.Bus().Subscribe(topic, fn))
 		r.subscriptions = append(r.subscriptions, busSubscription{topic: topic, handler: fn})
 	}
 
