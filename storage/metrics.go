@@ -345,8 +345,10 @@ func putMetricRowsContext(ctx context.Context, tx *sql.Tx, rows []*MetricRow) er
 	refs := newReferences()
 	inputs := make([]MetricInput, 0, len(rows))
 	for _, row := range rows {
-		inputs = append(inputs, MetricInput{Granularity: row.Granularity, Dimension: row.Dimension,
-			Entity: row.Entity, EntityLabel: row.EntityLabel})
+		inputs = append(inputs, MetricInput{
+			Granularity: row.Granularity, Dimension: row.Dimension,
+			Entity: row.Entity, EntityLabel: row.EntityLabel,
+		})
 	}
 	if err := refs.resolveMetrics(ctx, tx, inputs); err != nil {
 		return err
@@ -407,43 +409,20 @@ type metricScanner interface {
 	Scan(dest ...any) error
 }
 
-// scanMetricRow decodes one metrics row. SQLite stores integers as signed
-// 64-bit values; the counters are converted back to uint64.
+// Scan directly into unsigned counters so database/sql rejects negative values.
 func scanMetricRow(scanner metricScanner) (*MetricRow, error) {
-	var (
-		row     MetricRow
-		total   int64
-		blocked int64
-		cached  int64
-		forward int64
-		filter  int64
-		local   int64
-		other   int64
-		dropped int64
-		errs    int64
-		latency int64
-	)
+	var row MetricRow
 
 	err := scanner.Scan(
 		&row.Granularity, &row.Dimension, &row.BucketStart, &row.Entity, &row.EntityLabel,
-		&total, &blocked, &cached, &forward, &filter, &local, &other, &dropped, &errs,
-		&latency, &row.UpdatedAt,
+		&row.Total, &row.Blocked, &row.Cached, &row.Forwarded, &row.Filtered, &row.Local,
+		&row.Other, &row.Dropped, &row.Errors, &row.TotalLatency, &row.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
 	}
 
 	row.ID = metricID(row.Dimension, row.Granularity, row.BucketStart, row.Entity)
-	row.Total = uint64(total)          //nolint:gosec // counters are non-negative
-	row.Blocked = uint64(blocked)      //nolint:gosec // counters are non-negative
-	row.Cached = uint64(cached)        //nolint:gosec // counters are non-negative
-	row.Forwarded = uint64(forward)    //nolint:gosec // counters are non-negative
-	row.Filtered = uint64(filter)      //nolint:gosec // counters are non-negative
-	row.Local = uint64(local)          //nolint:gosec // counters are non-negative
-	row.Other = uint64(other)          //nolint:gosec // counters are non-negative
-	row.Dropped = uint64(dropped)      //nolint:gosec // counters are non-negative
-	row.Errors = uint64(errs)          //nolint:gosec // counters are non-negative
-	row.TotalLatency = uint64(latency) //nolint:gosec // counters are non-negative
 
 	return &row, nil
 }
@@ -698,23 +677,13 @@ func scanEntityMetrics(rows *sql.Rows) ([]EntityMetric, error) {
 	result := make([]EntityMetric, 0)
 
 	for rows.Next() {
-		var (
-			entity  string
-			label   string
-			total   int64
-			blocked int64
-		)
+		var metric EntityMetric
 
-		if err := rows.Scan(&entity, &label, &total, &blocked); err != nil {
+		if err := rows.Scan(&metric.Entity, &metric.Label, &metric.Total, &metric.Blocked); err != nil {
 			return nil, fmt.Errorf("can't aggregate %s metrics: %w", TableMetrics, err)
 		}
 
-		result = append(result, EntityMetric{
-			Entity:  entity,
-			Label:   label,
-			Total:   uint64(total),   //nolint:gosec // counters are non-negative
-			Blocked: uint64(blocked), //nolint:gosec // counters are non-negative
-		})
+		result = append(result, metric)
 	}
 
 	if err := rows.Err(); err != nil {

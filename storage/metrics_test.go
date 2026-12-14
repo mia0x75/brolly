@@ -9,6 +9,30 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestNegativeMetricValues(t *testing.T) {
+	resetStorageState()
+	t.Cleanup(resetStorageState)
+	require.NoError(t, InitDB(filepath.Join(t.TempDir(), "negative.db")))
+	conn, err := getDB()
+	require.NoError(t, err)
+
+	t.Run("series", func(t *testing.T) {
+		row := conn.QueryRowContext(t.Context(), `SELECT 'day', 'client', 1, 'client', '',
+			-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1`)
+		_, err := scanMetricRow(row)
+		require.ErrorContains(t, err, "-1")
+	})
+	t.Run("aggregate", func(t *testing.T) {
+		rows, err := conn.QueryContext(t.Context(), `SELECT 'client', '', 1, -1`)
+		require.NoError(t, err)
+		_, err = scanEntityMetrics(rows)
+		require.ErrorContains(t, err, "-1")
+	})
+	t.Run("watermark", func(t *testing.T) {
+		require.ErrorContains(t, writeWindowStart("7d", -1), "window start")
+	})
+}
+
 func TestEntitySuggestions(t *testing.T) {
 	resetStorageState()
 	t.Cleanup(resetStorageState)
@@ -28,8 +52,10 @@ func TestEntitySuggestions(t *testing.T) {
 		{"10.0.0.6", "MÜNCHEN", 1, 3},
 	} {
 		err := withTxContext(t.Context(), func(tx *sql.Tx) error {
-			return UpsertMetrics(Batch{tx: tx}, []MetricInput{{Granularity: GranularityDay, Dimension: DimensionClient,
-				BucketStart: row.bucket, Entity: row.entity, EntityLabel: row.label, Delta: MetricsDelta{Total: uint64(row.total)}}})
+			return UpsertMetrics(Batch{tx: tx}, []MetricInput{{
+				Granularity: GranularityDay, Dimension: DimensionClient,
+				BucketStart: row.bucket, Entity: row.entity, EntityLabel: row.label, Delta: MetricsDelta{Total: uint64(row.total)},
+			}})
 		})
 		require.NoError(t, err)
 	}

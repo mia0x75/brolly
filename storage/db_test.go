@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -24,6 +25,22 @@ type storageFixture struct {
 	hourBucket   int64
 	dayBucket    int64
 	entryCount   int
+}
+
+func ensureSchema(conn *sql.DB) error {
+	return ensureSchemaContext(context.Background(), conn)
+}
+
+func TestCanceledInitDBDoesNotPublishDatabase(t *testing.T) {
+	resetStorageState()
+	t.Cleanup(resetStorageState)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	path := filepath.Join(t.TempDir(), "canceled.db")
+	require.ErrorIs(t, InitDBContext(ctx, path), context.Canceled)
+	_, err := getDB()
+	require.Error(t, err)
+	require.NoError(t, InitDBContext(t.Context(), path))
 }
 
 func TestInitDBSpecialPaths(t *testing.T) {

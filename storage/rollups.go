@@ -434,12 +434,16 @@ func writeWindowStart(granularity string, start int64) error {
 
 // writeWindowStartTx persists the rollup watermark inside tx.
 func writeWindowStartTx(ctx context.Context, tx *sql.Tx, granularity string, start int64) error {
+	if start < 0 {
+		return fmt.Errorf("negative window start: %d", start)
+	}
+
 	return putMetricRowContext(ctx, tx, &MetricRow{
 		ID:          windowStateID(granularity),
 		Dimension:   dimensionMeta,
 		Granularity: granularityWindowState,
 		Entity:      granularity,
-		Total:       uint64(start), //nolint:gosec // day buckets are positive
+		Total:       uint64(start),
 		UpdatedAt:   updatedAt(),
 	})
 }

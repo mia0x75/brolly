@@ -51,7 +51,7 @@ type AsyncLogWriter struct {
 func NewAsyncLogWriter(ctx context.Context, dbPath string, retention config.QueryLogRetention,
 	flushInterval time.Duration, batchSize int,
 ) (*AsyncLogWriter, error) {
-	if err := storage.InitDB(dbPath); err != nil {
+	if err := storage.InitDBContext(ctx, dbPath); err != nil {
 		return nil, err
 	}
 

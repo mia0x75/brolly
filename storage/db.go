@@ -65,12 +65,21 @@ type database struct {
 // lets the Docker volume and the systemd state directory keep working without
 // naming the file.
 func InitDB(dbPath string) error {
+	return InitDBContext(context.Background(), dbPath)
+}
+
+// InitDBContext opens the database and runs migrations under the caller's deadline.
+func InitDBContext(ctx context.Context, dbPath string) error {
 	if dbPath == "" {
 		return errors.New("SQLite query log requires a target path")
 	}
 
 	initMu.Lock()
 	defer initMu.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	if dbPtr.Load() != nil {
 		return nil
@@ -96,13 +105,13 @@ func InitDB(dbPath string) error {
 	conn.SetMaxIdleConns(writeConnections)
 	conn.SetConnMaxIdleTime(0)
 
-	if err := conn.PingContext(context.Background()); err != nil {
+	if err := conn.PingContext(ctx); err != nil {
 		_ = conn.Close()
 
 		return fmt.Errorf("can't open SQLite database %s: %w", path, err)
 	}
 
-	if err := ensureSchema(conn); err != nil {
+	if err := ensureSchemaContext(ctx, conn); err != nil {
 		_ = conn.Close()
 
 		return err
@@ -288,9 +297,8 @@ func schemaVersion() int {
 	return migrations[len(migrations)-1].version
 }
 
-// ensureSchema creates the tables and validates the schema version.
-func ensureSchema(conn *sql.DB) error {
-	ctx := context.Background()
+// ensureSchemaContext creates the tables and validates the schema version.
+func ensureSchemaContext(ctx context.Context, conn *sql.DB) error {
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("can't begin SQLite schema transaction: %w", err)
