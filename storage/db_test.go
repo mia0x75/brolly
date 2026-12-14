@@ -105,6 +105,28 @@ func TestInitDBConcurrent(t *testing.T) {
 	require.NoError(t, BatchInsertQueryLogs([]*QueryLogEntry{{Domain: "concurrent.test"}}))
 }
 
+func TestInitDBQueryLogFilterIndexes(t *testing.T) {
+	resetStorageState()
+	t.Cleanup(resetStorageState)
+	require.NoError(t, InitDB(filepath.Join(t.TempDir(), "indexes.db")))
+
+	conn, err := getDB()
+	require.NoError(t, err)
+	for name, column := range map[string]string{
+		"idx_query_logs_client_id_id": "client_id",
+		"idx_query_logs_domain_id_id": "domain_id",
+	} {
+		var firstColumn, secondColumn string
+		err := conn.QueryRowContext(t.Context(), fmt.Sprintf(
+			"SELECT (SELECT name FROM pragma_index_info('%s') WHERE seqno=0), (SELECT name FROM pragma_index_info('%s') WHERE seqno=1)",
+			name, name,
+		)).Scan(&firstColumn, &secondColumn)
+		require.NoError(t, err)
+		require.Equal(t, column, firstColumn)
+		require.Equal(t, "id", secondColumn)
+	}
+}
+
 func TestInitDBRejectsDirectorySidecar(t *testing.T) {
 	resetStorageState()
 	t.Cleanup(resetStorageState)

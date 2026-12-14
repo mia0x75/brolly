@@ -99,6 +99,8 @@ var schemaStatements = []string{
 		duration_ms   INTEGER NOT NULL
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_query_logs_timestamp ON query_logs (timestamp)`,
+	`CREATE INDEX IF NOT EXISTS idx_query_logs_client_id_id ON query_logs (client_id, id)`,
+	`CREATE INDEX IF NOT EXISTS idx_query_logs_domain_id_id ON query_logs (domain_id, id)`,
 	`CREATE TABLE IF NOT EXISTS metrics (
 		kind_id          INTEGER NOT NULL,
 		bucket_start     INTEGER NOT NULL,
