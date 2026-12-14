@@ -24,6 +24,8 @@ const maxDownloadBytes int64 = 64 << 20
 
 const maxDownloadRedirects = 10
 
+const defaultDownloadAttempts uint = 3
+
 type downloadSizeError struct{}
 
 func (*downloadSizeError) Error() string {
@@ -87,6 +89,11 @@ func NewDownloader(cfg config.Downloader, transport http.RoundTripper) FileDownl
 }
 
 func newDownloader(cfg config.Downloader, transport http.RoundTripper) *httpDownloader {
+	if cfg.Attempts == 0 {
+		logger().Warn("downloads.attempts is 0; using the default", "attempts", defaultDownloadAttempts)
+		cfg.Attempts = defaultDownloadAttempts
+	}
+
 	return &httpDownloader{
 		cfg: cfg,
 

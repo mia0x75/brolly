@@ -225,6 +225,34 @@ var _ = Describe("Downloader", func() {
 		})
 	})
 
+	When("attempts is zero", func() {
+		BeforeEach(func() {
+			sutConfig.Attempts = 0
+			sutConfig.Cooldown = config.Duration(time.Millisecond)
+		})
+
+		It("uses the default retry limit", func(ctx context.Context) {
+			downloadCtx, cancel := context.WithCancel(ctx)
+			DeferCleanup(cancel)
+
+			var hits atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if hits.Add(1) > 3 {
+					cancel()
+				}
+				w.WriteHeader(http.StatusNotFound)
+			}))
+			DeferCleanup(server.Close)
+
+			reader, err := sut.DownloadFile(downloadCtx, server.URL)
+
+			Expect(hits.Load()).Should(BeNumerically("==", 3))
+			Expect(err).Should(MatchError(ContainSubstring("got status code 404")))
+			Expect(reader).Should(BeNil())
+			Expect(failedDownloadCountEvtChannel).Should(HaveLen(3))
+		})
+	})
+
 	Describe("Download of a file", func() {
 		var server *httptest.Server
 		DescribeTable("enforces download phase deadlines", func(ctx context.Context, headerTimeout, bodyTimeout time.Duration, flush, customTransport bool) {
