@@ -73,6 +73,26 @@ func TestGroupPanicIsolation(t *testing.T) {
 	}
 }
 
+func TestListCacheRejectsMalformedSourceBeforePublication(t *testing.T) {
+	cfg, err := config.WithDefaults[config.SourceLoading]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Strategy = config.InitStrategyFailOnError
+	cfg.RefreshPeriod = -1
+	body := "prefix.example\n" + strings.Repeat("invalid host entry\n", cfg.MaxErrorsPerSource+1) + "suffix.example\n"
+
+	cache, err := NewListCache(t.Context(), ListCacheTypeDenylist, cfg,
+		map[string][]config.BytesSource{"ads": {config.TextBytesSource(body)}}, nil)
+
+	if err == nil {
+		t.Fatal("NewListCache succeeded with a malformed source")
+	}
+	if cache != nil {
+		t.Fatal("NewListCache returned a cache after initialization failed")
+	}
+}
+
 var _ = Describe("ListCache", func() {
 	var (
 		tmpDir                         *TmpFolder
@@ -461,9 +481,9 @@ var _ = Describe("ListCache", func() {
 				}
 			})
 
-			It("should still match already imported strings", func() {
+			It("should not publish entries from a source that failed parsing", func() {
 				group := sut.Match("inlinedomain1.com", []string{"gr1"})
-				Expect(group).Should(HaveKey("gr1"))
+				Expect(group).Should(BeEmpty())
 			})
 		})
 		When("Text file has too many errors", func() {

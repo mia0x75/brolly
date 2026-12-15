@@ -308,7 +308,8 @@ func (b *ListCache) createCacheForGroup(
 		return ctxErr
 	}
 	_, loaded := b.loadedGroups.Load(group)
-	if errors.Is(err, errSourceRead) || (err != nil && (b.prepared || loaded || !hasEntries)) {
+	if errors.Is(err, errSourceRead) || errors.Is(err, errSourceParse) ||
+		(err != nil && (b.prepared || loaded || !hasEntries)) {
 		return fmt.Errorf("failed to load sources for group %s: %w", group, err)
 	}
 
@@ -448,7 +449,7 @@ func (b *ListCache) parseFile(ctx context.Context, opener SourceOpener, resultCh
 			logger().ErrorContext(ctx, fmt.Sprint("parse error: ", err))
 		}
 
-		return fmt.Errorf("failed to parse list source %s: %w", opener, err)
+		return fmt.Errorf("%w: failed to parse list source %s: %w", errSourceParse, opener, err)
 	}
 
 	if parseErrors > 0 && count == 0 {
@@ -461,6 +462,8 @@ func (b *ListCache) parseFile(ctx context.Context, opener SourceOpener, resultCh
 }
 
 var errSourceRead = errors.New("list source read failed")
+
+var errSourceParse = errors.New("list source parse failed")
 
 type sourceReader struct {
 	r   io.Reader
