@@ -35,9 +35,25 @@ func (c Duration) Seconds() float64 {
 	return c.ToDuration().Seconds()
 }
 
-// SecondsU32 returns duration in seconds as uint32
+// SecondsU32 returns duration in seconds clamped to the uint32 range.
 func (c Duration) SecondsU32() uint32 {
-	return uint32(c.Seconds())
+	seconds := c.ToDuration() / time.Second
+	if seconds <= 0 {
+		return 0
+	}
+	if int64(seconds) > int64(math.MaxUint32) {
+		return math.MaxUint32
+	}
+
+	return uint32(uint64(seconds) & math.MaxUint32)
+}
+
+func validateDNSRecordTTL(name string, value Duration) error {
+	if duration := value.ToDuration(); duration < 0 || int64(duration/time.Second) > int64(math.MaxUint32) {
+		return fmt.Errorf("%s must be between 0s and %ds", name, uint32(math.MaxUint32))
+	}
+
+	return nil
 }
 
 // String implements `fmt.Stringer`

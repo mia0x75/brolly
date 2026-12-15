@@ -80,6 +80,49 @@ func TestLoadConfigAcceptsBlockTypes(t *testing.T) {
 	}
 }
 
+func TestLoadConfigValidatesDNSRecordTTLs(t *testing.T) {
+	fields := []struct {
+		name       string
+		section    string
+		allowBelow bool
+	}{
+		{name: "blocking.blockTTL", section: "blocking:\n  blockTTL: %s\n"},
+		{name: "customDNS.customTTL", section: "customDNS:\n  customTTL: %s\n"},
+		{name: "hostsFile.hostsTTL", section: "hostsFile:\n  hostsTTL: %s\n"},
+		{name: "caching.minTime", section: "caching:\n  minTime: %s\n", allowBelow: true},
+		{name: "caching.maxTime", section: "caching:\n  maxTime: %s\n", allowBelow: true},
+	}
+	values := []struct {
+		name  string
+		value string
+		valid bool
+	}{
+		{name: "zero", value: "0s", valid: true},
+		{name: "maximum DNS TTL", value: "4294967295s", valid: true},
+		{name: "overflow", value: "4294967296s"},
+		{name: "negative", value: "-1s"},
+	}
+
+	for _, field := range fields {
+		for _, value := range values {
+			if value.name == "negative" && field.allowBelow {
+				value.valid = true
+			}
+			t.Run(field.name+"/"+value.name, func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), "config.yml")
+				content := "upstreams: {groups: {default: [192.0.2.53]}}\n" + fmt.Sprintf(field.section, value.value)
+				require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+				_, err := LoadConfigWithLogger(slog.New(slog.DiscardHandler), path, true)
+				if value.valid {
+					require.NoError(t, err)
+				} else {
+					require.ErrorContains(t, err, field.name)
+				}
+			})
+		}
+	}
+}
+
 func TestLoadConfigYAMLDocuments(t *testing.T) {
 	for _, tc := range []struct {
 		name, suffix string

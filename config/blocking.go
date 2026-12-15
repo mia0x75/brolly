@@ -128,18 +128,15 @@ func (c *Blocking) logListGroups(logger *slog.Logger, listGroups map[string][]By
 
 // validate checks blocking configuration for validity
 func (c *Blocking) validate() error {
+	if err := validateDNSRecordTTL("blocking.blockTTL", c.BlockTTL); err != nil {
+		return err
+	}
 	if _, err := c.BlockIPs(); err != nil {
 		return err
 	}
 
-	for name, sched := range c.Schedules {
-		if err := sched.validate(); err != nil {
-			return fmt.Errorf("schedule '%s': %w", name, err)
-		}
-
-		// Map values are not addressable, so validate()'s mutations are lost
-		// unless we write the compiled struct back.
-		c.Schedules[name] = sched
+	if err := c.validateSchedules(); err != nil {
+		return err
 	}
 	if !c.IsEnabled() {
 		return nil
@@ -192,6 +189,19 @@ func (c *Blocking) validate() error {
 					listName, schedName, strings.Join(availableSchedules, ", "))
 			}
 		}
+	}
+
+	return nil
+}
+
+func (c *Blocking) validateSchedules() error {
+	for name, schedule := range c.Schedules {
+		if err := schedule.validate(); err != nil {
+			return fmt.Errorf("schedule '%s': %w", name, err)
+		}
+
+		// Map values are not addressable, so store the compiled schedule back.
+		c.Schedules[name] = schedule
 	}
 
 	return nil

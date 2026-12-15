@@ -37,6 +37,24 @@ func (c *Caching) IsEnabled() bool {
 	return c.MaxCachingTime.IsAtLeastZero()
 }
 
+func (c *Caching) validate() error {
+	for _, setting := range []struct {
+		name  string
+		value Duration
+	}{
+		{name: "caching.minTime", value: c.MinCachingTime},
+		{name: "caching.maxTime", value: c.MaxCachingTime},
+	} {
+		if setting.value.IsAboveZero() {
+			if err := validateDNSRecordTTL(setting.name, setting.value); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+
 // LogConfig implements `config.Configurable`.
 func (c *Caching) LogConfig(logger *slog.Logger) {
 	logger.Info(fmt.Sprintf("minTime = %s", c.MinCachingTime))

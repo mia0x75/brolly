@@ -39,6 +39,10 @@ func (c *HostsFile) IsEnabled() bool {
 	return len(c.Sources) != 0
 }
 
+func (c *HostsFile) validate() error {
+	return validateDNSRecordTTL("hostsFile.hostsTTL", c.HostsTTL)
+}
+
 // LogConfig implements `config.Configurable`.
 func (c *HostsFile) LogConfig(logger *slog.Logger) {
 	logger.Info(fmt.Sprintf("TTL: %s", c.HostsTTL))

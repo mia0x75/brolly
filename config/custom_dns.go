@@ -139,6 +139,9 @@ func (c *CustomDNS) LogConfig(logger *slog.Logger) {
 }
 
 func (c *CustomDNS) validate() error {
+	if err := validateDNSRecordTTL("customDNS.customTTL", c.CustomTTL); err != nil {
+		return err
+	}
 	if err := c.Mapping.validate(); err != nil {
 		return fmt.Errorf("customDNS.mapping: %w", err)
 	}

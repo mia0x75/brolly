@@ -80,5 +80,11 @@ var _ = Describe("Duration", func() {
 			Expect(Duration(time.Minute).SecondsU32()).Should(Equal(uint32(60)))
 			Expect(Duration(time.Hour).SecondsU32()).Should(Equal(uint32(3600)))
 		})
+
+		It("should clamp values outside the DNS TTL range", func() {
+			Expect(Duration(-time.Second).SecondsU32()).Should(BeZero())
+			Expect(Duration(4294967295 * time.Second).SecondsU32()).Should(Equal(^uint32(0)))
+			Expect(Duration(4294967296 * time.Second).SecondsU32()).Should(Equal(^uint32(0)))
+		})
 	})
 })
