@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -411,8 +412,32 @@ func (r *httpUpstreamClient) callExternal(
 	if err != nil {
 		return nil, 0, err
 	}
+	if ageHeader := httpResponse.Header.Get("Age"); ageHeader != "" {
+		age, err := strconv.ParseUint(strings.TrimSpace(ageHeader), 10, 64)
+		if err != nil {
+			return nil, 0, fmt.Errorf("invalid HTTP Age header: %w", err)
+		}
+		subtractHTTPAge(response, age)
+	}
 
 	return response, time.Since(start), nil
+}
+
+func subtractHTTPAge(msg *dns.Msg, age uint64) {
+	for _, section := range [][]dns.RR{msg.Answer, msg.Ns, msg.Extra} {
+		for _, rr := range section {
+			if rr.Header().Rrtype == dns.TypeOPT {
+				continue
+			}
+			ttl := rr.Header().Ttl
+			if age >= uint64(ttl) {
+				rr.Header().Ttl = 0
+
+				continue
+			}
+			rr.Header().Ttl -= uint32(age & math.MaxUint32)
+		}
+	}
 }
 
 // DoH and DoQ use a zero wire ID without changing the shared query.

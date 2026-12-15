@@ -36,6 +36,78 @@ import (
 // layer, where nothing ever dials it.
 const dohTestURL = "https://example.com/dns-query"
 
+func TestDoHAgeAppliedToDNSRecordTTLs(t *testing.T) {
+	query := new(dns.Msg).SetQuestion("age.example.", dns.TypeA)
+	reply := new(dns.Msg).SetReply(query)
+	reply.Id = 0
+	reply.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{
+		Name: "age.example.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 30,
+	}, A: net.IPv4(192, 0, 2, 1)}}
+	reply.Ns = []dns.RR{&dns.NS{Hdr: dns.RR_Header{
+		Name: "age.example.", Rrtype: dns.TypeNS, Class: dns.ClassINET, Ttl: 30,
+	}, Ns: "ns.example."}}
+	reply.Extra = []dns.RR{&dns.MX{Hdr: dns.RR_Header{
+		Name: "age.example.", Rrtype: dns.TypeMX, Class: dns.ClassINET, Ttl: 30,
+	}, Mx: "mail.example.", Preference: 10}}
+	reply.SetEdns0(1232, true)
+	opt := reply.IsEdns0()
+	optTTL := opt.Hdr.Ttl
+	packed, err := reply.Pack()
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name string
+		age  string
+		want uint32
+	}{
+		{name: "partially aged", age: "20", want: 10},
+		{name: "expired", age: "30", want: 0},
+		{name: "age exceeds TTL", age: "40", want: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &httpUpstreamClient{client: &http.Client{Transport: roundTripFunc(
+				func(req *http.Request) (*http.Response, error) {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": []string{dnsContentType}, "Age": []string{tc.age}},
+						Body:       io.NopCloser(bytes.NewReader(packed)),
+						Request:    req,
+					}, nil
+				},
+			)}}
+			response, _, err := client.callExternal(t.Context(), query, dohTestURL)
+			require.NoError(t, err)
+			for _, section := range [][]dns.RR{response.Answer, response.Ns, response.Extra[:1]} {
+				require.Equal(t, tc.want, section[0].Header().Ttl)
+			}
+			require.Equal(t, optTTL, response.IsEdns0().Hdr.Ttl)
+		})
+	}
+}
+
+func TestDoHAgeRejectsMalformedHeader(t *testing.T) {
+	query := new(dns.Msg).SetQuestion("age.example.", dns.TypeA)
+	reply := new(dns.Msg).SetReply(query)
+	reply.Id = 0
+	reply.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{
+		Name: "age.example.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 30,
+	}, A: net.IPv4(192, 0, 2, 1)}}
+	packed, err := reply.Pack()
+	require.NoError(t, err)
+	client := &httpUpstreamClient{client: &http.Client{Transport: roundTripFunc(
+		func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{dnsContentType}, "Age": []string{"invalid"}},
+				Body:       io.NopCloser(bytes.NewReader(packed)),
+				Request:    req,
+			}, nil
+		},
+	)}}
+	_, _, err = client.callExternal(t.Context(), query, dohTestURL)
+	require.ErrorContains(t, err, "invalid HTTP Age")
+}
+
 func TestDoHCredentialSuccessDiagnostics(t *testing.T) {
 	const query = "token=MOCK_TOKEN&key=MOCK_KEY"
 	upstream, err := config.ParseUpstream("https://dns.example/dns-query?" + query)
