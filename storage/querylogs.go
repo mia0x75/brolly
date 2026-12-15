@@ -158,7 +158,7 @@ const domainLogSource = `query_logs l INDEXED BY idx_query_logs_domain
 WHERE domain_id IN (SELECT rowid FROM entity_search WHERE entity_search MATCH ` + searchPhrase + `)`
 
 // queryLogsPageQuery builds the keyset page statement without an offset scan.
-// Type-only filters can still scan all rows below the cursor.
+// Type-only filters use composite indexes before applying the page bound.
 func queryLogsPageQuery(cursor string, limit int, filter queryLogFilter) (string, []any, error) {
 	var (
 		builder strings.Builder

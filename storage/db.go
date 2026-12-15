@@ -288,6 +288,7 @@ func schemaMigrations() []schemaMigration {
 		{3, migrateV3},
 		{normalizedSchemaVersion, migrateV4},
 		{5, migrateV5},
+		{6, migrateV6},
 	}
 }
 

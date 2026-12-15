@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestV5Upgrade(t *testing.T) {
+func TestV4ToLatestUpgrade(t *testing.T) {
 	resetStorageState()
 	t.Cleanup(resetStorageState)
 	path := filepath.Join(t.TempDir(), "v4.db")
@@ -34,7 +34,7 @@ func TestV5Upgrade(t *testing.T) {
 		_, err = db.ExecContext(ctx, "DROP INDEX idx_query_logs_timestamp; DROP INDEX idx_metrics_entity")
 		require.NoError(t, err)
 		require.NoError(t, InitDB(path))
-		assertQueryLogsVersionAndIndex(t, db, 5)
+		assertQueryLogsVersionAndIndex(t, db, schemaVersion())
 		var count int
 		require.NoError(t, db.QueryRowContext(ctx,
 			"SELECT count(*) FROM sqlite_schema WHERE name='idx_metrics_entity'").Scan(&count))
@@ -59,7 +59,7 @@ func TestV5FilterPlans(t *testing.T) {
 	for _, f := range []queryLogFilter{{search: "a"}, {client: "b"}, {search: "a", client: "b"}} {
 		q, args, err := queryLogsPageQuery("", 10, f)
 		require.NoError(t, err)
-		plan := metricSeriesPlan(t, db, q, args)
+		plan := metricSeriesPlan(t.Context(), t, db, q, args)
 		require.NotContains(t, plan, "SCAN entities")
 		require.NotContains(t, plan, "SCAN clients")
 		if f.search != "" {

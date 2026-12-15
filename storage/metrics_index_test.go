@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"database/sql"
 	"path/filepath"
 	"strings"
@@ -41,7 +42,7 @@ func TestMetricSeriesEntityIndex(t *testing.T) {
 			require.NoError(t, ensureSchema(conn))
 			for _, entity := range []string{"client-a", ""} {
 				query, args := metricSeriesQuery(DimensionClient, GranularityHour, entity, 100, 200)
-				plan := metricSeriesPlan(t, conn, query, args)
+				plan := metricSeriesPlan(t.Context(), t, conn, query, args)
 				if entity != "" {
 					require.Contains(t, plan, "entity_id=? AND bucket_start>?")
 					require.NotContains(t, plan, "TEMP B-TREE")
@@ -71,9 +72,9 @@ func TestMetricSeriesEntityIndex(t *testing.T) {
 	}
 }
 
-func metricSeriesPlan(t *testing.T, conn *sql.DB, query string, args []any) string {
+func metricSeriesPlan(ctx context.Context, t *testing.T, conn *sql.DB, query string, args []any) string {
 	t.Helper()
-	rows, err := conn.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
+	rows, err := conn.QueryContext(ctx, "EXPLAIN QUERY PLAN "+query, args...)
 	require.NoError(t, err)
 	defer rows.Close()
 	var plan strings.Builder
