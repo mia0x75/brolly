@@ -21,6 +21,7 @@ func NewQueryCommand() *cobra.Command {
 	}
 
 	c.Flags().StringP("type", "t", "A", "query type (A, AAAA, ...)")
+	c.Flags().BoolP("verbose", "v", false, "show matching list rules and their sources")
 
 	configureManagementCommand(c)
 
@@ -60,6 +61,17 @@ func query(cmd *cobra.Command, args []string) error {
 	log.Log().Info(fmt.Sprintf("Query result for '%s' (%s):", req.Query, req.Type))
 	log.Log().Info(fmt.Sprintf("\treason:        %20s", resp.JSON200.Reason))
 	log.Log().Info(fmt.Sprintf("\tresponse type: %20s", resp.JSON200.ResponseType))
+	if upstream := resp.JSON200.Upstream; upstream != nil {
+		log.Log().Info(fmt.Sprintf("\tupstream:      %20s", log.EscapeInput(*upstream)))
+	}
+	verbose, _ := cmd.Flags().GetBool("verbose")
+	if verbose && resp.JSON200.Matches != nil {
+		for _, m := range *resp.JSON200.Matches {
+			log.Log().Info(fmt.Sprintf("\tmatch: %s %s (%s) %s", m.ListType, log.EscapeInput(m.Group),
+				m.RuleType, log.EscapeInput(m.Rule)))
+			log.Log().Info("\tsource: " + log.EscapeInput(m.Source))
+		}
+	}
 	log.Log().Info(fmt.Sprintf("\tresponse:      %20s", resp.JSON200.Response))
 	log.Log().Info(fmt.Sprintf("\treturn code:   %20s", resp.JSON200.ReturnCode))
 

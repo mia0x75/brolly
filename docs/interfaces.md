@@ -191,6 +191,7 @@ To run the CLI, please ensure, that brolly DNS server is running, then execute `
 - `./brolly -c config.yml blocking status --password-stdin` to read one password line from stdin
 - `./brolly query <domain>` execute DNS query (A) (simple replacement for dig, useful for debug purposes)
 - `./brolly query <domain> --type <queryType>` execute DNS query with passed query type (A, AAAA, MX, ...)
+- `./brolly query <domain> --verbose` also shows matched denylist/allowlist rules, rule types, and sources
 - `./brolly lists refresh` reloads the complete `blocking` section and its allow/denylists from the server's original configuration file or directory, without reloading other sections
 - `./brolly stats` shows DNS statistics (requires `statistics.enable: true`)
 - `./brolly validate [--config /path/to/config.yaml]` validates configuration file

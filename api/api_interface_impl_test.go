@@ -113,8 +113,11 @@ var _ = Describe("API implementation tests", func() {
 				Expect(err).Should(Succeed())
 
 				querierMock.On("Query", ctx, "", net.IP(nil), "google.com.", A).Return(&model.Response{
-					Res:    queryResponse,
-					Reason: "reason",
+					Res: queryResponse, Reason: "reason",
+					Diagnostics: &model.ResponseDiagnostics{Upstream: "dns.example", Matches: []model.RuleMatch{{
+						ListType: "denylist", Group: "ads",
+						Rule: "/example/", RuleType: "regex", Source: "inline",
+					}}},
 				}, nil)
 
 				resp, err := sut.Query(ctx, QueryRequestObject{
@@ -130,6 +133,13 @@ var _ = Describe("API implementation tests", func() {
 				Expect(resp200.Response).Should(Equal("A (0.0.0.0)"))
 				Expect(resp200.ResponseType).Should(Equal("RESOLVED"))
 				Expect(resp200.ReturnCode).Should(Equal("NOERROR"))
+				Expect(resp200.Upstream).ShouldNot(BeNil())
+				Expect(*resp200.Upstream).Should(Equal("dns.example"))
+				Expect(resp200.Matches).ShouldNot(BeNil())
+				Expect(*resp200.Matches).Should(Equal([]ApiRuleMatch{{
+					ListType: "denylist", Group: "ads",
+					Rule: "/example/", RuleType: "regex", Source: "inline",
+				}}))
 			})
 
 			When("log privacy is enabled", func() {

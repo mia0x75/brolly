@@ -28,7 +28,7 @@ func TestCachingResolverDefaultCapacity(t *testing.T) {
 			require.NoError(t, yaml.UnmarshalStrict([]byte(tc.yaml), &cfg))
 			resolver, err := NewCachingResolver(t.Context(), cfg, config.DNSSEC{})
 			require.NoError(t, err)
-			data := []byte("answer")
+			data := cachedAnswer{wire: []byte("answer")}
 			for i := range defaultCapacity + 1 {
 				resolver.resultCache.Put(strconv.Itoa(i), &data, 68*365*24*time.Hour)
 			}

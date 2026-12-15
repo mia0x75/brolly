@@ -165,8 +165,11 @@ func (r *ConditionalUpstreamResolver) internalResolve(ctx context.Context, reso 
 	response, err := reso.Resolve(ctx, req)
 
 	if err == nil {
+		upstream := responseUpstream(response)
 		response.Reason = "CONDITIONAL"
 		response.RType = model.ResponseTypeCONDITIONAL
+		response.SetUpstream(upstream)
+		markUpstreamZeroIP(response)
 
 		if len(response.Res.Question) > 0 {
 			response.Res.Question[0].Name = req.Req.Question[0].Name

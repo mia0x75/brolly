@@ -50,7 +50,7 @@ func TestCachingResolverDoesNotInsertZeroNegativeTTL(t *testing.T) {
 		t.Run(zero, func(t *testing.T) {
 			g := NewWithT(t)
 			cfg := config.Caching{CacheTimeNegative: config.Duration(30 * time.Minute)}
-			resolver := &CachingResolver{configurable: withConfig(&cfg), typed: withType("caching"), resultCache: cache.NewCache[[]byte](cache.Options{})}
+			resolver := &CachingResolver{configurable: withConfig(&cfg), typed: withType("caching"), resultCache: cache.NewCache[cachedAnswer](cache.Options{})}
 			calls := 0
 			upstream := &mockResolver{ResolveFn: func(_ context.Context, req *Request) (*Response, error) {
 				calls++
@@ -75,8 +75,8 @@ func TestCachingResolverDoesNotInsertZeroNegativeTTL(t *testing.T) {
 			}
 			g.Expect(calls).To(Equal(2))
 			g.Expect(resolver.EntryCount()).To(BeZero())
-			storage := NewMockExpiringCache[[]byte](t)
-			storage.On("GetContext", mock.Anything, mock.Anything).Return((*[]byte)(nil), time.Duration(0)).Once()
+			storage := NewMockExpiringCache[cachedAnswer](t)
+			storage.On("GetContext", mock.Anything, mock.Anything).Return((*cachedAnswer)(nil), time.Duration(0)).Once()
 			storage.On("Put", mock.Anything, mock.Anything, mock.Anything).Maybe()
 			resolver.resultCache = storage
 			_, err := chain.Resolve(t.Context(), newRequest("host.example.", A))
@@ -101,7 +101,7 @@ func TestCachingResolverNegativeMaxTime(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				g := NewWithT(t)
 				cfg := config.Caching{MaxCachingTime: config.Duration(time.Second), CacheTimeNegative: config.Duration(time.Hour)}
-				resolver := &CachingResolver{configurable: withConfig(&cfg), typed: withType("caching"), resultCache: cache.NewCache[[]byte](cache.Options{})}
+				resolver := &CachingResolver{configurable: withConfig(&cfg), typed: withType("caching"), resultCache: cache.NewCache[cachedAnswer](cache.Options{})}
 				calls := 0
 				upstream := &mockResolver{ResolveFn: func(_ context.Context, req *Request) (*Response, error) {
 					calls++
@@ -159,7 +159,7 @@ func TestCachingResolverNegativeTTLBounds(t *testing.T) {
 				g := NewWithT(t)
 				cfg := config.Caching{CacheTimeNegative: config.Duration(30 * time.Minute), MinCachingTime: config.Duration(time.Hour)}
 				cfg.MaxCachingTime = config.Duration(tc.maxTime)
-				resolver := &CachingResolver{configurable: withConfig(&cfg), typed: withType("caching"), resultCache: cache.NewCache[[]byte](cache.Options{})}
+				resolver := &CachingResolver{configurable: withConfig(&cfg), typed: withType("caching"), resultCache: cache.NewCache[cachedAnswer](cache.Options{})}
 				calls := 0
 				upstream := NewMockChainedResolver(t)
 				upstream.EXPECT().GetNext().Return(nil)
@@ -263,7 +263,7 @@ func TestCachingResolverEvictsExpiredAnswers(t *testing.T) {
 	answer := func() weak.Pointer[byte] {
 		value := make([]byte, 64*1024)
 		pointer := weak.Make(&value[0])
-		resolver.resultCache.Put("expired", &value, time.Millisecond)
+		resolver.resultCache.Put("expired", &cachedAnswer{wire: value}, time.Millisecond)
 
 		return pointer
 	}()
@@ -342,7 +342,7 @@ var _ = Describe("CachingResolver", func() {
 		mockAnswer *dns.Msg
 		ctx        context.Context
 		cancelFn   context.CancelFunc
-		cacheMock  *MockExpiringCache[[]byte]
+		cacheMock  *MockExpiringCache[cachedAnswer]
 	)
 
 	Describe("Type", func() {
@@ -365,7 +365,7 @@ var _ = Describe("CachingResolver", func() {
 
 		sut, _ = NewCachingResolver(ctx, sutConfig, config.DNSSEC{})
 		m = &mockResolver{}
-		cacheMock = NewMockExpiringCache[[]byte](GinkgoT())
+		cacheMock = NewMockExpiringCache[cachedAnswer](GinkgoT())
 		m.On("Resolve", mock.Anything).Return(&Response{Res: mockAnswer}, nil)
 		sut.Next(m)
 	})
@@ -424,7 +424,7 @@ var _ = Describe("CachingResolver", func() {
 				Expect(ttl).To(Equal(10 * time.Second))
 				Expect(packed).NotTo(BeNil())
 				var refreshed dns.Msg
-				Expect(refreshed.Unpack(*packed)).To(Succeed())
+				Expect(refreshed.Unpack(packed.wire)).To(Succeed())
 				Expect(refreshed.Answer[0].Header().Ttl).To(Equal(uint32(12)))
 				Expect(refreshed.Ns[0].Header().Ttl).To(Equal(uint32(10)))
 				Expect(sig.Hdr.Ttl).To(Equal(uint32(90)))
@@ -434,10 +434,10 @@ var _ = Describe("CachingResolver", func() {
 				mockAnswer.Rcode = rcode
 				mockAnswer.Answer = nil
 				sut.resultCache = cacheMock
-				cacheMock.On("GetContext", mock.Anything, mock.Anything).Return((*[]byte)(nil), time.Duration(0)).Once()
-				var packed *[]byte
+				cacheMock.On("GetContext", mock.Anything, mock.Anything).Return((*cachedAnswer)(nil), time.Duration(0)).Once()
+				var packed *cachedAnswer
 				cacheMock.On("Put", mock.Anything, mock.Anything, 10*time.Second).Run(func(args mock.Arguments) {
-					packed = args.Get(1).(*[]byte)
+					packed = args.Get(1).(*cachedAnswer)
 				}).Once()
 				Expect(sut.Resolve(ctx, newRequest("example.com.", A))).To(HaveResponseType(ResponseTypeRESOLVED))
 				cacheMock.On("GetContext", mock.Anything, mock.Anything).Return(packed, 4*time.Second).Once()
@@ -452,7 +452,7 @@ var _ = Describe("CachingResolver", func() {
 			It("does not store or prefetch an entry with an expired proof", func() {
 				sig.Expiration = 1
 				sut.resultCache = cacheMock
-				cacheMock.On("GetContext", mock.Anything, mock.Anything).Return((*[]byte)(nil), time.Duration(0)).Once()
+				cacheMock.On("GetContext", mock.Anything, mock.Anything).Return((*cachedAnswer)(nil), time.Duration(0)).Once()
 				Expect(sut.Resolve(ctx, newRequest("example.com.", A))).To(HaveResponseType(ResponseTypeRESOLVED))
 				packed, ttl := sut.reloadCacheEntry(ctx, util.GenerateCacheKey(A, "example.com"))
 				Expect(packed).To(BeNil())
@@ -464,7 +464,7 @@ var _ = Describe("CachingResolver", func() {
 				mockAnswer.Answer = nil
 				sig.Hdr.Ttl, sig.OrigTtl = 3600, 3600
 				sut.resultCache = cacheMock
-				cacheMock.On("GetContext", mock.Anything, mock.Anything).Return((*[]byte)(nil), time.Duration(0)).Once()
+				cacheMock.On("GetContext", mock.Anything, mock.Anything).Return((*cachedAnswer)(nil), time.Duration(0)).Once()
 				cacheMock.On("Put", mock.Anything, mock.Anything, time.Minute).Once()
 				Expect(sut.Resolve(ctx, newRequest("example.com.", A))).To(HaveResponseType(ResponseTypeRESOLVED))
 			}, Entry("NXDOMAIN", dns.RcodeNameError), Entry("NODATA", dns.RcodeSuccess))
@@ -483,7 +483,7 @@ var _ = Describe("CachingResolver", func() {
 			})
 			JustBeforeEach(func() {
 				sut.resultCache = cacheMock
-				cacheMock.On("GetContext", mock.Anything, mock.Anything).Return((*[]byte)(nil), time.Duration(0)).Once()
+				cacheMock.On("GetContext", mock.Anything, mock.Anything).Return((*cachedAnswer)(nil), time.Duration(0)).Once()
 			})
 
 			It("stores the entry no longer than the maximum caching time", func() {
@@ -846,7 +846,7 @@ var _ = Describe("CachingResolver", func() {
 						Expect(err).Should(Succeed())
 						sut.resultCache = cacheMock
 						for _, remaining := range []time.Duration{0, -time.Second} {
-							cacheMock.On("GetContext", mock.Anything, mock.Anything).Return(&packed, remaining).Once()
+							cacheMock.On("GetContext", mock.Anything, mock.Anything).Return(&cachedAnswer{wire: packed}, remaining).Once()
 							cacheMock.On("Put", mock.Anything, mock.Anything, time.Second).Once()
 							Expect(sut.Resolve(ctx, newRequest("example.com.", A))).
 								Should(HaveResponseType(ResponseTypeRESOLVED))
@@ -1377,7 +1377,7 @@ var _ = Describe("CachingResolver", func() {
 			request = newRequest(domain, A)
 			sut, _ = NewCachingResolver(ctx, sutConfig, config.DNSSEC{})
 			m.ResponseFn = func(*dns.Msg) *dns.Msg { return mockAnswer }
-			cacheMock.On("GetContext", mock.Anything, mock.Anything).Maybe().Return((*[]byte)(nil), 10*time.Second)
+			cacheMock.On("GetContext", mock.Anything, mock.Anything).Maybe().Return((*cachedAnswer)(nil), 10*time.Second)
 			cacheMock.On("Put", mock.Anything, mock.Anything, mock.Anything).Maybe().Return()
 			sut.Next(m)
 			sut.resultCache = cacheMock

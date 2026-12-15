@@ -793,6 +793,8 @@ var _ = Describe("UpstreamResolver", Label("upstreamResolver"), func() {
 		})
 		When("Configured DoH resolver returns wrong content type", func() {
 			BeforeEach(func() {
+				// A cold TLS handshake under -race can exceed the suite's 50 ms timeout.
+				sutConfig.Timeout = config.Duration(time.Second)
 				modifyHTTPRespFn = func(w http.ResponseWriter) {
 					w.Header().Set("Content-Type", "text")
 				}

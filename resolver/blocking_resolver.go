@@ -511,19 +511,12 @@ func (r *BlockingResolver) LogConfig(logger *slog.Logger) {
 func (r *BlockingResolver) handleDenylist(ctx context.Context, groupsToCheck []string, allowlistOnly bool,
 	request *model.Request, logger *slog.Logger,
 ) (bool, *model.Response, error) {
-	if logger.Enabled(ctx, slog.LevelDebug) {
-		logger.LogAttrs(
-			ctx,
-			slog.LevelDebug,
-			"checking groups for request",
-			slog.Any("groupsToCheck", strings.Join(groupsToCheck, "; ")),
-		)
-	}
+	logCheckingGroups(ctx, logger, groupsToCheck)
 
 	for _, question := range request.Req.Question {
 		domain := util.ExtractDomain(question)
 
-		if matches := r.matches(groupsToCheck, r.allowlistMatcher, domain); len(matches) > 0 {
+		if matches, details := matchRules(request, r.allowlistMatcher, domain, groupsToCheck); len(matches) > 0 {
 			if logger.Enabled(ctx, slog.LevelDebug) {
 				logger.LogAttrs(
 					ctx,
@@ -537,6 +530,10 @@ func (r *BlockingResolver) handleDenylist(ctx context.Context, groupsToCheck []s
 			resp, err := r.next.Resolve(ctx, request)
 			if err != nil {
 				err = fmt.Errorf("failed to resolve allowlisted domain %s: %w", domain, err)
+			}
+			markUpstreamZeroIP(resp)
+			if resp != nil {
+				resp.AddRuleMatches(details)
 			}
 
 			return true, resp, err
@@ -553,15 +550,18 @@ func (r *BlockingResolver) handleDenylist(ctx context.Context, groupsToCheck []s
 			), nil
 		}
 
-		if matches := r.matches(groupsToCheck, r.denylistMatcher, domain); len(matches) > 0 {
-			return true, r.handleBlocked(
+		if matches, details := matchRules(request, r.denylistMatcher, domain, groupsToCheck); len(matches) > 0 {
+			response := r.handleBlocked(
 				ctx,
 				logger,
 				request,
 				question,
 				formatBlockReason(matches, ""), formatBlockReasonLabel(matches, ""),
 				slog.Any(logFieldDomain, util.Obfuscated(domain)),
-			), nil
+			)
+			response.AddRuleMatches(details)
+
+			return true, response, nil
 		}
 	}
 
@@ -589,18 +589,32 @@ func (r *BlockingResolver) Resolve(ctx context.Context, request *model.Request) 
 
 	respFromNext, err := r.next.Resolve(ctx, request)
 
-	if err != nil || len(groupsToCheck) == 0 || respFromNext.Res == nil {
+	if err != nil || respFromNext == nil {
 		return respFromNext, err
 	}
+	upstreamZeroIP := markUpstreamZeroIP(respFromNext)
 
-	for _, section := range [][]dns.RR{respFromNext.Res.Answer, respFromNext.Res.Ns, respFromNext.Res.Extra} {
+	return r.checkResponse(ctx, logger, request, respFromNext, groupsToCheck, upstreamZeroIP), nil
+}
+
+func (r *BlockingResolver) checkResponse(ctx context.Context, logger *slog.Logger, request *model.Request,
+	response *model.Response, groups []string, upstreamZeroIP bool,
+) *model.Response {
+	if response.Res == nil || len(groups) == 0 {
+		return response
+	}
+	for _, section := range [][]dns.RR{response.Res.Answer, response.Res.Ns, response.Res.Extra} {
 		for _, rr := range section {
+			if upstreamZeroIP && isUnspecifiedIPAnswer(rr) {
+				continue
+			}
 			for entryToCheck, tName := range extractEntriesToCheckFromResponse(rr) {
 				if entryToCheck == "" {
 					continue
 				}
 
-				if matches := r.matches(groupsToCheck, r.allowlistMatcher, entryToCheck); len(matches) > 0 {
+				if matches, details := matchRules(request, r.allowlistMatcher, entryToCheck, groups); len(matches) > 0 {
+					response.AddRuleMatches(details)
 					if logger.Enabled(ctx, slog.LevelDebug) {
 						logger.LogAttrs(
 							ctx,
@@ -613,16 +627,19 @@ func (r *BlockingResolver) Resolve(ctx context.Context, request *model.Request) 
 
 					continue
 				}
-				if matches := r.matches(groupsToCheck, r.denylistMatcher, entryToCheck); len(matches) > 0 {
-					return r.handleBlocked(ctx, logger, request, request.Req.Question[0],
+				if matches, details := matchRules(request, r.denylistMatcher, entryToCheck, groups); len(matches) > 0 {
+					response := r.handleBlocked(ctx, logger, request, request.Req.Question[0],
 						formatBlockReason(matches, tName), formatBlockReasonLabel(matches, tName),
-						slog.Any("response_entry", util.Obfuscated(entryToCheck))), nil
+						slog.Any("response_entry", util.Obfuscated(entryToCheck)))
+					response.AddRuleMatches(details)
+
+					return response
 				}
 			}
 		}
 	}
 
-	return respFromNext, err
+	return response
 }
 
 func extractEntriesToCheckFromResponse(rr dns.RR) iter.Seq2[string, string] {
@@ -771,10 +788,20 @@ func (r *BlockingResolver) collectGroupsForClient(ctx context.Context, request *
 	return groups
 }
 
-func (r *BlockingResolver) matches(groupsToCheck []string, m lists.Matcher,
-	domain string,
-) map[string]string {
-	return m.Match(domain, groupsToCheck)
+func matchRules(request *model.Request, matcher *lists.ListCache, value string, groups []string,
+) (map[string]string, []model.RuleMatch) {
+	if request.Diagnostics {
+		return matcher.Explain(value, groups)
+	}
+
+	return matcher.Match(value, groups), nil
+}
+
+func logCheckingGroups(ctx context.Context, logger *slog.Logger, groups []string) {
+	if logger.Enabled(ctx, slog.LevelDebug) {
+		logger.LogAttrs(ctx, slog.LevelDebug, "checking groups for request",
+			slog.Any("groupsToCheck", strings.Join(groups, "; ")))
+	}
 }
 
 // formatBlockReason renders a block reason of the form

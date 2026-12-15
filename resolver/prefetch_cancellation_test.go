@@ -48,7 +48,7 @@ func TestCachingResolverCancelledExpiredMissReturnsContextError(t *testing.T) {
 	require.NoError(t, err)
 	packed, err := first.Res.Pack()
 	require.NoError(t, err)
-	r.resultCache.Put(util.GenerateCacheKey(dns.Type(dns.TypeA), "cancel.example"), &packed, time.Nanosecond)
+	r.resultCache.Put(util.GenerateCacheKey(dns.Type(dns.TypeA), "cancel.example"), &cachedAnswer{wire: packed}, time.Nanosecond)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)

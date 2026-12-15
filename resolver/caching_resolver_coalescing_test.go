@@ -57,7 +57,12 @@ func TestCachingResolverCoalescesColdMisses(t *testing.T) {
 			calls.Add(1)
 			<-release
 
-			return cacheMissAnswer(req), nil
+			response := cacheMissAnswer(req)
+			response.Diagnostics = &model.ResponseDiagnostics{Upstream: "dns.example", Matches: []model.RuleMatch{
+				{ListType: "allowlist", Group: "ads", Rule: "cold.example", RuleType: "exact", Source: "inline"},
+			}}
+
+			return response, nil
 		}})
 		responses := make([]*model.Response, clients)
 		errs := make([]error, clients)
@@ -89,9 +94,14 @@ func TestCachingResolverCoalescesColdMisses(t *testing.T) {
 		}
 		responses[0].Res.Answer[0].Header().Ttl = 0
 		responses[0].Reason = "changed"
+		responses[0].Diagnostics.Upstream = "changed"
+		responses[0].Diagnostics.Matches[0].Rule = "changed"
 		for _, response := range responses[1:] {
 			if response.Res.Answer[0].Header().Ttl != 60 || response.Reason != "upstream" {
 				t.Fatal("waiters share a mutable response")
+			}
+			if response.Diagnostics.Upstream != "dns.example" || response.Diagnostics.Matches[0].Rule != "cold.example" {
+				t.Fatal("waiters share mutable diagnostics")
 			}
 		}
 	})
@@ -121,6 +131,7 @@ func TestCachingResolverCoalescingScope(t *testing.T) {
 		{name: "class", change: func(r *model.Request) { r.Req.Question[0].Qclass = dns.ClassCHAOS }},
 		{name: "RD", change: func(r *model.Request) { r.Req.RecursionDesired = false }},
 		{name: "DNSSEC retry", change: func(r *model.Request) { r.AskedAgain = true }},
+		{name: "management diagnostics", change: func(r *model.Request) { r.Diagnostics = true }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

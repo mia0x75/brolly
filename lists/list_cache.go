@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"slices"
 	"sync"
 
 	"github.com/mia0x75/brolly/cache/stringcache"
@@ -53,6 +54,8 @@ type ListCache struct {
 	// returns as soon as its context ends.
 	refreshSem   chan struct{}
 	loadedGroups sync.Map
+	ruleOrigins  sync.Map
+	publication  sync.RWMutex
 	prepared     bool
 	onChange     func(ListCacheType, string, int)
 	workers      sync.WaitGroup
@@ -286,8 +289,9 @@ func (b *ListCache) createCacheForGroup(
 	ctx context.Context, loader *SourceLoader, group string, sources []config.BytesSource,
 ) error {
 	groupFactory := b.groupedCache.Refresh(group)
+	origins := b.newOrigins(group, sources)
 	var hasEntries bool
-	read := func(i int, source config.BytesSource, entries chan<- string) error {
+	read := func(i int, source config.BytesSource, entries chan<- listEntry) error {
 		locInfo := fmt.Sprintf("item #%d of group %s", i, group)
 
 		opener, err := NewSourceOpener(locInfo, source, b.downloader)
@@ -295,13 +299,17 @@ func (b *ListCache) createCacheForGroup(
 			return fmt.Errorf("failed to create source opener for %s: %w", locInfo, err)
 		}
 
-		return b.parseFile(ctx, opener, entries)
+		return b.parseFile(ctx, opener, i, entries)
 	}
-	err := LoadSources(ctx, sources, loader, read, func(host string) {
-		if groupFactory.AddEntry(host) {
+	err := LoadSources(ctx, sources, loader, read, func(entry listEntry) {
+		if groupFactory.AddEntry(entry.host) {
+			if len(origins) > 1 {
+				o := &origins[entry.source]
+				o.hashes = append(o.hashes, o.hash(entry.host))
+			}
 			hasEntries = true
 		} else {
-			logger().LogAttrs(ctx, slog.LevelWarn, "no list cache was able to use host", slog.Any("host", host))
+			logger().LogAttrs(ctx, slog.LevelWarn, "no list cache was able to use host", slog.Any("host", entry.host))
 		}
 	})
 	if ctxErr := ctx.Err(); ctxErr != nil {
@@ -313,7 +321,13 @@ func (b *ListCache) createCacheForGroup(
 		return fmt.Errorf("failed to load sources for group %s: %w", group, err)
 	}
 
+	for _, origin := range origins {
+		slices.Sort(origin.hashes)
+	}
+	b.publication.Lock()
+	defer b.publication.Unlock()
 	groupFactory.Finish()
+	b.ruleOrigins.Store(group, origins)
 	b.loadedGroups.Store(group, struct{}{})
 
 	return nil
@@ -393,7 +407,7 @@ func (b *ListCache) localSeedSources(dir string) map[string][]config.BytesSource
 }
 
 // downloads file (or reads local file) and writes each line in the file to the result channel
-func (b *ListCache) parseFile(ctx context.Context, opener SourceOpener, resultCh chan<- string) error {
+func (b *ListCache) parseFile(ctx context.Context, opener SourceOpener, index int, resultCh chan<- listEntry) error {
 	count := 0
 
 	logger := func() *slog.Logger {
@@ -433,7 +447,7 @@ func (b *ListCache) parseFile(ctx context.Context, opener SourceOpener, resultCh
 			}
 
 			select {
-			case resultCh <- host:
+			case resultCh <- listEntry{host: host, source: index}:
 				return nil
 			case <-ctx.Done():
 				return ctx.Err()

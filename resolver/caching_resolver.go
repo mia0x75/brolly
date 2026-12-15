@@ -29,6 +29,12 @@ const (
 	cachedReason = "CACHED"
 )
 
+// Keep provenance with the wire data so eviction and prefetch replace both together.
+type cachedAnswer struct {
+	wire     []byte
+	upstream string
+}
+
 // CachingResolver caches answers from dns queries with their TTL time,
 // to avoid external resolver calls for recurrent queries
 type CachingResolver struct {
@@ -41,7 +47,7 @@ type CachingResolver struct {
 	// dnssec.validate — unsigned caches shouldn't grow with RRSIGs.
 	prefetchDO bool
 
-	resultCache cache.ExpiringCache[[]byte]
+	resultCache cache.ExpiringCache[cachedAnswer]
 
 	compiledExclusions []*regexp.Regexp
 	missesMu           sync.RWMutex
@@ -71,7 +77,7 @@ func newCachingResolver(ctx context.Context,
 }
 
 // reloadCacheEntry reloads a prefetched entry by re-resolving it upstream.
-func (r *CachingResolver) reloadCacheEntry(ctx context.Context, cacheKey string) (*[]byte, time.Duration) {
+func (r *CachingResolver) reloadCacheEntry(ctx context.Context, cacheKey string) (*cachedAnswer, time.Duration) {
 	qType, domainName := util.ExtractCacheKey(cacheKey)
 	ctx, logger := r.log(ctx)
 
@@ -122,7 +128,7 @@ func (r *CachingResolver) reloadCacheEntry(ctx context.Context, cacheKey string)
 		return nil, 0
 	}
 
-	return &packed, ttl
+	return &cachedAnswer{wire: packed, upstream: responseUpstream(response)}, ttl
 }
 
 func configureCaches(ctx context.Context, c *CachingResolver, cfg *config.Caching) {
@@ -135,18 +141,18 @@ func configureCaches(ctx context.Context, c *CachingResolver, cfg *config.Cachin
 	}
 
 	if !cfg.Prefetching {
-		resultCache := cache.NewCache[[]byte](options)
+		resultCache := cache.NewCache[cachedAnswer](options)
 		resultCache.Start(ctx)
 		c.resultCache = resultCache
 
 		return
 	}
 
-	c.resultCache = cache.NewPrefetchingCache[[]byte](ctx, options, cache.PrefetchingOptions[[]byte]{
-		CanRefresh: func(packed []byte) bool {
+	c.resultCache = cache.NewPrefetchingCache[cachedAnswer](ctx, options, cache.PrefetchingOptions[cachedAnswer]{
+		CanRefresh: func(packed cachedAnswer) bool {
 			var msg dns.Msg
 
-			return msg.Unpack(packed) == nil && !util.IsNegativeResponse(&msg)
+			return msg.Unpack(packed.wire) == nil && !util.IsNegativeResponse(&msg)
 		},
 		ReloadFn:          c.reloadCacheEntry,
 		PrefetchExpires:   time.Duration(cfg.PrefetchExpires),
@@ -186,7 +192,7 @@ func (r *CachingResolver) LogConfig(logger *slog.Logger) {
 
 // Resolve checks if the current query should use the cache and if the result is already in
 // the cache and returns it or delegates to the next resolver
-func (r *CachingResolver) Resolve(ctx context.Context, request *model.Request) (response *model.Response, err error) {
+func (r *CachingResolver) Resolve(ctx context.Context, request *model.Request) (*model.Response, error) {
 	ctx, logger := r.log(ctx)
 
 	if len(request.Req.Question) != 1 {
@@ -199,45 +205,52 @@ func (r *CachingResolver) Resolve(ctx context.Context, request *model.Request) (
 		return r.next.Resolve(ctx, request)
 	}
 
-	for _, question := range request.Req.Question {
-		domain := util.ExtractDomain(question)
-		cacheKey := util.GenerateCacheKey(dns.Type(question.Qtype), domain)
+	question := request.Req.Question[0]
+	domain := util.ExtractDomain(question)
+	cacheKey := util.GenerateCacheKey(dns.Type(question.Qtype), domain)
 
-		var val *dns.Msg
-		var ttl time.Duration
-		// The held response failed validation; a fresh upstream reply must replace it.
-		if !request.AskedAgain {
-			val, ttl = r.getFromCache(ctx, logger, cacheKey, domain)
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
+	var val *dns.Msg
+	var upstream string
+	var ttl time.Duration
+	// The held response failed validation; a fresh upstream reply must replace it.
+	if !request.AskedAgain {
+		val, ttl, upstream = r.getFromCache(ctx, logger, cacheKey, domain)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
-		if val != nil {
-			if logger.Enabled(ctx, slog.LevelDebug) {
-				logger.LogAttrs(
-					ctx,
-					slog.LevelDebug,
-					"domain is cached",
-					slog.Any(logFieldDomain, util.Obfuscated(domain)),
-				)
-			}
-
-			val.SetRcode(request.Req, val.Rcode)
-
-			r.setTTLInCachedResponse(val, ttl)
-
-			if val.Rcode == dns.RcodeSuccess {
-				return &model.Response{Res: val, RType: model.ResponseTypeCACHED, Reason: cachedReason}, nil
-			}
-
-			return &model.Response{Res: val, RType: model.ResponseTypeCACHED, Reason: "CACHED NEGATIVE"}, nil
+	if val != nil {
+		if logger.Enabled(ctx, slog.LevelDebug) {
+			logger.LogAttrs(
+				ctx,
+				slog.LevelDebug,
+				"domain is cached",
+				slog.Any(logFieldDomain, util.Obfuscated(domain)),
+			)
 		}
 
-		response, err = r.resolveCacheMiss(ctx, logger, request, cacheKey, domain)
-		if err != nil {
-			return nil, err
+		val.SetRcode(request.Req, val.Rcode)
+
+		r.setTTLInCachedResponse(val, ttl)
+
+		reason := cachedReason
+		if val.Rcode != dns.RcodeSuccess {
+			reason = "CACHED NEGATIVE"
 		}
+
+		response := &model.Response{Res: val, RType: model.ResponseTypeCACHED, Reason: reason}
+		if request.Diagnostics {
+			response.SetUpstream(upstream)
+		}
+		markUpstreamZeroIP(response)
+
+		return response, nil
+	}
+
+	response, err := r.resolveCacheMiss(ctx, logger, request, cacheKey, domain)
+	if err != nil {
+		return nil, err
 	}
 
 	return response, nil
@@ -247,6 +260,18 @@ type cacheMissResult struct {
 	response    *model.Response
 	owner       *model.Request
 	interrupted bool
+}
+
+func copyResponse(response *model.Response) *model.Response {
+	owned := *response
+	owned.Res = response.Res.Copy()
+	if response.Diagnostics != nil {
+		diagnostics := *response.Diagnostics
+		diagnostics.Matches = slices.Clone(diagnostics.Matches)
+		owned.Diagnostics = &diagnostics
+	}
+
+	return &owned
 }
 
 func (r *CachingResolver) cacheMissGroup() *singleflight.Group {
@@ -316,11 +341,10 @@ func (r *CachingResolver) resolveCacheMiss(
 
 				return shared.response, result.Err
 			}
-			response := *shared.response
-			response.Res = shared.response.Res.Copy()
+			response := copyResponse(shared.response)
 			response.Res.Id = id
 
-			return &response, nil
+			return response, nil
 		}
 	}
 }
@@ -338,8 +362,8 @@ func prepareCacheMiss(request *model.Request) (model.Request, string, error) {
 		return owned, "", err
 	}
 	// Preserve every wire option and client boundary; only the transaction ID may differ.
-	key := fmt.Sprintf("%q %q %q %d %s", owned.ClientIP.String(), owned.ClientNames,
-		owned.RequestClientID, owned.Protocol, packed)
+	key := fmt.Sprintf("%q %q %q %d %t %s", owned.ClientIP.String(), owned.ClientNames,
+		owned.RequestClientID, owned.Protocol, owned.Diagnostics, packed)
 
 	return owned, key, nil
 }
@@ -367,9 +391,7 @@ func (r *CachingResolver) resolveUncached(
 		return response, err
 	}
 
-	owned := *response
-	owned.Res = response.Res.Copy()
-	response = &owned
+	response = copyResponse(response)
 	r.missesMu.RLock()
 	defer r.missesMu.RUnlock()
 	if r.misses == misses {
@@ -383,15 +405,15 @@ func (r *CachingResolver) getFromCache(
 	ctx context.Context,
 	logger *slog.Logger,
 	key, domain string,
-) (*dns.Msg, time.Duration) {
+) (*dns.Msg, time.Duration, string) {
 	val, ttl := r.resultCache.GetContext(ctx, key)
 	if val == nil || ttl <= 0 {
-		return nil, 0
+		return nil, 0, ""
 	}
 
 	res := new(dns.Msg)
 
-	err := res.Unpack(*val)
+	err := res.Unpack(val.wire)
 	if err != nil {
 		logger.LogAttrs(
 			ctx,
@@ -400,10 +422,10 @@ func (r *CachingResolver) getFromCache(
 			slog.Any(logFieldDomain, util.Obfuscated(domain)),
 		)
 
-		return nil, 0
+		return nil, 0, ""
 	}
 
-	return res, ttl
+	return res, ttl, val.upstream
 }
 
 // setTTLInCachedResponse ages all records of a cached message by the time the entry has
@@ -551,15 +573,9 @@ func (r *CachingResolver) putInCache(
 		return
 	}
 
-	switch response.Res.Rcode {
-	case dns.RcodeSuccess:
-		// put value into cache
-		r.resultCache.Put(cacheKey, &packed, ttl)
-	case dns.RcodeNameError:
-		if r.cfg.CacheTimeNegative.IsAboveZero() {
-			// put negative cache if result code is NXDOMAIN
-			r.resultCache.Put(cacheKey, &packed, ttl)
-		}
+	if response.Res.Rcode == dns.RcodeSuccess ||
+		(response.Res.Rcode == dns.RcodeNameError && r.cfg.CacheTimeNegative.IsAboveZero()) {
+		r.resultCache.Put(cacheKey, &cachedAnswer{wire: packed, upstream: responseUpstream(response)}, ttl)
 	}
 }
 

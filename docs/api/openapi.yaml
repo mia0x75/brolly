@@ -857,9 +857,31 @@ components:
       required:
         - query
         - type
+    api.RuleMatch:
+      type: object
+      required: [listType, group, rule, ruleType, source]
+      properties:
+        listType:
+          type: string
+        group:
+          type: string
+        rule:
+          type: string
+        ruleType:
+          type: string
+        source:
+          type: string
+          description: Inline marker, file path, or redacted list URL.
     api.QueryResult:
       type: object
       properties:
+        upstream:
+          type: string
+          description: Resolver that supplied the answer, including on a cache hit.
+        matches:
+          type: array
+          items:
+            $ref: '#/components/schemas/api.RuleMatch'
         answers:
           type: array
           description: individual DNS answers in response order

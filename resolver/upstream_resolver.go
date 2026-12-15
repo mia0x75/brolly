@@ -850,7 +850,17 @@ func (r *UpstreamResolver) Resolve(ctx context.Context, request *model.Request) 
 		resp = failureFor(request.Req, resp)
 	}
 
-	return &model.Response{Res: resp, Reason: fmt.Sprintf("RESOLVED (%s)", r.cfg)}, nil
+	return newUpstreamResponse(request, resp, r.cfg.String()), nil
+}
+
+func newUpstreamResponse(request *model.Request, message *dns.Msg, name string) *model.Response {
+	response := &model.Response{Res: message, Reason: "RESOLVED (" + name + ")"}
+	zeroIP := markUpstreamZeroIP(response)
+	if request.Diagnostics || zeroIP {
+		response.SetUpstream(name)
+	}
+
+	return response
 }
 
 // Close releases this upstream's clients; bootstrap is shared and closed by its owner.

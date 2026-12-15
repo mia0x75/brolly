@@ -62,7 +62,8 @@ type ApiQueryRequest struct {
 // ApiQueryResult defines model for api.QueryResult.
 type ApiQueryResult struct {
 	// Answers individual DNS answers in response order
-	Answers []string `json:"answers"`
+	Answers []string        `json:"answers"`
+	Matches *[]ApiRuleMatch `json:"matches,omitempty"`
 
 	// Reason brolly reason for resolution
 	Reason string `json:"reason"`
@@ -75,6 +76,20 @@ type ApiQueryResult struct {
 
 	// ReturnCode DNS return code (NOERROR, NXDOMAIN, ...)
 	ReturnCode string `json:"returnCode"`
+
+	// Upstream Resolver that supplied the answer, including on a cache hit.
+	Upstream *string `json:"upstream,omitempty"`
+}
+
+// ApiRuleMatch defines model for api.RuleMatch.
+type ApiRuleMatch struct {
+	Group    string `json:"group"`
+	ListType string `json:"listType"`
+	Rule     string `json:"rule"`
+	RuleType string `json:"ruleType"`
+
+	// Source Inline marker, file path, or redacted list URL.
+	Source string `json:"source"`
 }
 
 // ApiStats In-memory DNS statistics snapshot.

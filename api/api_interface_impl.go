@@ -236,13 +236,35 @@ func (i *OpenAPIInterfaceImpl) Query(ctx context.Context, request QueryRequestOb
 		answers[j] = util.AnswerToString([]dns.RR{answer})
 	}
 
-	return Query200JSONResponse(ApiQueryResult{
+	result := Query200JSONResponse{
 		Answers:      answers,
 		Reason:       resp.Reason,
 		ResponseType: resp.RType.String(),
 		Response:     util.AnswerToString(resp.Res.Answer),
 		ReturnCode:   dns.RcodeToString[resp.Res.Rcode],
-	}), nil
+	}
+	if resp.Diagnostics != nil {
+		if resp.Diagnostics.Upstream != "" {
+			result.Upstream = &resp.Diagnostics.Upstream
+		}
+		if matches := toAPIRuleMatches(resp.Diagnostics.Matches); len(matches) != 0 {
+			result.Matches = &matches
+		}
+	}
+
+	return result, nil
+}
+
+func toAPIRuleMatches(matches []model.RuleMatch) []ApiRuleMatch {
+	apiMatches := make([]ApiRuleMatch, len(matches))
+	for i, match := range matches {
+		apiMatches[i] = ApiRuleMatch{
+			Group: match.Group, ListType: match.ListType, Rule: match.Rule,
+			RuleType: match.RuleType, Source: match.Source,
+		}
+	}
+
+	return apiMatches
 }
 
 func (i *OpenAPIInterfaceImpl) CacheFlush(ctx context.Context,

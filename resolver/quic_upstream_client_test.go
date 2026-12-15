@@ -111,6 +111,24 @@ func TestQUICConcurrentDialsPublishOneConnection(t *testing.T) {
 	client.quicConfig.Tracer = func(context.Context, bool, quic.ConnectionID) qlogwriter.Trace {
 		return &quicLifecycleRecorder{closed: closed}
 	}
+	dialReady := make(chan struct{}, 2)
+	dialGate := make(chan struct{})
+	packetDialer := new(net.ListenConfig)
+	client.packetDialer = func(ctx context.Context, _ string) (net.PacketConn, error) {
+		packetConn, err := packetDialer.ListenPacket(ctx, "udp", "127.0.0.1:0")
+		if err != nil {
+			return nil, err
+		}
+		dialReady <- struct{}{}
+		select {
+		case <-dialGate:
+			return packetConn, nil
+		case <-ctx.Done():
+			_ = packetConn.Close()
+
+			return nil, ctx.Err()
+		}
+	}
 	listener, entered, resume := gatedQUICLifecycleListener(t, serverTLS)
 	defer resume()
 	type result struct {
@@ -127,10 +145,17 @@ func TestQUICConcurrentDialsPublishOneConnection(t *testing.T) {
 	}
 	for range 2 {
 		select {
+		case <-dialReady:
+		case <-ctx.Done():
+			t.Fatal("both QUIC dials must leave the connection mutex before dialing")
+		}
+	}
+	close(dialGate)
+	for range 2 {
+		select {
 		case <-entered:
-		case <-time.After(250 * time.Millisecond):
-			t.Error("another dial held the connection mutex during its handshake")
-			resume()
+		case <-ctx.Done():
+			t.Fatal("both competing QUIC dials must reach the TLS handshake")
 		}
 	}
 	resume()

@@ -60,15 +60,50 @@ func (t ResponseType) ToExtendedErrorCode() uint16 {
 	}
 }
 
+// RuleMatch identifies one configured source of a matching list rule.
+type RuleMatch struct {
+	ListType, Group, Rule, RuleType, Source string
+}
+
+const ReasonUpstreamZeroIP = "UPSTREAM ZERO IP"
+
+// ResponseDiagnostics contains details used by management query output.
+type ResponseDiagnostics struct {
+	Upstream string
+	Matches  []RuleMatch
+}
+
 // Response represents the response of a DNS query
 type Response struct {
-	Res *dns.Msg
+	Res         *dns.Msg
+	Diagnostics *ResponseDiagnostics
 	// Reason is the reason for the response; a blocked one names the matched rule
 	Reason string
 	// ReasonLabel is the low-cardinality form of Reason for logging: a blocked
 	// response's Reason names the matched rule, the label only the groups
 	ReasonLabel string
 	RType       ResponseType
+}
+
+// AddRuleMatches attaches rule provenance without allocating for ordinary queries.
+func (r *Response) AddRuleMatches(matches []RuleMatch) {
+	if len(matches) == 0 {
+		return
+	}
+	if r.Diagnostics == nil {
+		r.Diagnostics = &ResponseDiagnostics{}
+	}
+	r.Diagnostics.Matches = append(r.Diagnostics.Matches, matches...)
+}
+
+func (r *Response) SetUpstream(upstream string) {
+	if upstream == "" {
+		return
+	}
+	if r.Diagnostics == nil {
+		r.Diagnostics = &ResponseDiagnostics{}
+	}
+	r.Diagnostics.Upstream = upstream
 }
 
 // ErrRateLimited marks a query dropped by the rate limiter.
@@ -90,4 +125,6 @@ type Request struct {
 	RequestTS       time.Time
 	// Retrying validation must bypass the cached reply that failed it.
 	AskedAgain bool
+	// Only management queries need rule provenance.
+	Diagnostics bool
 }

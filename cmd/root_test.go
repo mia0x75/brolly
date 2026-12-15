@@ -230,7 +230,7 @@ func TestManagementCommandsKeepResultsAtQuietLogLevels(t *testing.T) {
 
 			return
 		}
-		_, _ = io.WriteString(w, `{"reason":"synthetic","responseType":"RESOLVED","response":"192.0.2.1","returnCode":"NOERROR"}`)
+		_, _ = io.WriteString(w, `{"reason":"synthetic","responseType":"RESOLVED","response":"192.0.2.1","returnCode":"NOERROR","upstream":"dns.example","matches":[{"listType":"allowlist","group":"ads","rule":"example.test","ruleType":"exact","source":"inline"}]}`)
 	}))
 	server.Config.ErrorLog = stdlog.New(io.Discard, "", 0)
 	t.Cleanup(server.Close)
@@ -247,7 +247,8 @@ func TestManagementCommandsKeepResultsAtQuietLogLevels(t *testing.T) {
 			want string
 		}{
 			{name: "blocking status", args: []string{"blocking", "status"}, want: "blocking enabled"},
-			{name: "query", args: []string{"query", "example.test"}, want: "Query result for 'example.test'"},
+			{name: "query", args: []string{"query", "example.test"}, want: "dns.example"},
+			{name: "verbose query", args: []string{"query", "-v", "example.test"}, want: "inline"},
 		} {
 			t.Run(level+"/"+tc.name, func(t *testing.T) {
 				path := filepath.Join(t.TempDir(), "config.yml")

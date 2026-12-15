@@ -79,13 +79,13 @@ func TestListParseCancellationWithFullBuffer(t *testing.T) {
 			Type: config.BytesSourceTypeHttp, From: "https://lists.example/denylist",
 		}, downloader)
 		require.NoError(t, err)
-		entries := make(chan string, sourceEntriesBufferCap)
+		entries := make(chan listEntry, sourceEntriesBufferCap)
 		for range cap(entries) {
-			entries <- "buffered.example"
+			entries <- listEntry{host: "buffered.example"}
 		}
 		done := make(chan error, 1)
 		cache := &ListCache{}
-		go func() { done <- cache.parseFile(ctx, opener, entries) }()
+		go func() { done <- cache.parseFile(ctx, opener, 0, entries) }()
 		synctest.Wait()
 		select {
 		case err = <-done:

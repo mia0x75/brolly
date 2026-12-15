@@ -130,7 +130,7 @@ var _ = Describe("Conditional fallback caching", Label("conditionalCache"), func
 		Expect(err).To(Succeed())
 		packed, err := msg.Pack()
 		Expect(err).To(Succeed())
-		caching.resultCache.Put(util.GenerateCacheKey(A, "host.source.test"), &packed, time.Minute)
+		caching.resultCache.Put(util.GenerateCacheKey(A, "host.source.test"), &cachedAnswer{wire: packed}, time.Minute)
 
 		Expect(caching.Resolve(ctx, newRequest("host.source.test.", A))).To(SatisfyAll(
 			BeDNSRecord("host.source.test.", A, "192.0.2.1"), HaveResponseType(ResponseTypeRESOLVED)))
