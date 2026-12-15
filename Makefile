@@ -1,4 +1,4 @@
-.PHONY: all clean serve_docs generate generate-check dashboard build test test-clean test-release-gating race fuzz e2e-test e2e-test-coverage lint run fmt docker-build help check-tools check-go check-docker check-bun codeql check-codeql
+.PHONY: all clean serve_docs generate generate-check dashboard build test test-clean test-make-fuzz test-release-gating race fuzz e2e-test e2e-test-coverage lint run fmt docker-build help check-tools check-go check-docker check-bun codeql check-codeql
 .DEFAULT_GOAL:=help
 
 VERSION?=$(shell git describe --always --tags)
@@ -198,6 +198,9 @@ test: check-go ## run tests
 test-clean: ## Verify clean path guards without deleting files
 	python3 scripts/test-make-clean.py
 
+test-make-fuzz: ## Verify fuzz discovery failures are propagated
+	python3 scripts/test-make-fuzz.py
+
 test-release-gating: ## Verify release workflow promotion gates
 	python3 scripts/test-release-gating.py
 	python3 scripts/test-smoke-login.py
@@ -205,7 +208,8 @@ test-release-gating: ## Verify release workflow promotion gates
 fuzz: check-go ## run each fuzz target for FUZZ_TIME (default 30s); e.g. make fuzz FUZZ_TIME=2m
 	@set -e; \
 	for pkg in $(FUZZ_PKGS); do \
-		for target in $$(go test -list '^Fuzz' $$pkg | grep '^Fuzz'); do \
+		targets=$$(go test -list '^Fuzz' "$$pkg"); \
+		for target in $$(printf '%s\n' "$$targets" | grep '^Fuzz' || true); do \
 			echo "==> fuzzing $$target in $$pkg for $(FUZZ_TIME)"; \
 			go test -run '^$$' -fuzz "^$$target$$" -fuzztime $(FUZZ_TIME) $$pkg; \
 		done; \

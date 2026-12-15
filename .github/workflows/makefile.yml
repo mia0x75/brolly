@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        make: [build, test, test-clean, test-release-gating, race, docker-build, e2e-test, goreleaser, lint, generate-check, frontend-verify]
+        make: [build, test, test-clean, test-make-fuzz, test-release-gating, race, docker-build, e2e-test, goreleaser, lint, generate-check, frontend-verify]
 
     steps:
       - name: Check out code into the Go module directory
