@@ -33,29 +33,35 @@ func (c *ConditionalUpstream) LogConfig(logger *slog.Logger) {
 
 // UnmarshalYAML implements `yaml.Unmarshaler`.
 func (c *ConditionalUpstreamMapping) UnmarshalYAML(unmarshal func(any) error) error {
-	var input map[string]string
+	var input map[string]conditionalTargets
 	if err := unmarshal(&input); err != nil {
 		return err
 	}
-
-	result := make(map[string][]Upstream, len(input))
-
-	for k, v := range input {
-		var upstreams []Upstream
-
-		for part := range strings.SplitSeq(v, ",") {
-			var upstream Upstream
-			if err := upstream.UnmarshalText([]byte(strings.TrimSpace(part))); err != nil {
-				return err
-			}
-
-			upstreams = append(upstreams, upstream)
+	c.Upstreams = make(map[string][]Upstream, len(input))
+	for key, targets := range input {
+		if len(targets) == 0 {
+			return fmt.Errorf("conditional mapping %q needs at least one upstream", key)
 		}
-
-		result[k] = upstreams
+		c.Upstreams[key] = targets
 	}
 
-	c.Upstreams = result
+	return nil
+}
+
+type conditionalTargets []Upstream
+
+func (targets *conditionalTargets) UnmarshalYAML(unmarshal func(any) error) error {
+	var value string
+	if err := unmarshal(&value); err != nil {
+		return unmarshal((*[]Upstream)(targets))
+	}
+	for part := range strings.SplitSeq(value, ",") {
+		var upstream Upstream
+		if err := upstream.UnmarshalText([]byte(strings.TrimSpace(part))); err != nil {
+			return err
+		}
+		*targets = append(*targets, upstream)
+	}
 
 	return nil
 }

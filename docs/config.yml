@@ -1,4 +1,8 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/mia0x75/brolly/main/docs/config.schema.json
+# optional: named outbound proxies selected per upstream or remote list source
+proxies:
+  gateway: socks5://127.0.0.1:2080
+
 upstreams:
   init:
     # Configure startup behavior.
@@ -7,14 +11,17 @@ upstreams:
     strategy: fast
   groups:
     # these external DNS resolvers will be used. Brolly picks 2 random resolvers from the list for each query
-    # format for resolver: [net:]host[:port][/path][#commonname]. net could be empty (default, shortcut for tcp+udp), tcp+udp, tcp-tls, https (DoH) or quic (DoQ). If port is empty, default port will be used (53 for tcp+udp, 853 for tcp-tls and quic, 443 for https (DoH))
+    # format for resolver: [net:]host[:port][/path][#commonname]. net could be empty (default, shortcut for tcp+udp), tcp+udp, tcp, tcp-tls, https (DoH) or quic (DoQ).
     # alternative format: DNS Stamp (sdns://...) - compact format that encodes all parameters including optional certificate hashes for automatic certificate pinning
     # this configuration is mandatory, please define at least one external DNS resolver
     default:
       # example for tcp+udp IPv4 server (https://digitalcourage.de/)
       - 5.9.164.112
-      # Cloudflare
-      - 1.1.1.1
+      # Alibaba DNS, connected directly
+      - 223.5.5.5
+      # Select a proxy for one upstream; other entries remain direct.
+      - upstream: 1.1.1.1
+        proxy: gateway
       # example for DNS-over-TLS server (DoT)
       - tcp-tls:fdns1.dismail.de:853
       # example for DNS-over-HTTPS (DoH)
@@ -90,6 +97,9 @@ blocking:
   denylists:
     ads:
       - https://s3.amazonaws.com/lists.disconnect.me/simple_ad.txt
+      # Omit the option or use -proxy=none to connect directly.
+      - https://example.test/list.txt -proxy=gateway
+      - https://example.com/list3.txt -proxy=none
       - https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts
       - http://sysctl.org/cameleon/hosts
       - https://s3.amazonaws.com/lists.disconnect.me/simple_tracking.txt

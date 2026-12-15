@@ -6,6 +6,7 @@ import (
 	"github.com/creasty/defaults"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"gopkg.in/yaml.v2"
 )
 
 var _ = Describe("ConditionalUpstreamConfig", func() {
@@ -62,11 +63,7 @@ var _ = Describe("ConditionalUpstreamConfig", func() {
 	Describe("UnmarshalYAML", func() {
 		It("Should parse config as map", func() {
 			c := &ConditionalUpstreamMapping{}
-			err := c.UnmarshalYAML(func(i any) error {
-				*i.(*map[string]string) = map[string]string{"key": "1.2.3.4"}
-
-				return nil
-			})
+			err := yaml.UnmarshalStrict([]byte("key: 1.2.3.4"), c)
 			Expect(err).Should(Succeed())
 			Expect(c.Upstreams).Should(HaveLen(1))
 			Expect(c.Upstreams["key"]).Should(HaveLen(1))

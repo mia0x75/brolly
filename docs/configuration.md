@@ -384,6 +384,38 @@ Use the [DNS Stamp Calculator](https://dnscrypt.info/stamps/) to create stamps f
 
 You can specify multiple upstream groups (additional to the `default` group) to use different upstream servers for different clients, based on client name (see [Client name lookup](#client-name-lookup)), client IP address or client subnet (as CIDR).
 
+#### Per-target outbound proxies
+
+Define named SOCKS5, HTTP, or HTTPS proxy profiles at the root of the configuration. Use `proxy: gateway` on a DNS upstream or append `-proxy=gateway` to an HTTP(S) list URL after a space.
+
+Upstreams and remote lists connect directly by default, even when HTTP proxy environment variables are set. Explicitly setting `proxy: none` on an upstream or `-proxy=none` on a list has the same effect. The name `none` is reserved.
+
+SOCKS5 supports TCP and UDP, including plain UDP DNS and DoQ through UDP ASSOCIATE. HTTP(S) proxies support HTTP(S) requests and TCP CONNECT, so use `tcp:` for plain TCP DNS with an HTTP proxy. HTTP(S) proxies cannot carry UDP DNS or DoQ. Conditional and bootstrap upstreams, client lookup upstreams, denylist/allowlist sources, and remote hosts files support the same selection.
+
+```yaml
+proxies:
+  gateway: socks5://127.0.0.1:2080
+  web: http://proxy.example.test:3128
+
+upstreams:
+  groups:
+    default:
+      - 223.5.5.5
+      - upstream: 1.1.1.1
+        proxy: gateway
+      - upstream: tcp:dns.example.test
+        proxy: web
+
+blocking:
+  denylists:
+    ads:
+      - https://example.com/list1.txt
+      - https://example.com/list2.txt -proxy=gateway
+      - https://example.com/list3.txt -proxy=none
+```
+
+Use URL credentials for authenticated proxies. Proxy profile values are not written to application logs.
+
 !!! tip
 
     You can use `*` as wildcard for the sequence of any character or `[0-9]` as number range

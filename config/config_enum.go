@@ -249,17 +249,21 @@ const (
 	// NetProtocolQuic is a NetProtocol of type Quic.
 	// DNS-over-QUIC protocol
 	NetProtocolQuic
+	// NetProtocolTcp is a NetProtocol of type Tcp.
+	// TCP protocol
+	NetProtocolTcp
 )
 
 var ErrInvalidNetProtocol = fmt.Errorf("not a valid NetProtocol, try [%s]", strings.Join(_NetProtocolNames, ", "))
 
-const _NetProtocolName = "tcp+udptcp-tlshttpsquic"
+const _NetProtocolName = "tcp+udptcp-tlshttpsquictcp"
 
 var _NetProtocolNames = []string{
 	_NetProtocolName[0:7],
 	_NetProtocolName[7:14],
 	_NetProtocolName[14:19],
 	_NetProtocolName[19:23],
+	_NetProtocolName[23:26],
 }
 
 // NetProtocolNames returns a list of possible string values of NetProtocol.
@@ -276,6 +280,7 @@ func NetProtocolValues() []NetProtocol {
 		NetProtocolTcpTls,
 		NetProtocolHttps,
 		NetProtocolQuic,
+		NetProtocolTcp,
 	}
 }
 
@@ -284,6 +289,7 @@ var _NetProtocolMap = map[NetProtocol]string{
 	NetProtocolTcpTls: _NetProtocolName[7:14],
 	NetProtocolHttps:  _NetProtocolName[14:19],
 	NetProtocolQuic:   _NetProtocolName[19:23],
+	NetProtocolTcp:    _NetProtocolName[23:26],
 }
 
 // String implements the Stringer interface.
@@ -306,6 +312,7 @@ var _NetProtocolValue = map[string]NetProtocol{
 	_NetProtocolName[7:14]:  NetProtocolTcpTls,
 	_NetProtocolName[14:19]: NetProtocolHttps,
 	_NetProtocolName[19:23]: NetProtocolQuic,
+	_NetProtocolName[23:26]: NetProtocolTcp,
 }
 
 // ParseNetProtocol attempts to convert a string to a NetProtocol.
@@ -348,6 +355,7 @@ func (NetProtocol) EnumDescriptions() map[string]string {
 		"tcp-tls": "TCP-TLS protocol",
 		"https":   "HTTPS protocol",
 		"quic":    "DNS-over-QUIC protocol",
+		"tcp":     "TCP protocol",
 	}
 }
 

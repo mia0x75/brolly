@@ -30,6 +30,10 @@ func (cfg *Config) ReadBlocking() (Blocking, error) {
 	if cfg.sourcePath == "" {
 		blocking := cfg.Blocking
 		blocking.Schedules = maps.Clone(blocking.Schedules)
+		blocking.Loading.ProxyProfiles = cfg.Proxies
+		if err := blocking.validateProxySelections(cfg.Proxies); err != nil {
+			return Blocking{}, err
+		}
 
 		return blocking, blocking.validate()
 	}
@@ -53,7 +57,11 @@ func (cfg *Config) ReadBlocking() (Blocking, error) {
 		return Blocking{}, errors.New("blocking section is missing or null; use blocking: {} to disable blocking explicitly")
 	}
 	blocking := document.Blocking.value
+	blocking.Loading.ProxyProfiles = cfg.Proxies
 	blocking.migrate(logger)
+	if err := blocking.validateProxySelections(cfg.Proxies); err != nil {
+		return Blocking{}, err
+	}
 	if err := blocking.validate(); err != nil {
 		return Blocking{}, err
 	}

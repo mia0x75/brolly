@@ -194,6 +194,35 @@ func (c *Blocking) validate() error {
 	return nil
 }
 
+func (c *Blocking) validateProxySelections(profiles map[string]Secret) error {
+	for listName, sources := range c.Denylists {
+		if err := validateListProxySelections(profiles, listName, sources); err != nil {
+			return err
+		}
+	}
+	for listName, sources := range c.Allowlists {
+		if err := validateListProxySelections(profiles, listName, sources); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func validateListProxySelections(profiles map[string]Secret, listName string, sources []BytesSource) error {
+	for _, source := range sources {
+		if source.Type == BytesSourceTypeHttp {
+			if err := validateProxySelection(profiles, source.Proxy, NetProtocolHttps); err != nil {
+				return fmt.Errorf("list %q: %w", listName, err)
+			}
+		} else if source.Proxy != "" {
+			return fmt.Errorf("list %q: proxy selection applies only to HTTP(S) sources", listName)
+		}
+	}
+
+	return nil
+}
+
 func (c *Blocking) validateSchedules() error {
 	for name, schedule := range c.Schedules {
 		if err := schedule.validate(); err != nil {

@@ -27,9 +27,11 @@ type quicUpstreamClient struct {
 	tlsConfig  *tls.Config
 	quicConfig *quic.Config
 
-	mu   sync.Mutex
-	conn *quic.Conn
-	addr string
+	mu           sync.Mutex
+	conn         *quic.Conn
+	packetConn   net.PacketConn
+	addr         string
+	packetDialer func(context.Context, string) (net.PacketConn, error)
 	// generation prevents dials started before Close from repopulating the reusable client.
 	generation uint64
 }
@@ -183,36 +185,20 @@ func (r *quicUpstreamClient) exchangeDoQ(
 // Uses DialAddrEarly for 0-RTT support on reconnection.
 func (r *quicUpstreamClient) getConnection(ctx context.Context, addr string) (*quic.Conn, func(), error) {
 	r.mu.Lock()
+	if conn, ok := r.reusableConnection(ctx, addr); ok {
+		r.mu.Unlock()
 
-	if r.conn != nil {
-		// connCtx is the QUIC connection's own lifecycle context, intentionally
-		// distinct from the request ctx — we're inspecting connection state, not
-		// propagating a request deadline.
-		connCtx := r.conn.Context()
-		select {
-		case <-connCtx.Done():
-			// Connection is closed; log the cause before discarding.
-			if cause := context.Cause(connCtx); cause != nil { //nolint:contextcheck
-				if logger := log.Log(); logger.Enabled(ctx, slog.LevelDebug) {
-					logger.DebugContext(ctx, fmt.Sprintf("QUIC connection to %s closed: %v (%T)", addr, cause, cause))
-				}
-			}
-
-			r.conn = nil
-		default:
-			if r.addr == addr {
-				conn := r.conn
-				r.mu.Unlock()
-
-				return conn, func() {}, nil
-			}
-		}
+		return conn, func() {}, nil
 	}
 	generation := r.generation
 	r.mu.Unlock()
 
-	conn, err := quic.DialAddrEarly(ctx, addr, r.tlsConfig, r.quicConfig)
+	conn, packetConn, err := r.dialConnection(ctx, addr)
 	if err != nil {
+		if packetConn != nil {
+			_ = packetConn.Close()
+		}
+
 		return nil, nil, fmt.Errorf("QUIC dial failed: %w", err)
 	}
 
@@ -220,21 +206,94 @@ func (r *quicUpstreamClient) getConnection(ctx context.Context, addr string) (*q
 	defer r.mu.Unlock()
 	if generation != r.generation {
 		_ = conn.CloseWithError(0, "")
+		if packetConn != nil {
+			_ = packetConn.Close()
+		}
 
 		return nil, nil, fmt.Errorf("QUIC client closed during dial: %w", net.ErrClosed)
 	}
 	if r.conn != nil && r.conn.Context().Err() == nil {
 		if r.addr == addr {
 			_ = conn.CloseWithError(0, "")
+			if packetConn != nil {
+				_ = packetConn.Close()
+			}
 
 			return r.conn, func() {}, nil
 		}
 		// Keep other queries' streams alive while trying an alternate address.
-		return conn, func() { _ = conn.CloseWithError(0, "") }, nil
+		return conn, func() {
+			_ = conn.CloseWithError(0, "")
+			if packetConn != nil {
+				_ = packetConn.Close()
+			}
+		}, nil
 	}
-	r.conn, r.addr = conn, addr
+	if r.conn != nil {
+		_ = r.conn.CloseWithError(0, "")
+	}
+	if r.packetConn != nil {
+		_ = r.packetConn.Close()
+	}
+	r.conn, r.packetConn, r.addr = conn, packetConn, addr
 
 	return conn, func() {}, nil
+}
+
+func (r *quicUpstreamClient) reusableConnection(ctx context.Context, addr string) (*quic.Conn, bool) {
+	if r.conn == nil {
+		return nil, false
+	}
+	conn := r.conn
+	select {
+	case <-conn.Context().Done():
+		if cause := context.Cause(conn.Context()); cause != nil { //nolint:contextcheck
+			if logger := log.Log(); logger.Enabled(ctx, slog.LevelDebug) {
+				logger.DebugContext(ctx, fmt.Sprintf("QUIC connection to %s closed: %v (%T)", addr, cause, cause))
+			}
+		}
+		r.conn = nil
+		if r.packetConn != nil {
+			_ = r.packetConn.Close()
+			r.packetConn = nil
+		}
+
+		return nil, false
+	default:
+		if r.addr == addr {
+			return conn, true
+		}
+	}
+
+	return nil, false
+}
+
+func (r *quicUpstreamClient) dialConnection(
+	ctx context.Context, addr string,
+) (*quic.Conn, net.PacketConn, error) {
+	if r.packetDialer == nil {
+		conn, err := quic.DialAddrEarly(ctx, addr, r.tlsConfig, r.quicConfig)
+
+		return conn, nil, err
+	}
+	packetConn, err := r.packetDialer(ctx, addr)
+	if err != nil {
+		return nil, nil, err
+	}
+	remote, err := net.ResolveUDPAddr("udp", addr)
+	if err != nil {
+		_ = packetConn.Close()
+
+		return nil, nil, err
+	}
+	conn, err := quic.DialEarly(ctx, packetConn, remote, r.tlsConfig, r.quicConfig)
+	if err != nil {
+		_ = packetConn.Close()
+
+		return nil, nil, err
+	}
+
+	return conn, packetConn, nil
 }
 
 // resetConnection closes the given stale connection only if it is still the active one.
@@ -246,6 +305,10 @@ func (r *quicUpstreamClient) resetConnection(stale *quic.Conn) {
 	if r.conn == stale {
 		_ = r.conn.CloseWithError(0, "")
 		r.conn = nil
+		if r.packetConn != nil {
+			_ = r.packetConn.Close()
+			r.packetConn = nil
+		}
 	}
 }
 
@@ -256,12 +319,17 @@ func (r *quicUpstreamClient) Close() error {
 	defer r.mu.Unlock()
 	r.generation++
 
+	var err error
 	if r.conn != nil {
-		err := r.conn.CloseWithError(0, "")
+		err = r.conn.CloseWithError(0, "")
 		r.conn = nil
-
-		return err
+	}
+	if r.packetConn != nil {
+		if closeErr := r.packetConn.Close(); err == nil {
+			err = closeErr
+		}
+		r.packetConn = nil
 	}
 
-	return nil
+	return err
 }

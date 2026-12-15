@@ -27,6 +27,7 @@ type Upstream struct {
 	Port       uint16
 	Path       string
 	CommonName string // Common Name to use for certificate verification; optional. "" uses .Host
+	Proxy      string `yaml:"proxy"`
 
 	// DNS stamp metadata (optional) - only populated when parsing DNS stamps
 	CertificateFingerprints []CertificateFingerprint // SHA256 fingerprints for TLS certificate pinning
@@ -36,7 +37,32 @@ type Upstream struct {
 // IsDefault returns true if u is the default value
 func (u *Upstream) IsDefault() bool {
 	return u.Net == 0 && u.Host == "" && u.Port == 0 && u.Path == "" &&
-		u.CommonName == "" && len(u.CertificateFingerprints) == 0 && len(u.IPs) == 0
+		u.CommonName == "" && u.Proxy == "" && len(u.CertificateFingerprints) == 0 && len(u.IPs) == 0
+}
+
+// UnmarshalYAML accepts the legacy upstream string and an object with an upstream and proxy.
+func (u *Upstream) UnmarshalYAML(unmarshal func(any) error) error {
+	var address string
+	if err := unmarshal(&address); err == nil {
+		return u.UnmarshalText([]byte(address))
+	}
+
+	var value struct {
+		Upstream string `yaml:"upstream"`
+		Proxy    string `yaml:"proxy"`
+	}
+	if err := unmarshal(&value); err != nil {
+		return fmt.Errorf("failed to unmarshal upstream: %w", err)
+	}
+	if value.Upstream == "" {
+		return errors.New("upstream object must include upstream")
+	}
+	if err := u.UnmarshalText([]byte(value.Upstream)); err != nil {
+		return err
+	}
+	u.Proxy = proxyName(value.Proxy)
+
+	return nil
 }
 
 // String returns a diagnostic representation, omitting HTTPS queries and fragments.
@@ -204,6 +230,9 @@ func stripPrefix(s, prefix string) (string, bool) {
 }
 
 func extractNet(upstream string) (NetProtocol, string) {
+	if rest, ok := stripPrefix(upstream, NetProtocolTcp.String()+":"); ok {
+		return NetProtocolTcp, strings.TrimPrefix(rest, "//")
+	}
 	if rest, ok := stripPrefix(upstream, NetProtocolTcpUdp.String()+":"); ok {
 		return NetProtocolTcpUdp, rest
 	}

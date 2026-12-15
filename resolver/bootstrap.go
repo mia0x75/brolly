@@ -463,7 +463,7 @@ func (b *Bootstrap) addResolvFileUpstreams(
 			continue
 		}
 
-		upstream := config.Upstream{Net: config.NetProtocolTcpUdp, Host: server, Port: port}
+		upstream := config.Upstream{Net: config.NetProtocolTcpUdp, Host: server, Port: port, Proxy: upstreamCfg.Proxy}
 		resolver := newUpstreamResolverUnchecked(newUpstreamConfig(upstream, upstreamsCfg), b)
 		upstreamIPs[resolver] = []net.IP{ip}
 		added++

@@ -2,6 +2,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -20,8 +21,19 @@ const maxTextSourceDisplayLen = 12
 type BytesSourceType uint16
 
 type BytesSource struct {
-	Type BytesSourceType
-	From string
+	Type  BytesSourceType
+	From  string
+	Proxy string `yaml:"-"`
+}
+
+// UnmarshalYAML requires a scalar so YAML mappings cannot populate the struct fields.
+func (s *BytesSource) UnmarshalYAML(unmarshal func(any) error) error {
+	var source string
+	if err := unmarshal(&source); err != nil {
+		return fmt.Errorf("list source must be a string: %w", err)
+	}
+
+	return s.UnmarshalText([]byte(source))
 }
 
 func (s BytesSource) String() string {
@@ -61,32 +73,40 @@ func (s BytesSource) String() string {
 
 // UnmarshalText implements `encoding.TextUnmarshaler`.
 func (s *BytesSource) UnmarshalText(data []byte) error {
-	source := string(data)
-
-	switch {
-	// Inline definition in YAML (with literal style Block Scalar)
-	case strings.ContainsAny(source, "\n"):
-		*s = BytesSource{Type: BytesSourceTypeText, From: source}
-
-	// HTTP(S)
-	case strings.HasPrefix(source, "http"):
-		*s = BytesSource{Type: BytesSourceTypeHttp, From: source}
-
-	// Probably path to a local file
-	default:
-		*s = BytesSource{Type: BytesSourceTypeFile, From: strings.TrimPrefix(source, "file://")}
+	*s = newBytesSource(string(data))
+	if s.Type == BytesSourceTypeText || !strings.Contains(s.From, "-proxy=") {
+		return nil
 	}
+	fields := strings.Fields(s.From)
+	if len(fields) < 2 || !strings.HasPrefix(fields[1], "-proxy=") {
+		return nil
+	}
+	if !strings.HasPrefix(s.From, "http://") && !strings.HasPrefix(s.From, "https://") {
+		return errors.New("proxy selection applies only to HTTP(S) sources")
+	}
+	selection := strings.TrimPrefix(fields[1], "-proxy=")
+	if selection == "" || len(fields) != 2 {
+		return errors.New("expected a single -proxy=<name> after the list URL")
+	}
+	s.From, s.Proxy = fields[0], proxyName(selection)
 
 	return nil
 }
 
 func newBytesSource(source string) BytesSource {
-	var res BytesSource
+	switch {
+	// Inline definition in YAML (with literal style Block Scalar)
+	case strings.ContainsAny(source, "\n"):
+		return BytesSource{Type: BytesSourceTypeText, From: source}
 
-	// UnmarshalText never returns an error
-	_ = res.UnmarshalText([]byte(source))
+	// HTTP(S)
+	case strings.HasPrefix(source, "http"):
+		return BytesSource{Type: BytesSourceTypeHttp, From: source}
 
-	return res
+	// Probably path to a local file
+	default:
+		return BytesSource{Type: BytesSourceTypeFile, From: strings.TrimPrefix(source, "file://")}
+	}
 }
 
 func NewBytesSources(sources ...string) []BytesSource {

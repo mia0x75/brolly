@@ -59,7 +59,13 @@ type httpOpener struct {
 }
 
 func (o *httpOpener) Open(ctx context.Context) (io.ReadCloser, error) {
-	rc, err := o.downloader.DownloadFile(ctx, o.source.From)
+	var rc io.ReadCloser
+	var err error
+	if downloader, ok := o.downloader.(proxyFileDownloader); ok {
+		rc, err = downloader.DownloadFileWithProxy(ctx, o.source.From, o.source.Proxy)
+	} else {
+		rc, err = o.downloader.DownloadFile(ctx, o.source.From)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to download file from '%s': %w", o.source, err)
 	}

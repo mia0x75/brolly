@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"time"
 
@@ -66,11 +67,18 @@ type FileDownloader interface {
 type httpDownloader struct {
 	cfg config.Downloader
 
-	client http.Client
+	client  http.Client
+	clients map[string]*http.Client
 }
 
-func NewDownloader(cfg config.Downloader, transport http.RoundTripper) FileDownloader {
-	inner := newDownloader(cfg, transport)
+type proxyFileDownloader interface {
+	DownloadFileWithProxy(ctx context.Context, link, selection string) (io.ReadCloser, error)
+}
+
+func NewDownloader(
+	cfg config.Downloader, transport http.RoundTripper, profiles ...map[string]config.Secret,
+) FileDownloader {
+	inner := newDownloader(cfg, transport, profiles...)
 
 	if cfg.CachePath == "" {
 		return inner
@@ -88,13 +96,15 @@ func NewDownloader(cfg config.Downloader, transport http.RoundTripper) FileDownl
 	return newCachingDownloader(inner, cfg.CachePath)
 }
 
-func newDownloader(cfg config.Downloader, transport http.RoundTripper) *httpDownloader {
+func newDownloader(
+	cfg config.Downloader, transport http.RoundTripper, profiles ...map[string]config.Secret,
+) *httpDownloader {
 	if cfg.Attempts == 0 {
 		logger().Warn("downloads.attempts is 0; using the default", "attempts", defaultDownloadAttempts)
 		cfg.Attempts = defaultDownloadAttempts
 	}
 
-	return &httpDownloader{
+	d := &httpDownloader{
 		cfg: cfg,
 
 		client: http.Client{
@@ -114,7 +124,39 @@ func newDownloader(cfg config.Downloader, transport http.RoundTripper) *httpDown
 				return nil
 			},
 		},
+		clients: make(map[string]*http.Client),
 	}
+	baseTransport, isHTTP := transport.(*http.Transport)
+	if !isHTTP {
+		baseTransport = util.DefaultHTTPTransport()
+		baseTransport.Proxy = nil
+	} else if baseTransport.Proxy != nil {
+		baseTransport = baseTransport.Clone()
+		baseTransport.Proxy = nil
+	}
+	if isHTTP || transport == nil {
+		d.client.Transport = baseTransport
+	}
+	if len(profiles) > 0 {
+		for name, address := range profiles[0] {
+			proxyURL, err := url.Parse(address.Reveal())
+			if err == nil {
+				profileTransport := baseTransport.Clone()
+				profileTransport.Proxy = http.ProxyURL(proxyURL)
+				profileTransport.DialContext = (&net.Dialer{}).DialContext
+				d.clients[name] = d.newClient(profileTransport)
+			}
+		}
+	}
+
+	return d
+}
+
+func (d *httpDownloader) newClient(transport http.RoundTripper) *http.Client {
+	client := d.client
+	client.Transport = transport
+
+	return &client
 }
 
 // downloadResponse is the result of a single (retried) HTTP download attempt.
@@ -125,7 +167,19 @@ type downloadResponse struct {
 }
 
 func (d *httpDownloader) DownloadFile(ctx context.Context, link string) (io.ReadCloser, error) {
-	resp, err := d.download(ctx, link, nil)
+	return d.downloadFile(ctx, link, "")
+}
+
+func (d *httpDownloader) DownloadFileWithProxy(ctx context.Context, link, selection string) (io.ReadCloser, error) {
+	return d.downloadFile(ctx, link, selection)
+}
+
+func (d *httpDownloader) downloadFile(ctx context.Context, link, selection string) (io.ReadCloser, error) {
+	client := d.clientFor(selection)
+	if client == nil {
+		return nil, fmt.Errorf("unknown proxy profile %q", selection)
+	}
+	resp, err := d.downloadWithClient(ctx, link, nil, client)
 	if err != nil {
 		return nil, err
 	}
@@ -139,8 +193,22 @@ func (d *httpDownloader) DownloadFile(ctx context.Context, link string) (io.Read
 	return resp.body, nil
 }
 
+func (d *httpDownloader) clientFor(selection string) *http.Client {
+	if selection == "" || selection == config.ProxyNone {
+		return &d.client
+	}
+
+	return d.clients[selection]
+}
+
 // download includes EOF in the retry budget so consumers never see a failed attempt's prefix.
 func (d *httpDownloader) download(ctx context.Context, link string, reqHeader http.Header) (*downloadResponse, error) {
+	return d.downloadWithClient(ctx, link, reqHeader, &d.client)
+}
+
+func (d *httpDownloader) downloadWithClient(ctx context.Context, link string, reqHeader http.Header,
+	client *http.Client,
+) (*downloadResponse, error) {
 	var result *downloadResponse
 
 	err := retry.Do(
@@ -154,7 +222,7 @@ func (d *httpDownloader) download(ctx context.Context, link string, reqHeader ht
 			}
 
 			req.Header = reqHeader.Clone()
-			resp, httpErr := d.requestHeaders(req, cancel)
+			resp, httpErr := d.requestHeaders(req, cancel, client)
 			if httpErr != nil {
 				cancel(nil)
 				var netErr net.Error
@@ -266,12 +334,14 @@ func (s *stagedDownload) Close() error {
 	return err
 }
 
-func (d *httpDownloader) requestHeaders(req *http.Request, cancel context.CancelCauseFunc) (*http.Response, error) {
+func (d *httpDownloader) requestHeaders(req *http.Request, cancel context.CancelCauseFunc,
+	client *http.Client,
+) (*http.Response, error) {
 	var timer *time.Timer
 	if d.cfg.ReadHeaderTimeout > 0 {
 		timer = time.AfterFunc(d.cfg.ReadHeaderTimeout.ToDuration(), func() { cancel(context.DeadlineExceeded) })
 	}
-	resp, err := d.client.Do(req)
+	resp, err := client.Do(req)
 	if timer != nil && !timer.Stop() {
 		cancel(context.DeadlineExceeded)
 		if resp != nil {

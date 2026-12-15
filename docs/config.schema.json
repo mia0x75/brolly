@@ -40,12 +40,22 @@
         "groups": {
           "additionalProperties": {
             "items": {
-              "type": "string",
-              "description": "Upstream DNS server: [net:]host[:port][/path][#commonName] or sdns://...",
-              "examples": [
-                "tcp+udp:1.1.1.1",
-                "https://dns.google/dns-query",
-                "tcp-tls:1.1.1.1:853"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "properties": {
+                    "upstream": {
+                      "type": "string"
+                    },
+                    "proxy": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "type": "object"
+                }
               ]
             },
             "type": "array"
@@ -218,7 +228,33 @@
         },
         "mapping": {
           "additionalProperties": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "properties": {
+                        "upstream": {
+                          "type": "string"
+                        },
+                        "proxy": {
+                          "type": "string"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "type": "object"
+                    }
+                  ]
+                },
+                "type": "array"
+              }
+            ]
           },
           "type": "object",
           "description": "Domain-to-upstream mappings; queries for each domain are forwarded to its configured resolver(s)."
@@ -234,10 +270,10 @@
           "additionalProperties": {
             "items": {
               "type": "string",
-              "description": "Source: an http(s) URL, a local file path, or an inline YAML block.",
+              "description": "File, inline text, or HTTP(S) URL with optional -proxy=\u003cname\u003e. Defaults to -proxy=none.",
               "examples": [
-                "https://example.com/list.txt",
-                "/etc/brolly/list.txt"
+                "https://example.com/list2.txt -proxy=gateway",
+                "https://example.com/list3.txt -proxy=none"
               ]
             },
             "type": "array"
@@ -249,10 +285,10 @@
           "additionalProperties": {
             "items": {
               "type": "string",
-              "description": "Source: an http(s) URL, a local file path, or an inline YAML block.",
+              "description": "File, inline text, or HTTP(S) URL with optional -proxy=\u003cname\u003e. Defaults to -proxy=none.",
               "examples": [
-                "https://example.com/list.txt",
-                "/etc/brolly/list.txt"
+                "https://example.com/list2.txt -proxy=gateway",
+                "https://example.com/list3.txt -proxy=none"
               ]
             },
             "type": "array"
@@ -480,10 +516,10 @@
           "additionalProperties": {
             "items": {
               "type": "string",
-              "description": "Source: an http(s) URL, a local file path, or an inline YAML block.",
+              "description": "File, inline text, or HTTP(S) URL with optional -proxy=\u003cname\u003e. Defaults to -proxy=none.",
               "examples": [
-                "https://example.com/list.txt",
-                "/etc/brolly/list.txt"
+                "https://example.com/list2.txt -proxy=gateway",
+                "https://example.com/list3.txt -proxy=none"
               ]
             },
             "type": "array"
@@ -495,10 +531,10 @@
           "additionalProperties": {
             "items": {
               "type": "string",
-              "description": "Source: an http(s) URL, a local file path, or an inline YAML block.",
+              "description": "File, inline text, or HTTP(S) URL with optional -proxy=\u003cname\u003e. Defaults to -proxy=none.",
               "examples": [
-                "https://example.com/list.txt",
-                "/etc/brolly/list.txt"
+                "https://example.com/list2.txt -proxy=gateway",
+                "https://example.com/list3.txt -proxy=none"
               ]
             },
             "type": "array"
@@ -595,13 +631,24 @@
           "description": "Static map of client name to one or more IP addresses for manual client name assignment."
         },
         "upstream": {
-          "type": "string",
-          "description": "Upstream DNS server used for rDNS client name lookups (typically your router).",
-          "examples": [
-            "tcp+udp:1.1.1.1",
-            "https://dns.google/dns-query",
-            "tcp-tls:1.1.1.1:853"
-          ]
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "properties": {
+                "upstream": {
+                  "type": "string"
+                },
+                "proxy": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "type": "object"
+            }
+          ],
+          "description": "Upstream DNS server used for rDNS client name lookups (typically your router)."
         },
         "singleNameOrder": {
           "items": {
@@ -1155,6 +1202,9 @@
                 "upstream": {
                   "type": "string"
                 },
+                "proxy": {
+                  "type": "string"
+                },
                 "ips": {
                   "items": {
                     "type": "string"
@@ -1181,6 +1231,9 @@
                   "upstream": {
                     "type": "string"
                   },
+                  "proxy": {
+                    "type": "string"
+                  },
                   "ips": {
                     "items": {
                       "type": "string"
@@ -1201,15 +1254,22 @@
       ],
       "description": "Bootstrap DNS servers used to resolve DoH/DoT upstream hostnames."
     },
+    "proxies": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "type": "object",
+      "description": "Named outbound proxy profiles selected independently by upstreams and remote sources."
+    },
     "hostsFile": {
       "properties": {
         "sources": {
           "items": {
             "type": "string",
-            "description": "Source: an http(s) URL, a local file path, or an inline YAML block.",
+            "description": "File, inline text, or HTTP(S) URL with optional -proxy=\u003cname\u003e. Defaults to -proxy=none.",
             "examples": [
-              "https://example.com/list.txt",
-              "/etc/brolly/list.txt"
+              "https://example.com/list2.txt -proxy=gateway",
+              "https://example.com/list3.txt -proxy=none"
             ]
           },
           "type": "array",
@@ -1398,8 +1458,8 @@
           "type": "string",
           "deprecated": true,
           "examples": [
-            "https://example.com/list.txt",
-            "/etc/brolly/list.txt"
+            "https://example.com/list2.txt -proxy=gateway",
+            "https://example.com/list3.txt -proxy=none"
           ]
         }
       },
@@ -1741,12 +1801,22 @@
     "upstream": {
       "additionalProperties": {
         "items": {
-          "type": "string",
-          "description": "Upstream DNS server: [net:]host[:port][/path][#commonName] or sdns://...",
-          "examples": [
-            "tcp+udp:1.1.1.1",
-            "https://dns.google/dns-query",
-            "tcp-tls:1.1.1.1:853"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "properties": {
+                "upstream": {
+                  "type": "string"
+                },
+                "proxy": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "type": "object"
+            }
           ]
         },
         "type": "array"

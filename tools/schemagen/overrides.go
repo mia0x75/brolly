@@ -15,6 +15,8 @@ import (
 	"github.com/miekg/dns"
 )
 
+const schemaTypeObject = "object"
+
 // qtypeNames returns the sorted DNS query-type names brolly accepts. It is the
 // exact set QType.UnmarshalText looks up in dns.StringToType, so a schema enum
 // built from it can never be a false-positive.
@@ -43,7 +45,7 @@ func anyOf(schemas ...*jsonschema.Schema) *jsonschema.Schema {
 
 // openMap is a JSON object with arbitrary keys and the given value schema.
 func openMap(values *jsonschema.Schema) *jsonschema.Schema {
-	return &jsonschema.Schema{Type: "object", AdditionalProperties: values}
+	return &jsonschema.Schema{Type: schemaTypeObject, AdditionalProperties: values}
 }
 
 // stringSchema builds a {"type":"string"} schema with docs/examples.
@@ -71,16 +73,29 @@ func enumStringSchema(names []string) *jsonschema.Schema {
 func bootstrappedUpstreamSchema() *jsonschema.Schema {
 	props := jsonschema.NewProperties()
 	props.Set("upstream", plain("string"))
+	props.Set("proxy", plain("string"))
 	props.Set("ips", arrayOf(plain("string")))
 	props.Set("resolvFile", plain("string"))
 
 	obj := &jsonschema.Schema{
-		Type:                 "object",
+		Type:                 schemaTypeObject,
 		Properties:           props,
 		AdditionalProperties: jsonschema.FalseSchema,
 	}
 
 	return anyOf(plain("string"), obj)
+}
+
+func upstreamSchema() *jsonschema.Schema {
+	props := jsonschema.NewProperties()
+	props.Set("upstream", plain("string"))
+	props.Set("proxy", plain("string"))
+
+	return anyOf(plain("string"), &jsonschema.Schema{
+		Type:                 schemaTypeObject,
+		Properties:           props,
+		AdditionalProperties: jsonschema.FalseSchema,
+	})
 }
 
 // --- registries ---
@@ -122,13 +137,9 @@ type enumValuer interface {
 // pattern risks false-positives (see spec, permissive-superset principle).
 func stringForms() map[reflect.Type]stringSpec {
 	return map[reflect.Type]stringSpec{
-		reflect.TypeFor[config.Upstream](): {
-			"Upstream DNS server: [net:]host[:port][/path][#commonName] or sdns://...",
-			[]string{"tcp+udp:1.1.1.1", "https://dns.google/dns-query", "tcp-tls:1.1.1.1:853"},
-		},
 		reflect.TypeFor[config.BytesSource](): {
-			"Source: an http(s) URL, a local file path, or an inline YAML block.",
-			[]string{"https://example.com/list.txt", "/etc/brolly/list.txt"},
+			"File, inline text, or HTTP(S) URL with optional -proxy=<name>. Defaults to -proxy=none.",
+			[]string{"https://example.com/list2.txt -proxy=gateway", "https://example.com/list3.txt -proxy=none"},
 		},
 		reflect.TypeFor[config.Weekday](): {
 			"Day of week: mon, tue, wed, thu, fri, sat, sun.", []string{"mon", "sat"},
@@ -152,6 +163,7 @@ func stringForms() map[reflect.Type]stringSpec {
 // fresh schema (see makeMapper).
 func complexForms() map[reflect.Type]func() *jsonschema.Schema {
 	return map[reflect.Type]func() *jsonschema.Schema{
+		reflect.TypeFor[config.Upstream](): upstreamSchema,
 		// Ports accept a string, a bare number, or an array of either.
 		reflect.TypeFor[config.ListenConfig](): func() *jsonschema.Schema {
 			return anyOf(plain("string"), plain("integer"),
@@ -191,7 +203,7 @@ func complexForms() map[reflect.Type]func() *jsonschema.Schema {
 		reflect.TypeFor[config.BootstrappedUpstream](): bootstrappedUpstreamSchema,
 		// conditional.mapping: domain -> comma-separated upstream string.
 		reflect.TypeFor[config.ConditionalUpstreamMapping](): func() *jsonschema.Schema {
-			return openMap(plain("string"))
+			return openMap(anyOf(plain("string"), arrayOf(upstreamSchema())))
 		},
 		// customDNS.mapping: domain -> IP string or list of IP strings.
 		reflect.TypeFor[config.CustomDNSMapping](): func() *jsonschema.Schema {

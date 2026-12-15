@@ -13,19 +13,24 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/mia0x75/brolly/config"
 	"github.com/mia0x75/brolly/util"
 )
 
 // cacheFilePath returns the on-disk path for a source URL: <dir>/<sha256hex(url)>.
-func cacheFilePath(dir, url string) string {
-	sum := sha256.Sum256([]byte(url))
+func cacheFilePath(dir, url string, proxySelection ...string) string {
+	identity := url
+	if len(proxySelection) > 0 {
+		identity = cacheIdentity(url, proxySelection[0])
+	}
+	sum := sha256.Sum256([]byte(identity))
 
 	return filepath.Join(dir, hex.EncodeToString(sum[:]))
 }
 
 // openCached returns a reader over the on-disk body for link, or an error if absent.
-func openCached(dir, link string) (io.ReadCloser, error) {
-	return os.Open(cacheFilePath(dir, link))
+func openCached(dir, link string, selections ...string) (io.ReadCloser, error) {
+	return os.Open(cacheFilePath(dir, link, selections...))
 }
 
 // cacheValidators holds the HTTP validators last seen for a source URL.
@@ -53,15 +58,20 @@ func newCachingDownloader(inner *httpDownloader, dir string) *cachingDownloader 
 	}
 }
 
-func (c *cachingDownloader) conditionalHeader(link string) (http.Header, *os.File) {
+func (c *cachingDownloader) conditionalHeader(link string, selections ...string) (http.Header, *os.File) {
+	selection := ""
+	if len(selections) > 0 {
+		selection = selections[0]
+	}
+	key := cacheIdentity(link, selection)
 	c.mu.Lock()
-	v, ok := c.validators[link]
+	v, ok := c.validators[key]
 	c.mu.Unlock()
 
 	if !ok {
 		return nil, nil
 	}
-	cached, err := os.Open(cacheFilePath(c.dir, link))
+	cached, err := os.Open(cacheFilePath(c.dir, link, selection))
 	if err != nil {
 		return nil, nil
 	}
@@ -88,67 +98,104 @@ func (c *cachingDownloader) conditionalHeader(link string) (http.Header, *os.Fil
 }
 
 func (c *cachingDownloader) DownloadFile(ctx context.Context, link string) (io.ReadCloser, error) {
-	header, cached := c.conditionalHeader(link)
+	return c.downloadFile(ctx, link, "")
+}
+
+func (c *cachingDownloader) DownloadFileWithProxy(ctx context.Context, link, selection string) (io.ReadCloser, error) {
+	return c.downloadFile(ctx, link, selection)
+}
+
+func (c *cachingDownloader) downloadFile(ctx context.Context, link, selection string) (io.ReadCloser, error) {
+	header, cached := c.conditionalHeader(link, selection)
 	defer func() {
 		if cached != nil {
 			_ = cached.Close()
 		}
 	}()
-	resp, err := c.inner.download(ctx, link, header)
+	resp, err := c.downloadWithSelection(ctx, link, selection, header)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, err
-		}
-		// Only serve the stale cached copy when the source was unreachable
-		// (connection/timeout/DNS error). If the host answered with an HTTP error
-		// status (4xx/5xx) it is reachable, so we surface the error and let the
-		// existing in-memory cache stand rather than masking a removed/changed source.
-		_, httpFailure := errors.AsType[*httpStatusError](err)
-		_, oversized := errors.AsType[*downloadSizeError](err)
-		if !httpFailure && !oversized {
-			if cached, openErr := openCached(c.dir, link); openErr == nil {
-				logger().LogAttrs(
-					ctx,
-					slog.LevelWarn,
-					"download failed, using cached copy",
-					slog.String("link", util.RedactURL(link)),
-					slog.Any("error", err),
-				)
-
-				return cached, nil
-			}
-		}
-
-		return nil, err
+		return c.staleOrError(ctx, link, selection, err)
 	}
 
 	if resp.statusCode == http.StatusNotModified {
-		if cached != nil {
-			logger().LogAttrs(ctx, slog.LevelDebug, "source not modified, using cached copy",
-				slog.String("link", util.RedactURL(link)))
-			body := cached
-			cached = nil
-
+		if body := c.serveNotModified(ctx, link, &cached); body != nil {
 			return body, nil
 		}
-
-		// No verified body is available for this 304, so retry without validators.
-		resp, err = c.inner.download(ctx, link, nil)
+		resp, err = c.downloadWithSelection(ctx, link, selection, nil)
 		if err != nil {
 			return nil, err
 		}
-
 		if resp.body == nil {
-			// A forced unconditional GET sends no validators, so a 304 (nil body) is impossible.
 			return nil, fmt.Errorf("unexpected 304 Not Modified on forced unconditional request for '%s'", util.RedactURL(link))
 		}
 	}
 
-	return c.serveAndStore(link, resp)
+	return c.serveAndStore(link, resp, selection)
+}
+
+func (c *cachingDownloader) downloadWithSelection(
+	ctx context.Context, link, selection string, header http.Header,
+) (*downloadResponse, error) {
+	if selection == "" || selection == config.ProxyNone {
+		return c.inner.download(ctx, link, header)
+	}
+	client := c.inner.clientFor(selection)
+	if client == nil {
+		return nil, fmt.Errorf("unknown proxy profile %q", selection)
+	}
+
+	return c.inner.downloadWithClient(ctx, link, header, client)
+}
+
+func (c *cachingDownloader) staleOrError(
+	ctx context.Context, link, selection string, cause error,
+) (io.ReadCloser, error) {
+	if ctx.Err() != nil {
+		return nil, cause
+	}
+	_, httpFailure := errors.AsType[*httpStatusError](cause)
+	_, oversized := errors.AsType[*downloadSizeError](cause)
+	if httpFailure || oversized {
+		return nil, cause
+	}
+	cached, err := openCached(c.dir, link, selection)
+	if err != nil {
+		return nil, cause
+	}
+	logger().LogAttrs(ctx, slog.LevelWarn, "download failed, using cached copy",
+		slog.String("link", util.RedactURL(link)), slog.Any("error", cause))
+
+	return cached, nil
+}
+
+func (c *cachingDownloader) serveNotModified(ctx context.Context, link string, cached **os.File) io.ReadCloser {
+	if *cached == nil {
+		return nil
+	}
+	logger().LogAttrs(ctx, slog.LevelDebug, "source not modified, using cached copy",
+		slog.String("link", util.RedactURL(link)))
+	body := *cached
+	*cached = nil
+
+	return body
+}
+
+func cacheIdentity(link, selection string) string {
+	if selection == "" || selection == config.ProxyNone {
+		return link
+	}
+
+	return link + "\x00" + selection
 }
 
 // serveAndStore stages a download until its consumer accepts the parsed source.
-func (c *cachingDownloader) serveAndStore(link string, resp *downloadResponse) (io.ReadCloser, error) {
+func (c *cachingDownloader) serveAndStore(
+	link string, resp *downloadResponse, selections ...string,
+) (io.ReadCloser, error) {
+	selection := ""
+	if len(selections) > 0 {
+		selection = selections[0]
+	}
 	tmp, err := os.CreateTemp(c.dir, "dl-*.tmp")
 	if err != nil {
 		logger().Warn(
@@ -159,7 +206,8 @@ func (c *cachingDownloader) serveAndStore(link string, resp *downloadResponse) (
 		return resp.body, nil
 	}
 
-	finalPath := cacheFilePath(c.dir, link)
+	finalPath := cacheFilePath(c.dir, link, selection)
+	key := cacheIdentity(link, selection)
 	etag := resp.header.Get("ETag")
 	lastModified := resp.header.Get("Last-Modified")
 
@@ -196,9 +244,9 @@ func (c *cachingDownloader) serveAndStore(link string, resp *downloadResponse) (
 		}
 
 		if statErr != nil || (etag == "" && lastModified == "") {
-			delete(c.validators, link)
+			delete(c.validators, key)
 		} else {
-			c.validators[link] = cacheValidators{file: info, etag: etag, lastModified: lastModified}
+			c.validators[key] = cacheValidators{file: info, etag: etag, lastModified: lastModified}
 		}
 	}
 

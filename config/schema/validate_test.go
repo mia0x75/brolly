@@ -17,6 +17,40 @@ var _ = Describe("ValidateYAML", func() {
 		Expect(errs).Should(BeEmpty())
 	})
 
+	It("accepts per-upstream and per-source proxy profiles", func() {
+		errs, err := schema.ValidateYAML([]byte(`proxies:
+  gateway: socks5://127.0.0.1:2080
+upstreams:
+  groups:
+    default:
+      - 223.5.5.5
+      - upstream: 1.1.1.1
+        proxy: gateway
+conditional:
+  mapping:
+    example.test:
+      - upstream: https://dns.example/dns-query
+        proxy: gateway
+blocking:
+  denylists:
+    ads:
+      - https://example.test/list.txt -proxy=gateway
+      - https://example.com/list3.txt -proxy=none
+`))
+		Expect(err).Should(Succeed())
+		Expect(errs).Should(BeEmpty())
+	})
+
+	It("rejects list source objects", func() {
+		errs, err := schema.ValidateYAML([]byte(`hostsFile:
+  sources:
+    - from: https://example.test/list.txt
+      proxy: none
+`))
+		Expect(err).Should(Succeed())
+		Expect(errs).ShouldNot(BeEmpty())
+	})
+
 	It("reports an unknown top-level key with its path", func() {
 		errs, err := schema.ValidateYAML([]byte("notARealKey: true\n"))
 		Expect(err).Should(Succeed())

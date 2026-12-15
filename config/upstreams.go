@@ -32,6 +32,8 @@ type Upstreams struct {
 	UserAgent string `yaml:"userAgent"`
 	// QUIC-specific connection settings used when DoQ upstreams are configured.
 	QUIC QUICConfig `yaml:"quic"`
+	// ProxyProfiles is populated from the root proxies map after YAML decoding.
+	ProxyProfiles map[string]Secret `yaml:"-"`
 }
 
 type UpstreamGroups map[string][]Upstream

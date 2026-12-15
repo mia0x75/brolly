@@ -372,7 +372,7 @@ func (b *ListCache) localSeedSources(dir string) map[string][]config.BytesSource
 				continue
 			}
 
-			path := cacheFilePath(dir, source.From)
+			path := cacheFilePath(dir, source.From, source.Proxy)
 			if _, err := os.Stat(path); err != nil {
 				if !errors.Is(err, os.ErrNotExist) {
 					logger().Debug("disk seed: cannot stat cache file", slog.Any("error", err), slog.Any("path", path))

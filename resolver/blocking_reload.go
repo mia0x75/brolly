@@ -112,7 +112,7 @@ func (r *ReloadableBlockingResolver) prepare(ctx, lifetime context.Context, cfg 
 	if previous != nil && previous.resolver.cfg.Loading.Downloads == cfg.Loading.Downloads {
 		version.downloader = previous.downloader
 	} else {
-		version.downloader = lists.NewDownloader(cfg.Loading.Downloads, r.transport)
+		version.downloader = lists.NewDownloader(cfg.Loading.Downloads, r.transport, cfg.Loading.ProxyProfiles)
 	}
 	load := lists.PrepareListCache
 	if startup {

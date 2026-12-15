@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -54,12 +55,30 @@ type Configurable interface {
 // tcp-tls // TCP-TLS protocol
 // https // HTTPS protocol
 // quic // DNS-over-QUIC protocol
+// tcp // TCP protocol
 // )
 type NetProtocol uint16
 
+// ProxyNone is equivalent to omitting the proxy selection.
+const ProxyNone = "none"
+
+func proxyName(selection string) string {
+	if selection == ProxyNone {
+		return ""
+	}
+
+	return selection
+}
+
+const (
+	proxySchemeSOCKS5 = "socks5"
+	proxySchemeHTTP   = "http"
+	proxySchemeHTTPS  = "https"
+)
+
 func (n NetProtocol) defaultPort() uint16 {
 	switch n {
-	case NetProtocolTcpUdp:
+	case NetProtocolTcpUdp, NetProtocolTcp:
 		return udpPort
 	case NetProtocolTcpTls:
 		return tlsPort
@@ -265,8 +284,9 @@ func (b *BootstrapDNS) UnmarshalYAML(unmarshal func(any) error) error {
 
 // UnmarshalYAML creates BootstrappedUpstream from YAML
 func (b *BootstrappedUpstream) UnmarshalYAML(unmarshal func(any) error) error {
-	if err := unmarshal(&b.Upstream); err == nil {
-		return nil
+	var address string
+	if err := unmarshal(&address); err == nil {
+		return b.Upstream.UnmarshalText([]byte(address))
 	}
 
 	// bootstrappedUpstream is used to avoid infinite recursion:
@@ -274,6 +294,13 @@ func (b *BootstrappedUpstream) UnmarshalYAML(unmarshal func(any) error) error {
 	var c bootstrappedUpstream
 	if err := unmarshal(&c); err != nil {
 		return fmt.Errorf("failed to unmarshal bootstrapped upstream configuration: %w", err)
+	}
+	c.Proxy = proxyName(c.Proxy)
+	if c.Proxy != "" && c.ResolvFile == "" {
+		if c.Upstream.IsDefault() {
+			return errors.New("bootstrap proxy requires an upstream or resolvFile")
+		}
+		c.Upstream.Proxy = c.Proxy
 	}
 
 	*b = BootstrappedUpstream(c)
@@ -320,6 +347,8 @@ type Config struct {
 	KeyFile string `yaml:"keyFile"`
 	// Bootstrap DNS servers used to resolve DoH/DoT upstream hostnames.
 	BootstrapDNS BootstrapDNS `yaml:"bootstrapDns"`
+	// Named outbound proxy profiles selected independently by upstreams and remote sources.
+	Proxies map[string]Secret `yaml:"proxies"`
 	// Local hosts file resolution settings.
 	HostsFile HostsFile `yaml:"hostsFile"`
 	// When enabled, brolly returns NXDOMAIN immediately for non-FQDN queries.
@@ -548,6 +577,7 @@ type (
 	BootstrappedUpstream bootstrappedUpstream
 	bootstrappedUpstream struct {
 		Upstream Upstream `yaml:"upstream"`
+		Proxy    string   `yaml:"proxy"`
 		IPs      []net.IP `yaml:"ips"`
 		// Optional: read bootstrap nameservers from a resolv.conf(5) file at this path instead of listing them inline.
 		ResolvFile string `yaml:"resolvFile"`
@@ -598,6 +628,8 @@ type SourceLoading struct {
 	RefreshPeriod Duration `default:"4h" yaml:"refreshPeriod"`
 	// HTTP(S) download settings for remote sources.
 	Downloads Downloader `yaml:"downloads"`
+	// ProxyProfiles is populated from the root proxies map after YAML decoding.
+	ProxyProfiles map[string]Secret `yaml:"-"`
 }
 
 func (c *SourceLoading) LogConfig(logger *slog.Logger) {
@@ -1095,6 +1127,9 @@ func (cfg *Config) ParsedTrustedProxies() []*net.IPNet {
 }
 
 func (cfg *Config) validate(logger *slog.Logger) error {
+	if err := cfg.validateProxyConfiguration(); err != nil {
+		return err
+	}
 	cfg.parsedTrustedProxies = nil
 	parsed := make([]*net.IPNet, 0, len(cfg.TrustedProxies))
 	for _, entry := range cfg.TrustedProxies {
@@ -1142,6 +1177,103 @@ func (cfg *Config) validate(logger *slog.Logger) error {
 	}
 
 	return cfg.RebindingProtection.validate()
+}
+
+func (cfg *Config) validateProxyConfiguration() error {
+	if err := validateProxyProfiles(cfg.Proxies); err != nil {
+		return err
+	}
+	cfg.Upstreams.ProxyProfiles = cfg.Proxies
+	cfg.Blocking.Loading.ProxyProfiles = cfg.Proxies
+	cfg.HostsFile.Loading.ProxyProfiles = cfg.Proxies
+	for _, upstreams := range cfg.Upstreams.Groups {
+		for _, upstream := range upstreams {
+			if err := validateProxySelection(cfg.Proxies, upstream.Proxy, upstream.Net); err != nil {
+				return fmt.Errorf("upstreams: %w", err)
+			}
+		}
+	}
+	for _, entry := range cfg.BootstrapDNS {
+		upstream := entry.Upstream
+		if entry.ResolvFile != "" {
+			upstream.Proxy = entry.Proxy
+		}
+		if err := validateProxySelection(cfg.Proxies, upstream.Proxy, upstream.Net); err != nil {
+			return fmt.Errorf("bootstrapDns: %w", err)
+		}
+	}
+	for _, upstreams := range cfg.Conditional.Mapping.Upstreams {
+		for _, upstream := range upstreams {
+			if err := validateProxySelection(cfg.Proxies, upstream.Proxy, upstream.Net); err != nil {
+				return fmt.Errorf("conditional: %w", err)
+			}
+		}
+	}
+	if !cfg.ClientLookup.Upstream.IsDefault() {
+		upstream := cfg.ClientLookup.Upstream
+		if err := validateProxySelection(cfg.Proxies, upstream.Proxy, upstream.Net); err != nil {
+			return fmt.Errorf("clientLookup: %w", err)
+		}
+	}
+	if err := cfg.Blocking.validateProxySelections(cfg.Proxies); err != nil {
+		return err
+	}
+
+	return validateListProxySelections(cfg.Proxies, "hostsFile", cfg.HostsFile.Sources)
+}
+
+func validateProxyProfiles(profiles map[string]Secret) error {
+	for name, address := range profiles {
+		if name == "" || name == ProxyNone || strings.TrimSpace(name) != name {
+			return fmt.Errorf("invalid proxy profile name %q", name)
+		}
+		parsed, err := url.Parse(address.Reveal())
+		if err != nil || parsed.Hostname() == "" {
+			return fmt.Errorf("proxy profile %q must be a URL with a host", name)
+		}
+		if parsed.Path != "" && parsed.Path != "/" || parsed.RawQuery != "" || parsed.Fragment != "" {
+			return fmt.Errorf("proxy profile %q cannot contain a path, query or fragment", name)
+		}
+		if parsed.Port() != "" || strings.HasSuffix(parsed.Host, ":") {
+			if port, err := ConvertPort(parsed.Port()); err != nil || port == 0 {
+				return fmt.Errorf("proxy profile %q has an invalid port", name)
+			}
+		}
+		switch parsed.Scheme {
+		case proxySchemeSOCKS5, proxySchemeHTTP, proxySchemeHTTPS:
+		default:
+			return fmt.Errorf("proxy profile %q has unsupported proxy scheme %q", name, parsed.Scheme)
+		}
+	}
+
+	return nil
+}
+
+func validateProxySelection(profiles map[string]Secret, selection string, protocol NetProtocol) error {
+	if selection == "" || selection == ProxyNone {
+		return nil
+	}
+	address, ok := profiles[selection]
+	if !ok {
+		return fmt.Errorf("unknown proxy profile %q", selection)
+	}
+	parsed, err := url.Parse(address.Reveal())
+	if err != nil {
+		return fmt.Errorf("invalid proxy profile %q", selection)
+	}
+	if parsed.Scheme == proxySchemeSOCKS5 {
+		return nil
+	}
+	switch protocol {
+	case NetProtocolTcpUdp:
+		return errors.New("HTTP proxies cannot proxy UDP DNS; use tcp:// or SOCKS5")
+	case NetProtocolQuic:
+		return errors.New("HTTP proxies cannot proxy DoQ")
+	case NetProtocolTcp, NetProtocolTcpTls, NetProtocolHttps:
+		return nil
+	}
+
+	return nil
 }
 
 // ConvertPort converts string representation into a valid port (0 - 65535)

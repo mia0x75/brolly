@@ -189,7 +189,7 @@ func NewBlockingResolver(ctx context.Context,
 	if err != nil {
 		return nil, fmt.Errorf("failed to create block handler: %w", err)
 	}
-	downloader := lists.NewDownloader(cfg.Loading.Downloads, bootstrap.NewHTTPTransport())
+	downloader := lists.NewDownloader(cfg.Loading.Downloads, bootstrap.NewHTTPTransport(), cfg.Loading.ProxyProfiles)
 	denylistMatcher, allowlistMatcher, err := newListCaches(ctx, cfg, downloader)
 	if err != nil {
 		return nil, err

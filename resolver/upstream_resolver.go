@@ -25,6 +25,7 @@ import (
 	"github.com/mia0x75/brolly/config"
 	"github.com/mia0x75/brolly/log"
 	"github.com/mia0x75/brolly/model"
+	"github.com/mia0x75/brolly/proxy"
 	"github.com/mia0x75/brolly/util"
 
 	"github.com/miekg/dns"
@@ -108,6 +109,7 @@ type upstreamClient interface {
 
 type dnsUpstreamClient struct {
 	tcpClient, udpClient *dns.Client
+	dial                 func(context.Context, string, string) (net.Conn, error)
 	// pool pipelines the DoT path's queries over persistent connections;
 	// nil for the plain tcp+udp client, whose TCP leg is only a rare fallback
 	// (truncation, question mismatch, UDP failure) and so does not benefit from
@@ -171,6 +173,20 @@ func createCertificatePinningVerifier(
 }
 
 func createUpstreamClient(cfg upstreamConfig) upstreamClient {
+	tlsConfig := createUpstreamTLSConfig(cfg)
+	switch cfg.Net {
+	case config.NetProtocolHttps:
+		return createHTTPUpstreamClient(cfg, tlsConfig)
+	case config.NetProtocolTcpTls, config.NetProtocolTcp, config.NetProtocolTcpUdp:
+		return createDNSUpstreamClient(cfg, tlsConfig)
+	case config.NetProtocolQuic:
+		return createQUICUpstreamClient(cfg, tlsConfig)
+	default:
+		panic(fmt.Sprintf("invalid protocol %s", cfg.Net))
+	}
+}
+
+func createUpstreamTLSConfig(cfg upstreamConfig) *tls.Config {
 	tlsConfig := tls.Config{
 		ServerName: cfg.Host,
 		MinVersion: tls.VersionTLS12,
@@ -195,47 +211,86 @@ func createUpstreamClient(cfg upstreamConfig) upstreamClient {
 		tlsConfig.ClientSessionCache = tls.NewLRUClientSessionCache(0)
 	}
 
-	switch cfg.Net {
-	case config.NetProtocolHttps:
-		transport := util.DefaultHTTPTransport()
-		transport.TLSClientConfig = &tlsConfig
+	return &tlsConfig
+}
 
-		return &httpUpstreamClient{
-			userAgent: cfg.UserAgent,
-			upstream:  cfg.String(),
-			client: &http.Client{
-				Transport:     transport,
-				CheckRedirect: checkDoHRedirect,
-			},
-			host: dohHost(cfg.Host),
+func createHTTPUpstreamClient(cfg upstreamConfig, tlsConfig *tls.Config) upstreamClient {
+	transport := util.DefaultHTTPTransport()
+	transport.TLSClientConfig = tlsConfig
+	transport.Proxy = nil
+	if cfg.Proxy != "" && cfg.Proxy != config.ProxyNone {
+		// Keep upstream SNI and certificate pins off the proxy's TLS connection.
+		transport.DialContext = upstreamProxyDialer(cfg, tlsConfig)
+	}
+
+	return &httpUpstreamClient{
+		userAgent: cfg.UserAgent,
+		upstream:  cfg.String(),
+		client: &http.Client{
+			Transport:     transport,
+			CheckRedirect: checkDoHRedirect,
+		},
+		host: dohHost(cfg.Host),
+	}
+}
+
+func createDNSUpstreamClient(cfg upstreamConfig, tlsConfig *tls.Config) upstreamClient {
+	client := &dnsUpstreamClient{tcpClient: &dns.Client{Net: transportTCP}}
+	if cfg.Net == config.NetProtocolTcpTls {
+		client.tcpClient.TLSConfig = tlsConfig
+		client.tcpClient.Net = cfg.Net.String()
+	}
+	if cfg.Net == config.NetProtocolTcpUdp {
+		client.udpClient = &dns.Client{Net: transportUDP}
+	}
+	if cfg.Proxy != "" && cfg.Proxy != config.ProxyNone {
+		client.dial = upstreamProxyDialer(cfg, tlsConfig)
+	} else if client.udpClient == nil {
+		client.pool = newConnPool(client.tcpClient, connPoolMaxInFlight, connPoolIdleTimeout, cfg.Timeout.ToDuration())
+	}
+
+	return client
+}
+
+func createQUICUpstreamClient(cfg upstreamConfig, tlsConfig *tls.Config) upstreamClient {
+	client := newQuicUpstreamClient(tlsConfig, cfg.QUIC)
+	if cfg.Proxy != "" && cfg.Proxy != config.ProxyNone {
+		profile := cfg.ProxyProfiles[cfg.Proxy].Reveal()
+		client.packetDialer = func(ctx context.Context, address string) (net.PacketConn, error) {
+			return proxy.DialPacketConn(ctx, profile)
+		}
+	}
+
+	return client
+}
+
+func upstreamProxyDialer(
+	cfg upstreamConfig, tlsConfig *tls.Config,
+) func(context.Context, string, string) (net.Conn, error) {
+	profile := cfg.ProxyProfiles[cfg.Proxy].Reveal()
+
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		if network == transportUDP {
+			packetConn, err := proxy.DialPacketConn(ctx, profile)
+			if err != nil {
+				return nil, err
+			}
+
+			return proxy.ConnectPacketConn(packetConn, address)
 		}
 
-	case config.NetProtocolTcpTls:
-		tcpClient := &dns.Client{
-			TLSConfig: &tlsConfig,
-			Net:       cfg.Net.String(),
+		conn, err := proxy.DialContext(ctx, profile, transportTCP, address)
+		if err != nil || network != config.NetProtocolTcpTls.String() {
+			return conn, err
+		}
+		tlsConn := tls.Client(conn, tlsConfig.Clone())
+		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			_ = conn.Close()
+
+			return nil, err
 		}
 
-		return &dnsUpstreamClient{
-			tcpClient: tcpClient,
-			pool:      newConnPool(tcpClient, connPoolMaxInFlight, connPoolIdleTimeout, cfg.Timeout.ToDuration()),
-		}
-
-	case config.NetProtocolQuic:
-		return newQuicUpstreamClient(&tlsConfig, cfg.QUIC)
-
-	case config.NetProtocolTcpUdp:
-		return &dnsUpstreamClient{
-			tcpClient: &dns.Client{
-				Net: transportTCP,
-			},
-			udpClient: &dns.Client{
-				Net: transportUDP,
-			},
-		}
-
-	default:
-		panic(fmt.Sprintf("invalid protocol %s", cfg.Net))
+		return tlsConn, nil
 	}
 }
 
@@ -494,7 +549,7 @@ func (r *dnsUpstreamClient) callExternal(
 		if r.pool != nil {
 			resp, rtt, err = r.pool.exchange(ctx, msg, upstreamURL)
 		} else {
-			resp, rtt, err = r.tcpClient.ExchangeContext(ctx, msg, upstreamURL)
+			resp, rtt, err = r.exchange(ctx, r.tcpClient, msg, upstreamURL)
 		}
 
 		if err != nil {
@@ -511,7 +566,17 @@ func (r *dnsUpstreamClient) callExternal(
 func (r *dnsUpstreamClient) exchange(
 	ctx context.Context, client *dns.Client, msg *dns.Msg, upstreamURL string,
 ) (*dns.Msg, time.Duration, error) {
-	conn, err := client.DialContext(ctx, upstreamURL)
+	var conn *dns.Conn
+	var err error
+	if r.dial == nil {
+		conn, err = client.DialContext(ctx, upstreamURL)
+	} else {
+		var rawConn net.Conn
+		rawConn, err = r.dial(ctx, client.Net, upstreamURL)
+		if err == nil {
+			conn = &dns.Conn{Conn: rawConn}
+		}
+	}
 	if err != nil {
 		return nil, 0, err
 	}

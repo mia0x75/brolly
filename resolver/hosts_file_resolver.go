@@ -45,7 +45,7 @@ func NewHostsFileResolver(ctx context.Context,
 		configurable: withConfig(&cfg),
 		typed:        withType("hosts_file"),
 
-		downloader: lists.NewDownloader(cfg.Loading.Downloads, bootstrap.NewHTTPTransport()),
+		downloader: lists.NewDownloader(cfg.Loading.Downloads, bootstrap.NewHTTPTransport(), cfg.Loading.ProxyProfiles),
 	}
 
 	r.hosts.Store(&splitHostsFileData{})
