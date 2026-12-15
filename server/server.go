@@ -1082,6 +1082,16 @@ func (s *Server) resolveQuery(
 
 	defer cancel()
 
+	if opt := request.Req.IsEdns0(); opt != nil && opt.Version() != 0 {
+		badVersion := new(dns.Msg)
+		badVersion.SetRcode(request.Req, dns.RcodeBadVers)
+		badVersion.SetEdns0(opt.UDPSize(), false)
+		response = &model.Response{Res: badVersion, RType: model.ResponseTypeCUSTOMDNS, Reason: "CUSTOM DNS"}
+		query.normalizeResponse(response.Res)
+
+		return response, nil
+	}
+
 	// Hop-scoped EDNS options belong to the client or upstream on the other side of this hop.
 	util.RemoveEdns0HopOptions(request.Req)
 

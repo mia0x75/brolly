@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
+	"testing"
 	"time"
 
 	"github.com/creasty/defaults"
@@ -30,6 +31,7 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/quic-go/quic-go/http3"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -40,6 +42,43 @@ const (
 	httpsBasePort = 6000
 	tlsBasePort   = 8000
 )
+
+func TestResolveValidatesEDNSVersion(t *testing.T) {
+	t.Parallel()
+	server := &Server{
+		cfg: &config.Config{Upstreams: config.Upstreams{Timeout: config.Duration(time.Second)}},
+		queryResolver: resolver.NewCustomDNSResolver(config.CustomDNS{Mapping: config.CustomDNSMapping{
+			"edns.example": {&dns.A{A: net.IPv4(192, 0, 2, 1)}},
+		}}),
+	}
+	for _, tc := range []struct {
+		name        string
+		version     uint8
+		wantRcode   int
+		wantAnswers int
+	}{
+		{name: "EDNS0", version: 0, wantRcode: dns.RcodeSuccess, wantAnswers: 1},
+		{name: "unsupported version", version: 1, wantRcode: dns.RcodeBadVers},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			query := new(dns.Msg).SetQuestion("edns.example.", dns.TypeA)
+			query.SetEdns0(1232, false)
+			query.IsEdns0().SetVersion(tc.version)
+			response, err := server.resolve(t.Context(), &model.Request{Req: query})
+			require.NoError(t, err)
+
+			wire, err := response.Res.Pack()
+			require.NoError(t, err)
+			decoded := new(dns.Msg)
+			require.NoError(t, decoded.Unpack(wire))
+			require.Equal(t, tc.wantRcode, decoded.Rcode)
+			require.Len(t, decoded.Answer, tc.wantAnswers)
+			require.NotNil(t, decoded.IsEdns0())
+			require.Zero(t, decoded.IsEdns0().Version())
+		})
+	}
+}
 
 type closingResolver struct {
 	MockChainedResolver
