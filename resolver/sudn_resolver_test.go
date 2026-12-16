@@ -69,7 +69,8 @@ var _ = Describe("SudnResolver", Label("sudnResolver"), func() {
 						SatisfyAll(
 							HaveResponseType(ResponseTypeSPECIAL),
 							HaveReason("Special-Use Domain Name"),
-						))
+						),
+					)
 			}
 		})
 	})
@@ -190,7 +191,8 @@ var _ = Describe("SudnResolver", Label("sudnResolver"), func() {
 						HaveTTL(BeNumerically("==", 300)),
 						HaveResponseType(ResponseTypeRESOLVED),
 						HaveReturnCode(dns.RcodeSuccess),
-					))
+					),
+				)
 		})
 
 		It("should forward home.arpa. IN DS", func() {
@@ -202,7 +204,8 @@ var _ = Describe("SudnResolver", Label("sudnResolver"), func() {
 						HaveTTL(BeNumerically("==", 300)),
 						HaveResponseType(ResponseTypeRESOLVED),
 						HaveReturnCode(dns.RcodeSuccess),
-					))
+					),
+				)
 		})
 
 		It("should forward non special use domains", func() {

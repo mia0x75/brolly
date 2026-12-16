@@ -50,7 +50,8 @@ var _ = Describe("Conditional DNS resolution tests", func() {
 							SatisfyAll(
 								BeDNSRecord("my.device.lan.", A, "1.2.3.4"),
 								HaveTTL(BeNumerically("==", 123)),
-							))
+							),
+						)
 				})
 
 				By("forwarding 'google.com' to default upstream moka2", func() {
@@ -60,7 +61,8 @@ var _ = Describe("Conditional DNS resolution tests", func() {
 							SatisfyAll(
 								BeDNSRecord("google.com.", A, "5.6.7.8"),
 								HaveTTL(BeNumerically("==", 123)),
-							))
+							),
+						)
 				})
 			})
 		})
@@ -93,7 +95,8 @@ var _ = Describe("Conditional DNS resolution tests", func() {
 							SatisfyAll(
 								BeDNSRecord("my.", A, "5.6.7.8"),
 								HaveTTL(BeNumerically("==", 123)),
-							))
+							),
+						)
 				})
 
 				By("forwarding 'google.com' to default upstream", func() {
@@ -103,7 +106,8 @@ var _ = Describe("Conditional DNS resolution tests", func() {
 							SatisfyAll(
 								BeDNSRecord("google.com.", A, "1.2.3.4"),
 								HaveTTL(BeNumerically("==", 123)),
-							))
+							),
+						)
 				})
 			})
 		})
@@ -138,7 +142,8 @@ var _ = Describe("Conditional DNS resolution tests", func() {
 							SatisfyAll(
 								BeDNSRecord("my.device.home.", A, "1.2.3.4"),
 								HaveTTL(BeNumerically("==", 123)),
-							))
+							),
+						)
 				})
 
 				By("forwarding 'google.com' to default upstream moka2", func() {
@@ -148,7 +153,8 @@ var _ = Describe("Conditional DNS resolution tests", func() {
 							SatisfyAll(
 								BeDNSRecord("google.com.", A, "5.6.7.8"),
 								HaveTTL(BeNumerically("==", 123)),
-							))
+							),
+						)
 				})
 			})
 		})

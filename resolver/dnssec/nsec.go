@@ -151,7 +151,8 @@ func (d *denialSet) nsecNoData() ValidationResult {
 	case rr != nil && !d.lacksType(rr.Hdr.Name, rr.TypeBitMap):
 		d.logger.Warn(
 			fmt.Sprintf("NSEC at %s does not deny type %d: it lists the type or CNAME, or it is from the side of a "+
-				"zone cut that does not hold the type", util.Obfuscate(rr.Hdr.Name), d.qtype))
+				"zone cut that does not hold the type", util.Obfuscate(rr.Hdr.Name), d.qtype),
+		)
 
 		return ValidationResultBogus
 	case rr == nil && !found.empty:

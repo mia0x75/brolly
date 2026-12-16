@@ -62,7 +62,8 @@ var _ = Describe("Domain blocking functionality", func() {
 							SatisfyAll(
 								BeDNSRecord("google.com.", A, "1.2.3.4"),
 								HaveTTL(BeNumerically("==", 123)),
-							))
+							),
+						)
 
 					// Verify warning in logs
 					Expect(getContainerLogs(ctx, brolly)).Should(ContainElement(ContainSubstring("cannot open source: ")))
@@ -140,7 +141,8 @@ var _ = Describe("Domain blocking functionality", func() {
 						SatisfyAll(
 							BeDNSRecord("blockeddomain.com.", A, "0.0.0.0"),
 							HaveTTL(BeNumerically("==", 6*60*60)),
-						))
+						),
+					)
 
 				// No errors should be logged
 				Expect(getContainerLogs(ctx, brolly)).Should(BeEmpty())
@@ -188,7 +190,8 @@ var _ = Describe("Domain blocking functionality", func() {
 							SatisfyAll(
 								BeDNSRecord("blocked.com.", A, "0.0.0.0"),
 								HaveTTL(BeNumerically("==", 6*60*60)),
-							))
+							),
+						)
 				})
 
 				By("blocking subdomains", func() {
@@ -198,7 +201,8 @@ var _ = Describe("Domain blocking functionality", func() {
 							SatisfyAll(
 								BeDNSRecord("subdomain.blocked.com.", A, "0.0.0.0"),
 								HaveTTL(BeNumerically("==", 6*60*60)),
-							))
+							),
+						)
 
 					msg = util.NewMsgWithQuestion("deep.sub.blocked.com.", A)
 					Expect(doDNSRequest(ctx, brolly, msg)).
@@ -206,7 +210,8 @@ var _ = Describe("Domain blocking functionality", func() {
 							SatisfyAll(
 								BeDNSRecord("deep.sub.blocked.com.", A, "0.0.0.0"),
 								HaveTTL(BeNumerically("==", 6*60*60)),
-							))
+							),
+						)
 				})
 
 				By("blocking specific subdomain wildcards", func() {
@@ -216,7 +221,8 @@ var _ = Describe("Domain blocking functionality", func() {
 							SatisfyAll(
 								BeDNSRecord("tracker.ads.example.com.", A, "0.0.0.0"),
 								HaveTTL(BeNumerically("==", 6*60*60)),
-							))
+							),
+						)
 				})
 
 				By("allowing non-matching domains", func() {
@@ -226,7 +232,8 @@ var _ = Describe("Domain blocking functionality", func() {
 							SatisfyAll(
 								BeDNSRecord("google.com.", A, "1.2.3.4"),
 								HaveTTL(BeNumerically("==", 123)),
-							))
+							),
+						)
 				})
 			})
 		})
@@ -277,7 +284,8 @@ var _ = Describe("Domain blocking functionality", func() {
 							SatisfyAll(
 								BeDNSRecord("ad.example.com.", A, "0.0.0.0"),
 								HaveTTL(BeNumerically("==", 6*60*60)),
-							))
+							),
+						)
 
 					msg = util.NewMsgWithQuestion("ads.example.com.", A)
 					Expect(doDNSRequest(ctx, brolly, msg)).
@@ -285,7 +293,8 @@ var _ = Describe("Domain blocking functionality", func() {
 							SatisfyAll(
 								BeDNSRecord("ads.example.com.", A, "0.0.0.0"),
 								HaveTTL(BeNumerically("==", 6*60*60)),
-							))
+							),
+						)
 
 					msg = util.NewMsgWithQuestion("adx.example.com.", A)
 					Expect(doDNSRequest(ctx, brolly, msg)).
@@ -293,7 +302,8 @@ var _ = Describe("Domain blocking functionality", func() {
 							SatisfyAll(
 								BeDNSRecord("adx.example.com.", A, "0.0.0.0"),
 								HaveTTL(BeNumerically("==", 6*60*60)),
-							))
+							),
+						)
 				})
 
 				By("blocking domains matching numeric pattern", func() {
@@ -303,7 +313,8 @@ var _ = Describe("Domain blocking functionality", func() {
 							SatisfyAll(
 								BeDNSRecord("tracker123.example.com.", A, "0.0.0.0"),
 								HaveTTL(BeNumerically("==", 6*60*60)),
-							))
+							),
+						)
 				})
 
 				By("blocking domains matching alternation pattern", func() {
@@ -313,7 +324,8 @@ var _ = Describe("Domain blocking functionality", func() {
 							SatisfyAll(
 								BeDNSRecord("apple.de.", A, "0.0.0.0"),
 								HaveTTL(BeNumerically("==", 6*60*60)),
-							))
+							),
+						)
 
 					msg = util.NewMsgWithQuestion("apple.com.", A)
 					Expect(doDNSRequest(ctx, brolly, msg)).
@@ -321,7 +333,8 @@ var _ = Describe("Domain blocking functionality", func() {
 							SatisfyAll(
 								BeDNSRecord("apple.com.", A, "0.0.0.0"),
 								HaveTTL(BeNumerically("==", 6*60*60)),
-							))
+							),
+						)
 				})
 
 				By("allowing non-matching domains", func() {
@@ -331,7 +344,8 @@ var _ = Describe("Domain blocking functionality", func() {
 							SatisfyAll(
 								BeDNSRecord("google.com.", A, "1.2.3.4"),
 								HaveTTL(BeNumerically("==", 123)),
-							))
+							),
+						)
 
 					// apple.fr should not match the pattern
 					msg = util.NewMsgWithQuestion("apple.fr.", A)
@@ -340,7 +354,8 @@ var _ = Describe("Domain blocking functionality", func() {
 							SatisfyAll(
 								BeDNSRecord("apple.fr.", A, "1.2.3.4"),
 								HaveTTL(BeNumerically("==", 123)),
-							))
+							),
+						)
 				})
 			})
 		})
@@ -565,7 +580,8 @@ var _ = Describe("Domain blocking functionality", func() {
 						SatisfyAll(
 							BeDNSRecord("blocked.com.", A, "0.0.0.0"),
 							HaveTTL(BeNumerically("==", 60)), // 1m = 60s
-						))
+						),
+					)
 			})
 		})
 

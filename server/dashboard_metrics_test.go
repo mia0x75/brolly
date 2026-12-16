@@ -698,7 +698,8 @@ func testDashboardCleanup(t *testing.T, fixture dashboardFixture) {
 	}
 
 	rows, err := storage.GetMetricSeries(
-		storage.DimensionGlobal, storage.GranularityHour, "", fixture.oldHour, fixture.oldHour)
+		storage.DimensionGlobal, storage.GranularityHour, "", fixture.oldHour, fixture.oldHour,
+	)
 	if err != nil {
 		t.Fatalf("storage.GetMetricSeries: %v", err)
 	}
@@ -708,7 +709,8 @@ func testDashboardCleanup(t *testing.T, fixture dashboardFixture) {
 	}
 
 	rows, err = storage.GetMetricSeries(
-		storage.DimensionDomain, storage.GranularityDay, "old.test", fixture.oldDay, fixture.oldDay)
+		storage.DimensionDomain, storage.GranularityDay, "old.test", fixture.oldDay, fixture.oldDay,
+	)
 	if err != nil {
 		t.Fatalf("storage.GetMetricSeries: %v", err)
 	}
@@ -718,7 +720,8 @@ func testDashboardCleanup(t *testing.T, fixture dashboardFixture) {
 	}
 
 	rows, err = storage.GetMetricSeries(
-		storage.DimensionGlobal, storage.GranularityDay, "", fixture.oldDay, fixture.oldDay)
+		storage.DimensionGlobal, storage.GranularityDay, "", fixture.oldDay, fixture.oldDay,
+	)
 	if err != nil {
 		t.Fatalf("storage.GetMetricSeries: %v", err)
 	}
@@ -728,7 +731,8 @@ func testDashboardCleanup(t *testing.T, fixture dashboardFixture) {
 	}
 
 	rows, err = storage.GetMetricSeries(
-		storage.DimensionGlobal, storage.GranularityHour, "", fixture.hourBucket, fixture.hourBucket)
+		storage.DimensionGlobal, storage.GranularityHour, "", fixture.hourBucket, fixture.hourBucket,
+	)
 	if err != nil {
 		t.Fatalf("storage.GetMetricSeries: %v", err)
 	}

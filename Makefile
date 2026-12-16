@@ -1,4 +1,4 @@
-.PHONY: all clean serve_docs generate generate-check dashboard build test test-clean test-make-fuzz test-release-gating race fuzz e2e-test e2e-test-coverage lint run fmt docker-build help check-tools check-go check-docker check-bun codeql check-codeql
+.PHONY: all clean serve_docs generate generate-check dashboard build test test-clean test-make-fuzz test-release-gating race fuzz e2e-test e2e-test-coverage lint run fmt format-go docker-build help check-tools check-go check-docker check-bun codeql check-codeql
 .DEFAULT_GOAL:=help
 
 VERSION?=$(shell git describe --always --tags)
@@ -114,12 +114,16 @@ serve_docs: check-docker ## serves online docs using Docker
 GENERATED_FILES := '*.gen.go' '*_enum.go' api/mocks_test.go lists/mocks_test.go \
 	'*_mock.go' '*_mock_test.go' docs/config.schema.json
 
+# An inherited go.work that does not include this module breaks 'go tool' lookups and linting.
+GOWORK_GUARD := if ! go list -m -f '{{.Dir}}' | grep -Fxq "$(CURDIR)"; then export GOWORK=off; fi
+
 .PHONY: generate-go
 generate-go: check-go
 	@set -e; unset GOOS GOARCH; \
-	if ! go list -m -f '{{.Dir}}' | grep -Fxq "$(CURDIR)"; then export GOWORK=off; fi; \
+	$(GOWORK_GUARD); \
 	go tool mockery; \
-	go generate ./...
+	go generate ./...; \
+	$(MAKE) --no-print-directory format-go
 
 generate: check-go ## Go generate
 ifdef GO_SKIP_GENERATE
@@ -281,13 +285,19 @@ race: check-go ## run tests with race detector
 	go tool ginkgo --label-filter="!e2e" --race -r ${GINKGO_PROCS}
 
 lint: check-go fmt ## run golangcli-lint checks
+	@set -e; $(GOWORK_GUARD); \
 	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANG_LINT_VERSION) run --timeout 5m
 
 run: build ## Build and run binary
 	./$(BIN_OUT_DIR)/$(BINARY_NAME)
 
 fmt: check-go ## gofmt and goimports all go files
-	find . -type d \( -name node_modules -o -name vendor -o -name .git \) -prune -o -name '*.go' -print0 | xargs -0 -r go tool gofumpt -l -w -extra
+	@$(MAKE) --no-print-directory format-go
+
+.PHONY: format-go
+format-go:
+	@set -e; $(GOWORK_GUARD); \
+	find . -type d \( -name node_modules -o -name vendor -o -name .git \) -prune -o -name '*.go' -print0 | xargs -0 -r go tool gofumpt -l -w -extra; \
 	find . -type d \( -name node_modules -o -name vendor -o -name .git \) -prune -o -name '*.go' -print0 | xargs -0 -r go tool goimports -w
 
 docker-build: check-docker generate ## Build docker image

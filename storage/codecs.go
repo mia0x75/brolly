@@ -54,6 +54,7 @@ func responseTypes() []typeCode {
 func queryTypeCode(value string) int                 { return encodeType(value, queryTypes()) }
 func responseTypeCode(value string) int              { return encodeType(value, responseTypes()) }
 func queryTypeName(code int, fallback string) string { return decodeType(code, fallback, queryTypes()) }
+
 func responseTypeName(code int, fallback string) string {
 	return decodeType(code, fallback, responseTypes())
 }

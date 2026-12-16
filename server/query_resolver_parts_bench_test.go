@@ -54,12 +54,14 @@ func newQueryResolverPartsSequential(
 	parts.blocking, parts.blErr = resolver.NewReloadableBlockingResolver(ctx, cfg, bootstrap)
 	parts.queryLogging, parts.qlErr = resolver.NewQueryLoggingResolver(ctx, cfg.QueryLog)
 	parts.condUpstream, parts.cuErr = resolver.NewConditionalUpstreamResolver(
-		ctx, cfg.Conditional, cfg.Upstreams, bootstrap)
+		ctx, cfg.Conditional, cfg.Upstreams, bootstrap,
+	)
 	parts.hostsFile, parts.hfErr = resolver.NewHostsFileResolver(ctx, cfg.HostsFile, bootstrap)
 	parts.cachingResolver, parts.crErr = resolver.NewCachingResolver(ctx, cfg.Caching, cfg.DNSSEC)
 
 	parts.clientNames, parts.cnErr = resolver.NewClientNamesResolver(
-		ctx, cfg.ClientLookup, cfg.Upstreams, bootstrap, parts.customDNS, parts.hostsFile)
+		ctx, cfg.ClientLookup, cfg.Upstreams, bootstrap, parts.customDNS, parts.hostsFile,
+	)
 	parts.dnssecResolver, parts.dsErr = resolver.NewDNSSECResolver(ctx, cfg.DNSSEC, parts.upstreamTree)
 
 	return parts

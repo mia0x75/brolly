@@ -325,7 +325,8 @@ var _ = Describe("ClientResolver", Label("clientNamesResolver"), func() {
 					SatisfyAll(
 						HaveResponseType(ResponseTypeRESOLVED),
 						HaveReturnCode(dns.RcodeSuccess),
-					))
+					),
+				)
 
 			Expect(request.ClientNames).Should(ConsistOf("client123"))
 		})
@@ -336,7 +337,8 @@ var _ = Describe("ClientResolver", Label("clientNamesResolver"), func() {
 					SatisfyAll(
 						HaveResponseType(ResponseTypeRESOLVED),
 						HaveReturnCode(dns.RcodeSuccess),
-					))
+					),
+				)
 
 			Expect(request.ClientNames).Should(ConsistOf("1.2.3.4"))
 		})
@@ -366,7 +368,8 @@ var _ = Describe("ClientResolver", Label("clientNamesResolver"), func() {
 					SatisfyAll(
 						HaveResponseType(ResponseTypeRESOLVED),
 						HaveReturnCode(dns.RcodeSuccess),
-					))
+					),
+				)
 
 			Expect(request.ClientNames).Should(ConsistOf("client7"))
 		})
@@ -378,7 +381,8 @@ var _ = Describe("ClientResolver", Label("clientNamesResolver"), func() {
 					SatisfyAll(
 						HaveResponseType(ResponseTypeRESOLVED),
 						HaveReturnCode(dns.RcodeSuccess),
-					))
+					),
+				)
 
 			Expect(request.ClientNames).Should(ConsistOf("client7"))
 		})
@@ -389,7 +393,8 @@ var _ = Describe("ClientResolver", Label("clientNamesResolver"), func() {
 					SatisfyAll(
 						HaveResponseType(ResponseTypeRESOLVED),
 						HaveReturnCode(dns.RcodeSuccess),
-					))
+					),
+				)
 
 			Expect(request.ClientNames).Should(ConsistOf("client7", "client8"))
 		})
@@ -437,7 +442,8 @@ var _ = Describe("ClientResolver", Label("clientNamesResolver"), func() {
 								SatisfyAll(
 									HaveResponseType(ResponseTypeRESOLVED),
 									HaveReturnCode(dns.RcodeSuccess),
-								))
+								),
+							)
 
 						Expect(request.ClientNames).Should(ConsistOf("host1"))
 					})
@@ -449,7 +455,8 @@ var _ = Describe("ClientResolver", Label("clientNamesResolver"), func() {
 								SatisfyAll(
 									HaveResponseType(ResponseTypeRESOLVED),
 									HaveReturnCode(dns.RcodeSuccess),
-								))
+								),
+							)
 
 						Expect(request.ClientNames).Should(ConsistOf("host1"))
 						// use cache -> call count 1
@@ -467,7 +474,8 @@ var _ = Describe("ClientResolver", Label("clientNamesResolver"), func() {
 								SatisfyAll(
 									HaveResponseType(ResponseTypeRESOLVED),
 									HaveReturnCode(dns.RcodeSuccess),
-								))
+								),
+							)
 
 						// no cache -> call count 2
 						Expect(request.ClientNames).Should(ConsistOf("host1"))
@@ -498,7 +506,8 @@ var _ = Describe("ClientResolver", Label("clientNamesResolver"), func() {
 							SatisfyAll(
 								HaveResponseType(ResponseTypeRESOLVED),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 
 					Expect(request.ClientNames).Should(ConsistOf("myhost1", "myhost2"))
 					Expect(testUpstream.GetCallCount()).Should(Equal(1))
@@ -531,7 +540,8 @@ var _ = Describe("ClientResolver", Label("clientNamesResolver"), func() {
 							SatisfyAll(
 								HaveResponseType(ResponseTypeRESOLVED),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 
 					Expect(request.ClientNames).Should(ConsistOf("host1"))
 					Expect(testUpstream.GetCallCount()).Should(Equal(1))
@@ -557,7 +567,8 @@ var _ = Describe("ClientResolver", Label("clientNamesResolver"), func() {
 							SatisfyAll(
 								HaveResponseType(ResponseTypeRESOLVED),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 
 					Expect(request.ClientNames).Should(ConsistOf("myhost2"))
 					Expect(testUpstream.GetCallCount()).Should(Equal(1))
@@ -588,7 +599,8 @@ var _ = Describe("ClientResolver", Label("clientNamesResolver"), func() {
 							SatisfyAll(
 								HaveResponseType(ResponseTypeRESOLVED),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 
 					Expect(request.ClientNames).Should(ConsistOf("192.168.178.25"))
 					Expect(testUpstream.GetCallCount()).Should(Equal(1))
@@ -608,7 +620,8 @@ var _ = Describe("ClientResolver", Label("clientNamesResolver"), func() {
 							SatisfyAll(
 								HaveResponseType(ResponseTypeRESOLVED),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 
 					Expect(request.ClientNames).Should(ConsistOf("192.168.178.25"))
 				})
@@ -625,7 +638,8 @@ var _ = Describe("ClientResolver", Label("clientNamesResolver"), func() {
 							SatisfyAll(
 								HaveResponseType(ResponseTypeRESOLVED),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 					Expect(request.ClientNames).Should(BeEmpty())
 				})
 			})
@@ -641,7 +655,8 @@ var _ = Describe("ClientResolver", Label("clientNamesResolver"), func() {
 							SatisfyAll(
 								HaveResponseType(ResponseTypeRESOLVED),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 
 					Expect(request.ClientNames).Should(ConsistOf("192.168.178.25"))
 				})

@@ -58,7 +58,8 @@ var _ = Describe("Query type filtering", func() {
 					SatisfyAll(
 						BeDNSRecord("example.com.", A, "1.2.3.4"),
 						HaveTTL(BeNumerically("==", 123)),
-					))
+					),
+				)
 		})
 	})
 

@@ -75,7 +75,8 @@ var _ = Describe("EDNS Client Subnet (ECS)", func() {
 						SatisfyAll(
 							BeDNSRecord("example.com.", A, "1.2.3.4"),
 							HaveTTL(BeNumerically("==", 300)),
-						))
+						),
+					)
 			})
 		})
 	})
@@ -109,7 +110,8 @@ var _ = Describe("EDNS Client Subnet (ECS)", func() {
 						SatisfyAll(
 							BeDNSRecord("example.com.", A, "1.2.3.4"),
 							HaveTTL(BeNumerically("==", 300)),
-						))
+						),
+					)
 			})
 		})
 	})
@@ -144,7 +146,8 @@ var _ = Describe("EDNS Client Subnet (ECS)", func() {
 						SatisfyAll(
 							BeDNSRecord("example.com.", A, "1.2.3.4"),
 							HaveTTL(BeNumerically("==", 300)),
-						))
+						),
+					)
 			})
 		})
 	})

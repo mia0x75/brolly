@@ -77,7 +77,8 @@ var _ = Describe("EdeResolver", func() {
 						HaveResponseType(ResponseTypeCUSTOMDNS),
 						HaveReturnCode(dns.RcodeSuccess),
 						Not(HaveEdnsOption(dns.EDNS0EDE)),
-					))
+					),
+				)
 
 			// delegated to next resolver
 			Expect(m.Calls).Should(HaveLen(1))
@@ -114,7 +115,8 @@ var _ = Describe("EdeResolver", func() {
 								HaveField("InfoCode", Equal(dns.ExtendedErrorCodeForgedAnswer)),
 								HaveField("ExtraText", Equal("Test")),
 							)),
-					))
+					),
+				)
 		})
 
 		When("resolver returns a blocked response carrying the matched rule", func() {
@@ -137,7 +139,8 @@ var _ = Describe("EdeResolver", func() {
 									HaveField("InfoCode", Equal(dns.ExtendedErrorCodeBlocked)),
 									HaveField("ExtraText", Equal("BLOCKED CNAME (ads: *.docler.com)")),
 								)),
-						))
+						),
+					)
 			})
 		})
 
@@ -159,7 +162,8 @@ var _ = Describe("EdeResolver", func() {
 							WithTransform(extractEdeOption,
 								HaveField("InfoCode", Equal(dns.ExtendedErrorCodeBlocked)),
 							),
-						))
+						),
+					)
 			})
 		})
 
@@ -184,7 +188,8 @@ var _ = Describe("EdeResolver", func() {
 							WithTransform(extractEdeOption,
 								HaveField("InfoCode", Equal(dns.ExtendedErrorCodeDNSBogus)),
 							),
-						))
+						),
+					)
 			})
 		})
 
@@ -231,7 +236,8 @@ var _ = Describe("EdeResolver", func() {
 							WithTransform(extractEdeOption,
 								WithTransform(func(o dns.EDNS0_EDE) int { return len(o.ExtraText) },
 									BeNumerically("<=", maxEDETextLength))),
-						))
+						),
+					)
 			})
 		})
 
@@ -252,7 +258,8 @@ var _ = Describe("EdeResolver", func() {
 							HaveNoAnswer(),
 							HaveReturnCode(dns.RcodeSuccess),
 							Not(HaveEdnsOption(dns.EDNS0EDE)),
-						))
+						),
+					)
 
 				// delegated to next resolver
 				Expect(m.Calls).Should(HaveLen(1))

@@ -22,7 +22,8 @@ var _ = Describe("Container user", func() {
 		func(ctx context.Context, user string, configMode int64) {
 			req := buildBrollyContainerRequest(createTempFile(
 				"upstreams:", "  groups:", "    default:", "      - 127.0.0.1",
-				"ports:", "  dns: "+strconv.Itoa(e2eDNSPort)))
+				"ports:", "  dns: "+strconv.Itoa(e2eDNSPort),
+			))
 			req.Files[0].FileMode = configMode
 
 			baseConfigModifier := req.ConfigModifier

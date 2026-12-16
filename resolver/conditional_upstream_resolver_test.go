@@ -218,7 +218,8 @@ var _ = Describe("ConditionalUpstreamResolver", Label("conditionalResolver"), fu
 							HaveResponseType(ResponseTypeCONDITIONAL),
 							HaveReason("CONDITIONAL"),
 							HaveReturnCode(dns.RcodeRefused),
-						))
+						),
+					)
 
 				// no call to next resolver
 				Expect(m.Calls).Should(BeEmpty())
@@ -235,7 +236,8 @@ var _ = Describe("ConditionalUpstreamResolver", Label("conditionalResolver"), fu
 								HaveResponseType(ResponseTypeCONDITIONAL),
 								HaveReason("CONDITIONAL"),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 
 					// no call to next resolver
 					Expect(m.Calls).Should(BeEmpty())
@@ -251,7 +253,8 @@ var _ = Describe("ConditionalUpstreamResolver", Label("conditionalResolver"), fu
 								HaveResponseType(ResponseTypeCONDITIONAL),
 								HaveReason("CONDITIONAL"),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 					// no call to next resolver
 					Expect(m.Calls).Should(BeEmpty())
 				})
@@ -267,7 +270,8 @@ var _ = Describe("ConditionalUpstreamResolver", Label("conditionalResolver"), fu
 							HaveResponseType(ResponseTypeCONDITIONAL),
 							HaveReason("CONDITIONAL"),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 				// no call to next resolver
 				Expect(m.Calls).Should(BeEmpty())
 			})
@@ -282,7 +286,8 @@ var _ = Describe("ConditionalUpstreamResolver", Label("conditionalResolver"), fu
 							HaveResponseType(ResponseTypeCONDITIONAL),
 							HaveReason("CONDITIONAL"),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 				// no call to next resolver
 				Expect(m.Calls).Should(BeEmpty())
 			},
@@ -300,7 +305,8 @@ var _ = Describe("ConditionalUpstreamResolver", Label("conditionalResolver"), fu
 							HaveResponseType(ResponseTypeCONDITIONAL),
 							HaveReason("CONDITIONAL"),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 				// no call to next resolver
 				Expect(m.Calls).Should(BeEmpty())
 			},
@@ -317,7 +323,8 @@ var _ = Describe("ConditionalUpstreamResolver", Label("conditionalResolver"), fu
 						SatisfyAll(
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 				m.AssertExpectations(GinkgoT())
 			})
 		})
@@ -370,7 +377,8 @@ var _ = Describe("ConditionalUpstreamResolver", Label("conditionalResolver"), fu
 							HaveResponseType(ResponseTypeCONDITIONAL),
 							HaveReason("CONDITIONAL"),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 
 				// no call to next resolver
 				Expect(m.Calls).Should(BeEmpty())
@@ -413,7 +421,8 @@ var _ = Describe("ConditionalUpstreamResolver", Label("conditionalResolver"), fu
 							BeDNSRecord("www.source.test.", A, "192.192.192.192"),
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 
 				Expect(*seen).Should(Equal("www.source.test."))
 			})
@@ -472,7 +481,8 @@ var _ = Describe("ConditionalUpstreamResolver", Label("conditionalResolver"), fu
 							HaveNoAnswer(),
 							HaveResponseType(ResponseTypeCONDITIONAL),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 
 				Expect(m.Calls).Should(BeEmpty())
 			})
@@ -495,7 +505,8 @@ var _ = Describe("ConditionalUpstreamResolver", Label("conditionalResolver"), fu
 							BeDNSRecord("www.source.test.", A, "192.192.192.192"),
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 
 				Expect(*seen).Should(Equal("www.source.test."))
 				Expect(m.Calls).Should(HaveLen(1))
@@ -531,7 +542,8 @@ var _ = Describe("ConditionalUpstreamResolver", Label("conditionalResolver"), fu
 							HaveResponseType(ResponseTypeCONDITIONAL),
 							HaveReason("CONDITIONAL"),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 
 				// no call to next resolver
 				Expect(m.Calls).Should(BeEmpty())

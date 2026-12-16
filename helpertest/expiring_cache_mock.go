@@ -16,11 +16,21 @@ import (
 func NewMockExpiringCache[T any](t interface {
 	mock.TestingT
 	Cleanup(func())
-}) *MockExpiringCache[T] {
+},
+) *MockExpiringCache[T] {
+	if helper, ok := t.(interface{ Helper() }); ok {
+		helper.Helper()
+	}
+
 	mock := &MockExpiringCache[T]{}
 	mock.Mock.Test(t)
 
-	t.Cleanup(func() { mock.AssertExpectations(t) })
+	t.Cleanup(func() {
+		if helper, ok := t.(interface{ Helper() }); ok {
+			helper.Helper()
+		}
+		mock.AssertExpectations(t)
+	})
 
 	return mock
 }
@@ -106,7 +116,7 @@ type MockExpiringCache_Get_Call[T any] struct {
 
 // Get is a helper method to define mock.On call
 //   - key string
-func (_e *MockExpiringCache_Expecter[T]) Get(key interface{}) *MockExpiringCache_Get_Call[T] {
+func (_e *MockExpiringCache_Expecter[T]) Get(key any) *MockExpiringCache_Get_Call[T] {
 	return &MockExpiringCache_Get_Call[T]{Call: _e.mock.On("Get", key)}
 }
 
@@ -169,7 +179,7 @@ type MockExpiringCache_GetContext_Call[T any] struct {
 // GetContext is a helper method to define mock.On call
 //   - ctx context.Context
 //   - key string
-func (_e *MockExpiringCache_Expecter[T]) GetContext(ctx interface{}, key interface{}) *MockExpiringCache_GetContext_Call[T] {
+func (_e *MockExpiringCache_Expecter[T]) GetContext(ctx, key any) *MockExpiringCache_GetContext_Call[T] {
 	return &MockExpiringCache_GetContext_Call[T]{Call: _e.mock.On("GetContext", ctx, key)}
 }
 
@@ -216,7 +226,7 @@ type MockExpiringCache_Put_Call[T any] struct {
 //   - key string
 //   - val *T
 //   - expiration time.Duration
-func (_e *MockExpiringCache_Expecter[T]) Put(key interface{}, val interface{}, expiration interface{}) *MockExpiringCache_Put_Call[T] {
+func (_e *MockExpiringCache_Expecter[T]) Put(key, val, expiration any) *MockExpiringCache_Put_Call[T] {
 	return &MockExpiringCache_Put_Call[T]{Call: _e.mock.On("Put", key, val, expiration)}
 }
 

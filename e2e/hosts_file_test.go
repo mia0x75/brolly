@@ -78,7 +78,8 @@ var _ = Describe("Hosts file resolver", func() {
 						SatisfyAll(
 							BeDNSRecord("myhost.example.", A, "192.168.1.1"),
 							HaveTTL(BeNumerically("==", 300)),
-						))
+						),
+					)
 			})
 
 			It("should resolve multiple hosts from the file", func(ctx context.Context) {
@@ -88,7 +89,8 @@ var _ = Describe("Hosts file resolver", func() {
 						SatisfyAll(
 							BeDNSRecord("server.example.", A, "10.0.0.1"),
 							HaveTTL(BeNumerically("==", 300)),
-						))
+						),
+					)
 			})
 		})
 	})
@@ -149,7 +151,8 @@ var _ = Describe("Hosts file resolver", func() {
 						SatisfyAll(
 							BeDNSRecord("myhost.example.", A, "192.168.1.1"),
 							HaveTTL(BeNumerically("==", 120)),
-						))
+						),
+					)
 			})
 		})
 	})

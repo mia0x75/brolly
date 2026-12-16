@@ -164,7 +164,8 @@ filtered, local, other, dropped, errors, total_latency_ms FROM metrics
 WHERE kind_id = (SELECT id FROM kinds WHERE granularity = ? AND dimension = ?) AND bucket_start = 0 AND entity_id = (SELECT id FROM entities WHERE value = ?)`,
 				spec.Granularity, dimension, spec.Granularity).Scan(
 				&got.Total, &got.Blocked, &got.Cached, &got.Forwarded, &got.Filtered,
-				&got.Local, &got.Other, &got.Dropped, &got.Errors, &got.TotalLatencyMs)
+				&got.Local, &got.Other, &got.Dropped, &got.Errors, &got.TotalLatencyMs,
+			)
 			require.NoError(t, err)
 			require.Equal(t, want, got, "%s/%s", spec.Granularity, dimension)
 		}

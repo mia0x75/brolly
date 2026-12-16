@@ -180,7 +180,8 @@ func startStreamTestServer(t *testing.T, network string, writeTimeout time.Durat
 		dnsServer.WriteTimeout = writeTimeout
 	}
 	dnsServer.Listener = newDNSStreamListener(
-		&streamTestListener{conn: near, closed: make(chan struct{})}, dnsServer.WriteTimeout)
+		&streamTestListener{conn: near, closed: make(chan struct{})}, dnsServer.WriteTimeout,
+	)
 	result := &streamTestServer{
 		server: &Server{
 			cfg: &config.Config{Upstreams: config.Upstreams{Timeout: config.Duration(time.Second)}},

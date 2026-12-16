@@ -528,7 +528,8 @@ func newQueryResolverParts(
 		},
 		func() {
 			parts.condUpstream, parts.cuErr = resolver.NewConditionalUpstreamResolver(
-				ctx, cfg.Conditional, cfg.Upstreams, bootstrap)
+				ctx, cfg.Conditional, cfg.Upstreams, bootstrap,
+			)
 		},
 		func() {
 			parts.hostsFile, parts.hfErr = resolver.NewHostsFileResolver(ctx, cfg.HostsFile, bootstrap)
@@ -544,7 +545,8 @@ func newQueryResolverParts(
 			// client name resolution consults local reverse sources (custom DNS, hosts file)
 			// before the rDNS upstream
 			parts.clientNames, parts.cnErr = resolver.NewClientNamesResolver(
-				ctx, cfg.ClientLookup, cfg.Upstreams, bootstrap, parts.customDNS, parts.hostsFile)
+				ctx, cfg.ClientLookup, cfg.Upstreams, bootstrap, parts.customDNS, parts.hostsFile,
+			)
 		},
 		func() {
 			// UpstreamTree is passed to the DNSSEC resolver so it can query for DNSKEY/DS records

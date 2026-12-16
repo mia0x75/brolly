@@ -87,6 +87,9 @@ linters:
     - recvcheck
     - wrapcheck
   settings:
+    funlen:
+      lines: 100
+      statements: 60
     ginkgolinter:
       forbid-focus-container: true
     mnd:

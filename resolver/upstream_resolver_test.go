@@ -375,7 +375,8 @@ var _ = Describe("UpstreamResolver", Label("upstreamResolver"), func() {
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
 							HaveTTL(BeNumerically("==", 123)),
-							HaveReason(fmt.Sprintf("RESOLVED (%s)", sutConfig.Upstream))),
+							HaveReason(fmt.Sprintf("RESOLVED (%s)", sutConfig.Upstream)),
+						),
 					)
 			})
 		})
@@ -392,7 +393,8 @@ var _ = Describe("UpstreamResolver", Label("upstreamResolver"), func() {
 							HaveNoAnswer(),
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeNameError),
-							HaveReason(fmt.Sprintf("RESOLVED (%s)", sutConfig.Upstream))),
+							HaveReason(fmt.Sprintf("RESOLVED (%s)", sutConfig.Upstream)),
+						),
 					)
 			})
 		})
@@ -454,7 +456,8 @@ var _ = Describe("UpstreamResolver", Label("upstreamResolver"), func() {
 								HaveResponseType(ResponseTypeRESOLVED),
 								HaveReturnCode(dns.RcodeSuccess),
 								HaveTTL(BeNumerically("==", 123)),
-							))
+							),
+						)
 				})
 
 				By("3 attempts with timeout -> should return error", func() {
@@ -486,7 +489,8 @@ var _ = Describe("UpstreamResolver", Label("upstreamResolver"), func() {
 								HaveResponseType(ResponseTypeRESOLVED),
 								HaveReturnCode(dns.RcodeSuccess),
 								HaveTTL(BeNumerically("==", 123)),
-							))
+							),
+						)
 				})
 			})
 		})
@@ -776,7 +780,8 @@ var _ = Describe("UpstreamResolver", Label("upstreamResolver"), func() {
 							HaveReturnCode(dns.RcodeSuccess),
 							HaveTTL(BeNumerically("==", 123)),
 							HaveReason(fmt.Sprintf("RESOLVED (%s)", sutConfig.Upstream)),
-						))
+						),
+					)
 			})
 		})
 		When("Configured DoH resolver returns wrong http status code", func() {
@@ -803,7 +808,8 @@ var _ = Describe("UpstreamResolver", Label("upstreamResolver"), func() {
 				_, err := sut.Resolve(ctx, newRequest("example.com.", A))
 				Expect(err).Should(HaveOccurred())
 				Expect(err.Error()).Should(
-					ContainSubstring("http return content type should be 'application/dns-message', but was 'text'"))
+					ContainSubstring("http return content type should be 'application/dns-message', but was 'text'"),
+				)
 			})
 		})
 		When("Configured DoH resolver returns a body larger than a DNS message", func() {
@@ -819,7 +825,8 @@ var _ = Describe("UpstreamResolver", Label("upstreamResolver"), func() {
 				_, err := sut.Resolve(ctx, newRequest("example.com.", A))
 				Expect(err).Should(HaveOccurred())
 				Expect(err.Error()).Should(ContainSubstring(
-					fmt.Sprintf("response body is larger than %d bytes", dns.MaxMsgSize)))
+					fmt.Sprintf("response body is larger than %d bytes", dns.MaxMsgSize),
+				))
 			})
 		})
 		When("Configured DoH resolver closes the connection mid-body", func() {
@@ -862,7 +869,8 @@ var _ = Describe("UpstreamResolver", Label("upstreamResolver"), func() {
 				Expect(err.Error()).Should(Or(
 					ContainSubstring("no such host"),
 					ContainSubstring("i/o timeout"),
-					ContainSubstring("Temporary failure in name resolution")))
+					ContainSubstring("Temporary failure in name resolution"),
+				))
 			})
 		})
 	})
@@ -892,7 +900,8 @@ var _ = Describe("UpstreamResolver", Label("upstreamResolver"), func() {
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
 							HaveTTL(BeNumerically("==", 123)),
-						))
+						),
+					)
 			})
 		})
 
@@ -954,7 +963,8 @@ var _ = Describe("UpstreamResolver", Label("upstreamResolver"), func() {
 								BeDNSRecord("example.com.", A, "123.124.122.122"),
 								HaveResponseType(ResponseTypeRESOLVED),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 				}
 
 				Expect(mockUpstream.GetCallCount()).Should(Equal(3))

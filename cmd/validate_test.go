@@ -172,7 +172,8 @@ var _ = Describe("Validate command", func() {
 			Expect(hook.LastRecord().Message).Should(Equal("Configuration is valid"))
 		} else {
 			Expect(err).Should(MatchError(
-				ContainSubstring("ports.admin without authentication requires an explicit loopback IP")))
+				ContainSubstring("ports.admin without authentication requires an explicit loopback IP"),
+			))
 			Expect(hook.Messages()).ShouldNot(ContainElement("Configuration is valid"))
 		}
 	},

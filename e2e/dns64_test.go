@@ -69,7 +69,8 @@ var _ = Describe("DNS64 e2e tests", Label("e2e"), func() {
 						SatisfyAll(
 							BeDNSRecord("ipv4only.example.com.", AAAA, "64:ff9b::c000:201"),
 							HaveTTL(BeNumerically("<=", 300)),
-						))
+						),
+					)
 				})
 
 				By("verifying TTL matches A record TTL", func() {
@@ -126,7 +127,8 @@ var _ = Describe("DNS64 e2e tests", Label("e2e"), func() {
 						SatisfyAll(
 							BeDNSRecord("ipv6native.example.com.", AAAA, "2001:db8::1"),
 							HaveTTL(BeNumerically("<=", 300)),
-						))
+						),
+					)
 				})
 
 				By("verifying no A query was made (no synthesis)", func() {
@@ -185,7 +187,8 @@ var _ = Describe("DNS64 e2e tests", Label("e2e"), func() {
 					SatisfyAll(
 						BeDNSRecord("cname.example.com.", CNAME, "ipv4only.example.com."),
 						BeDNSRecord("cname.example.com.", AAAA, "64:ff9b::c000:202"),
-					))
+					),
+				)
 			})
 		})
 
@@ -331,7 +334,8 @@ var _ = Describe("DNS64 e2e tests", Label("e2e"), func() {
 					SatisfyAll(
 						BeDNSRecord("ipv4only.example.com.", AAAA, "64:ff9b::c000:205"),
 						BeDNSRecord("ipv4only.example.com.", AAAA, "2001:db8:1:c000:2:500::"),
-					))
+					),
+				)
 			})
 		})
 

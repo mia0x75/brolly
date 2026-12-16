@@ -568,7 +568,8 @@ var _ = Describe("root command", func() {
 		Expect(err).Should(MatchError(ContainSubstring("certificate signed by unknown authority")))
 		var summary statsSummary
 		Expect(client.getJSON(GinkgoT().Context(), "/api/stats/summary", nil, &summary)).Should(
-			MatchError(ContainSubstring("certificate signed by unknown authority")))
+			MatchError(ContainSubstring("certificate signed by unknown authority")),
+		)
 	})
 
 	Describe("printOkOrError function", func() {

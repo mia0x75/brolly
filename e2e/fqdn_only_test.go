@@ -61,7 +61,8 @@ var _ = Describe("FQDN only mode", func() {
 					SatisfyAll(
 						BeDNSRecord("example.com.", A, "1.2.3.4"),
 						HaveTTL(BeNumerically("==", 123)),
-					))
+					),
+				)
 		})
 	})
 
@@ -83,7 +84,8 @@ var _ = Describe("FQDN only mode", func() {
 					SatisfyAll(
 						BeDNSRecord("myserver.", A, "5.6.7.8"),
 						HaveTTL(BeNumerically("==", 300)),
-					))
+					),
+				)
 		})
 	})
 })

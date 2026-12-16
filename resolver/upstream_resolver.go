@@ -645,7 +645,8 @@ func (r *dnsUpstreamClient) exchangeUDPWithTCPFallback(
 		tcpResp, tcpRTT, tcpErr := r.exchange(ctx, r.tcpClient, msg, upstreamURL)
 		if tcpErr != nil {
 			return nil, 0, fmt.Errorf(
-				"UDP response question section doesn't match the request and TCP fallback failed: %w", tcpErr)
+				"UDP response question section doesn't match the request and TCP fallback failed: %w", tcpErr,
+			)
 		}
 
 		resp, rtt = tcpResp, tcpRTT
@@ -841,7 +842,8 @@ func (r *UpstreamResolver) Resolve(ctx context.Context, request *model.Request) 
 			}
 
 			ips.Next()
-		}))
+		}),
+	)
 	if err != nil {
 		return nil, fmt.Errorf("upstream %s failed (attempts=%d): %w", r.cfg.String(), attempts, err)
 	}

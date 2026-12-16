@@ -40,7 +40,8 @@ var _ = Describe("Ports.ProxyProtocol", func() {
 		}
 
 		Expect(ports.validate()).Should(MatchError(ContainSubstring(
-			`ports.proxyProtocol contains duplicate listener family "https"`)))
+			`ports.proxyProtocol contains duplicate listener family "https"`,
+		)))
 	})
 
 	It("rejects listener families without a configured port", func() {
@@ -50,7 +51,8 @@ var _ = Describe("Ports.ProxyProtocol", func() {
 		}
 
 		Expect(ports.validate()).Should(MatchError(ContainSubstring(
-			`ports.proxyProtocol includes "tls" but ports.tls is empty`)))
+			`ports.proxyProtocol includes "tls" but ports.tls is empty`,
+		)))
 	})
 })
 

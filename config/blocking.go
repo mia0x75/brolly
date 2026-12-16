@@ -252,7 +252,8 @@ func (c *Blocking) BlockIPs() ([]net.IP, error) {
 	if len(ips) == 0 {
 		return nil, fmt.Errorf(
 			"unknown blockType '%s', please use one of: ZeroIP, NxDomain, Refused "+
-				"or specify destination IP address(es)", c.BlockType)
+				"or specify destination IP address(es)", c.BlockType,
+		)
 	}
 
 	return ips, nil

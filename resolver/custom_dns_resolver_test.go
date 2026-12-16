@@ -281,7 +281,8 @@ var _ = Describe("CustomDNSResolver", func() {
 								HaveResponseType(ResponseTypeCUSTOMDNS),
 								HaveReason("CUSTOM DNS"),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 					// will not delegate to next resolver
 					m.AssertNotCalled(GinkgoT(), "Resolve", mock.Anything)
 				})
@@ -294,7 +295,8 @@ var _ = Describe("CustomDNSResolver", func() {
 								HaveResponseType(ResponseTypeCUSTOMDNS),
 								HaveReason("CUSTOM DNS"),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 					// will not delegate to next resolver
 					m.AssertNotCalled(GinkgoT(), "Resolve", mock.Anything)
 				})
@@ -307,7 +309,8 @@ var _ = Describe("CustomDNSResolver", func() {
 								HaveResponseType(ResponseTypeCUSTOMDNS),
 								HaveReason("CUSTOM DNS"),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 					// will not delegate to next resolver
 					m.AssertNotCalled(GinkgoT(), "Resolve", mock.Anything)
 				})
@@ -320,7 +323,8 @@ var _ = Describe("CustomDNSResolver", func() {
 								HaveResponseType(ResponseTypeCUSTOMDNS),
 								HaveReason("CUSTOM DNS"),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 					// will not delegate to next resolver
 					m.AssertNotCalled(GinkgoT(), "Resolve", mock.Anything)
 				})
@@ -337,7 +341,8 @@ var _ = Describe("CustomDNSResolver", func() {
 								HaveResponseType(ResponseTypeCUSTOMDNS),
 								HaveReason("CUSTOM DNS"),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 					// will not delegate to next resolver
 					m.AssertNotCalled(GinkgoT(), "Resolve", mock.Anything)
 				})
@@ -348,7 +353,8 @@ var _ = Describe("CustomDNSResolver", func() {
 								HaveNoAnswer(),
 								HaveResponseType(ResponseTypeRESOLVED),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 
 					// delegate was executed
 					m.AssertExpectations(GinkgoT())
@@ -360,7 +366,8 @@ var _ = Describe("CustomDNSResolver", func() {
 								HaveNoAnswer(),
 								HaveResponseType(ResponseTypeRESOLVED),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 
 					// delegate was executed
 					m.AssertExpectations(GinkgoT())
@@ -377,7 +384,8 @@ var _ = Describe("CustomDNSResolver", func() {
 							HaveResponseType(ResponseTypeCUSTOMDNS),
 							HaveReason("CUSTOM DNS"),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 				// will not delegate to next resolver
 				m.AssertNotCalled(GinkgoT(), "Resolve", mock.Anything)
 			})
@@ -393,7 +401,8 @@ var _ = Describe("CustomDNSResolver", func() {
 								HaveResponseType(ResponseTypeCUSTOMDNS),
 								HaveReason("CUSTOM DNS"),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 
 					// will not delegate to next resolver
 					m.AssertNotCalled(GinkgoT(), "Resolve", mock.Anything)
@@ -407,12 +416,14 @@ var _ = Describe("CustomDNSResolver", func() {
 									HaveLen(2),
 									ContainElements(
 										BeDNSRecord("multiple.ips.", A, "192.168.143.123"),
-										BeDNSRecord("multiple.ips.", A, "192.168.143.125")),
+										BeDNSRecord("multiple.ips.", A, "192.168.143.125"),
+									),
 								)),
 								HaveResponseType(ResponseTypeCUSTOMDNS),
 								HaveReason("CUSTOM DNS"),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 
 					// will not delegate to next resolver
 					m.AssertNotCalled(GinkgoT(), "Resolve", mock.Anything)
@@ -459,12 +470,14 @@ var _ = Describe("CustomDNSResolver", func() {
 								WithTransform(ToAnswer, SatisfyAll(
 									HaveLen(1),
 									ContainElements(
-										BeDNSRecord("cname.domain.", CNAME, "custom.domain.")),
+										BeDNSRecord("cname.domain.", CNAME, "custom.domain."),
+									),
 								)),
 								HaveResponseType(ResponseTypeCUSTOMDNS),
 								HaveReason("CUSTOM DNS"),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 
 					// will not delegate to next resolver
 					m.AssertNotCalled(GinkgoT(), "Resolve", mock.Anything)
@@ -479,12 +492,14 @@ var _ = Describe("CustomDNSResolver", func() {
 									HaveLen(2),
 									ContainElements(
 										BeDNSRecord("cname.domain.", CNAME, "custom.domain."),
-										BeDNSRecord("custom.domain.", A, "192.168.143.123")),
+										BeDNSRecord("custom.domain.", A, "192.168.143.123"),
+									),
 								)),
 								HaveResponseType(ResponseTypeCUSTOMDNS),
 								HaveReason("CUSTOM DNS"),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 
 					// will not delegate to next resolver
 					m.AssertNotCalled(GinkgoT(), "Resolve", mock.Anything)
@@ -497,12 +512,14 @@ var _ = Describe("CustomDNSResolver", func() {
 									HaveLen(2),
 									ContainElements(
 										BeDNSRecord("cname.ip6.", CNAME, "ip6.domain."),
-										BeDNSRecord("ip6.domain.", AAAA, "2001:db8:85a3::8a2e:370:7334")),
+										BeDNSRecord("ip6.domain.", AAAA, "2001:db8:85a3::8a2e:370:7334"),
+									),
 								)),
 								HaveResponseType(ResponseTypeCUSTOMDNS),
 								HaveReason("CUSTOM DNS"),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 
 					// will not delegate to next resolver
 					m.AssertNotCalled(GinkgoT(), "Resolve", mock.Anything)
@@ -524,12 +541,14 @@ var _ = Describe("CustomDNSResolver", func() {
 							SatisfyAll(
 								WithTransform(ToAnswer, SatisfyAll(
 									ContainElements(
-										BeDNSRecord("cname.example.", CNAME, "example.com.")),
+										BeDNSRecord("cname.example.", CNAME, "example.com."),
+									),
 								)),
 								HaveResponseType(ResponseTypeCUSTOMDNS),
 								HaveReason("CUSTOM DNS"),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 
 					// will delegate to next resolver
 					m.AssertCalled(GinkgoT(), "Resolve", mock.Anything)
@@ -565,12 +584,14 @@ var _ = Describe("CustomDNSResolver", func() {
 					SatisfyAll(
 						WithTransform(ToAnswer, SatisfyAll(
 							ContainElements(
-								BeDNSRecord("cname.example.", CNAME, "example.com.")),
+								BeDNSRecord("cname.example.", CNAME, "example.com."),
+							),
 						)),
 						HaveResponseType(ResponseTypeCUSTOMDNS),
 						HaveReason("CUSTOM DNS"),
 						HaveReturnCode(dns.RcodeSuccess),
-					))
+					),
+				)
 			})
 		})
 		When("Querying other record types", func() {
@@ -580,12 +601,14 @@ var _ = Describe("CustomDNSResolver", func() {
 						SatisfyAll(
 							WithTransform(ToAnswer, SatisfyAll(
 								ContainElements(
-									BeDNSRecord("srv.", SRV, "0 5 12345 service")),
+									BeDNSRecord("srv.", SRV, "0 5 12345 service"),
+								),
 							)),
 							HaveResponseType(ResponseTypeCUSTOMDNS),
 							HaveReason("CUSTOM DNS"),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 			It("Returns a TXT response", func() {
 				Expect(sut.Resolve(ctx, newRequest("txt", TXT))).
@@ -593,12 +616,14 @@ var _ = Describe("CustomDNSResolver", func() {
 						SatisfyAll(
 							WithTransform(ToAnswer, SatisfyAll(
 								ContainElements(
-									BeDNSRecord("txt.", TXT, "space separated value")),
+									BeDNSRecord("txt.", TXT, "space separated value"),
+								),
 							)),
 							HaveResponseType(ResponseTypeCUSTOMDNS),
 							HaveReason("CUSTOM DNS"),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 		})
 		When("An unsupported DNS record type is defined in the config", func() {
@@ -610,7 +635,8 @@ var _ = Describe("CustomDNSResolver", func() {
 								WithTransform(ToAnswer, BeEmpty()),
 								HaveResponseType(ResponseTypeCUSTOMDNS),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 				})
 			})
 		})
@@ -624,13 +650,15 @@ var _ = Describe("CustomDNSResolver", func() {
 							HaveLen(2),
 							ContainElements(
 								BeDNSRecord("https.zone.", HTTPS, `1 . alpn="h3,h2" ipv4hint="192.168.1.10"`),
-								BeDNSRecord("https.zone.", HTTPS, `2 alt.https.zone. alpn="h2" port="8443"`)),
+								BeDNSRecord("https.zone.", HTTPS, `2 alt.https.zone. alpn="h2" port="8443"`),
+							),
 						)),
 						HaveTTL(BeNumerically("==", 1800)),
 						HaveResponseType(ResponseTypeCUSTOMDNS),
 						HaveReason("CUSTOM DNS"),
 						HaveReturnCode(dns.RcodeSuccess),
-					))
+					),
+				)
 
 				// will not delegate to next resolver
 				m.AssertNotCalled(GinkgoT(), "Resolve", mock.Anything)
@@ -644,7 +672,8 @@ var _ = Describe("CustomDNSResolver", func() {
 								ContainElements(BeDNSRecord("alias.zone.", HTTPS, "0 pool.svc.example.")),
 							)),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 			It("returns SVCB records for an SVCB query", func() {
 				Expect(sut.Resolve(ctx, newRequest("_dns.resolver.zone.", SVCB))).
@@ -653,11 +682,13 @@ var _ = Describe("CustomDNSResolver", func() {
 							WithTransform(ToAnswer, SatisfyAll(
 								HaveLen(1),
 								ContainElements(
-									BeDNSRecord("_dns.resolver.zone.", SVCB, `1 dns.resolver.zone. alpn="dot" port="853"`)),
+									BeDNSRecord("_dns.resolver.zone.", SVCB, `1 dns.resolver.zone. alpn="dot" port="853"`),
+								),
 							)),
 							HaveResponseType(ResponseTypeCUSTOMDNS),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 			It("does not answer an HTTPS query with an SVCB record, or the other way round", func() {
 				By("HTTPS query for a name with SVCB records", func() {
@@ -667,7 +698,8 @@ var _ = Describe("CustomDNSResolver", func() {
 								WithTransform(ToAnswer, BeEmpty()),
 								HaveResponseType(ResponseTypeCUSTOMDNS),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 				})
 
 				By("SVCB query for a name with HTTPS records", func() {
@@ -677,7 +709,8 @@ var _ = Describe("CustomDNSResolver", func() {
 								WithTransform(ToAnswer, BeEmpty()),
 								HaveResponseType(ResponseTypeCUSTOMDNS),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 				})
 			})
 			It("keeps answering the address records of the same name", func() {
@@ -689,7 +722,8 @@ var _ = Describe("CustomDNSResolver", func() {
 								ContainElements(BeDNSRecord("https.zone.", A, "192.168.1.10")),
 							)),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 			It("answers a subdomain under the queried name without sharing the zone record", func() {
 				subdomain, err := sut.Resolve(ctx, newRequest("www.https.zone.", HTTPS))
@@ -705,13 +739,16 @@ var _ = Describe("CustomDNSResolver", func() {
 						HaveLen(2),
 						ContainElements(
 							BeDNSRecord("www.https.zone.", HTTPS, `1 . alpn="h3,h2" ipv4hint="192.168.1.10"`),
-							BeDNSRecord("www.https.zone.", HTTPS, `2 alt.https.zone. alpn="h2" port="8443"`)),
-					)))
+							BeDNSRecord("www.https.zone.", HTTPS, `2 alt.https.zone. alpn="h2" port="8443"`),
+						),
+					)),
+				)
 				Expect(apex).Should(
 					WithTransform(ToAnswer, SatisfyAll(
 						HaveLen(2),
 						HaveEach(WithTransform(func(rr dns.RR) string { return rr.Header().Name }, Equal("https.zone."))),
-					)))
+					)),
+				)
 			})
 		})
 		When("A zone entry has a record type custom DNS cannot answer from", func() {
@@ -726,7 +763,8 @@ var _ = Describe("CustomDNSResolver", func() {
 							HaveResponseType(ResponseTypeCUSTOMDNS),
 							HaveReason("CUSTOM DNS"),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 			It("answers the zone apex although the zone carries SOA and NS records", func() {
 				Expect(sut.Resolve(ctx, newRequest("apex.zone.", A))).
@@ -737,7 +775,8 @@ var _ = Describe("CustomDNSResolver", func() {
 								ContainElements(BeDNSRecord("apex.zone.", A, "9.9.9.9")),
 							)),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 			It("returns NODATA for an unmapped query type instead of an error", func() {
 				Expect(sut.Resolve(ctx, newRequest("ns.zone.", TXT))).
@@ -746,7 +785,8 @@ var _ = Describe("CustomDNSResolver", func() {
 							WithTransform(ToAnswer, BeEmpty()),
 							HaveResponseType(ResponseTypeCUSTOMDNS),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 			It("returns NODATA when that unsupported type itself is requested", func() {
 				Expect(sut.Resolve(ctx, newRequest("unsupported.mixed.", dns.Type(dns.TypeCAA)))).
@@ -755,7 +795,8 @@ var _ = Describe("CustomDNSResolver", func() {
 							WithTransform(ToAnswer, BeEmpty()),
 							HaveResponseType(ResponseTypeCUSTOMDNS),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 		})
 		When("Reverse DNS request is received", func() {
@@ -768,12 +809,14 @@ var _ = Describe("CustomDNSResolver", func() {
 									HaveLen(2),
 									ContainElements(
 										BeDNSRecord("123.143.168.192.in-addr.arpa.", PTR, "custom.domain."),
-										BeDNSRecord("123.143.168.192.in-addr.arpa.", PTR, "multiple.ips.")),
+										BeDNSRecord("123.143.168.192.in-addr.arpa.", PTR, "multiple.ips."),
+									),
 								)),
 								HaveResponseType(ResponseTypeCUSTOMDNS),
 								HaveReason("CUSTOM DNS"),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 
 					// will not delegate to next resolver
 					m.AssertNotCalled(GinkgoT(), "Resolve", mock.Anything)
@@ -790,12 +833,14 @@ var _ = Describe("CustomDNSResolver", func() {
 										BeDNSRecord("4.3.3.7.0.7.3.0.e.2.a.8.0.0.0.0.0.0.0.0.3.a.5.8.8.b.d.0.1.0.0.2.ip6.arpa.",
 											PTR, "ip6.domain."),
 										BeDNSRecord("4.3.3.7.0.7.3.0.e.2.a.8.0.0.0.0.0.0.0.0.3.a.5.8.8.b.d.0.1.0.0.2.ip6.arpa.",
-											PTR, "multiple.ips.")),
+											PTR, "multiple.ips."),
+									),
 								)),
 								HaveResponseType(ResponseTypeCUSTOMDNS),
 								HaveReason("CUSTOM DNS"),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 
 					// will not delegate to next resolver
 					m.AssertNotCalled(GinkgoT(), "Resolve", mock.Anything)
@@ -812,12 +857,14 @@ var _ = Describe("CustomDNSResolver", func() {
 									HaveLen(2),
 									ContainElements(
 										BeDNSRecord("123.143.168.192.IN-ADDR.ARPA.", PTR, "custom.domain."),
-										BeDNSRecord("123.143.168.192.IN-ADDR.ARPA.", PTR, "multiple.ips.")),
+										BeDNSRecord("123.143.168.192.IN-ADDR.ARPA.", PTR, "multiple.ips."),
+									),
 								)),
 								HaveResponseType(ResponseTypeCUSTOMDNS),
 								HaveReason("CUSTOM DNS"),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 
 					// will not delegate to next resolver
 					m.AssertNotCalled(GinkgoT(), "Resolve", mock.Anything)
@@ -834,12 +881,14 @@ var _ = Describe("CustomDNSResolver", func() {
 										BeDNSRecord("4.3.3.7.0.7.3.0.E.2.A.8.0.0.0.0.0.0.0.0.3.A.5.8.8.B.D.0.1.0.0.2.IP6.ARPA.",
 											PTR, "ip6.domain."),
 										BeDNSRecord("4.3.3.7.0.7.3.0.E.2.A.8.0.0.0.0.0.0.0.0.3.A.5.8.8.B.D.0.1.0.0.2.IP6.ARPA.",
-											PTR, "multiple.ips.")),
+											PTR, "multiple.ips."),
+									),
 								)),
 								HaveResponseType(ResponseTypeCUSTOMDNS),
 								HaveReason("CUSTOM DNS"),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 
 					// will not delegate to next resolver
 					m.AssertNotCalled(GinkgoT(), "Resolve", mock.Anything)
@@ -856,7 +905,8 @@ var _ = Describe("CustomDNSResolver", func() {
 							HaveResponseType(ResponseTypeCUSTOMDNS),
 							HaveReason("CUSTOM DNS"),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 				// will not delegate to next resolver
 				m.AssertNotCalled(GinkgoT(), "Resolve", mock.Anything)
 			})
@@ -887,7 +937,8 @@ var _ = Describe("CustomDNSResolver", func() {
 						SatisfyAll(
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 
 				// delegate was executed
 				m.AssertExpectations(GinkgoT())
@@ -926,7 +977,8 @@ var _ = Describe("CustomDNSResolver", func() {
 						SatisfyAll(
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 
 				Expect(*seen).Should(Equal("www.source.test."))
 			})
@@ -949,7 +1001,8 @@ var _ = Describe("CustomDNSResolver", func() {
 							BeDNSRecord("www.nomatch.test.", A, "192.192.192.192"),
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 
 				Expect(*seen).Should(Equal("www.nomatch.test."))
 				Expect(m.Calls).Should(HaveLen(1))
@@ -973,7 +1026,8 @@ var _ = Describe("CustomDNSResolver", func() {
 						SatisfyAll(
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 
 				Expect(*seen).Should(Equal("www.source.test."))
 				Expect(m.Calls).Should(HaveLen(1))
@@ -1012,7 +1066,8 @@ var _ = Describe("CustomDNSResolver", func() {
 							HaveResponseType(ResponseTypeCUSTOMDNS),
 							HaveReason("CUSTOM DNS"),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 
 				// will not delegate to next resolver
 				m.AssertNotCalled(GinkgoT(), "Resolve", mock.Anything)
@@ -1028,7 +1083,8 @@ var _ = Describe("CustomDNSResolver", func() {
 							HaveResponseType(ResponseTypeCUSTOMDNS),
 							HaveReason("CUSTOM DNS"),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 
 				// will not delegate to next resolver
 				m.AssertNotCalled(GinkgoT(), "Resolve", mock.Anything)
@@ -1043,7 +1099,8 @@ var _ = Describe("CustomDNSResolver", func() {
 							HaveResponseType(ResponseTypeCUSTOMDNS),
 							HaveReason("CUSTOM DNS"),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 
 				// will not delegate to next resolver
 				m.AssertNotCalled(GinkgoT(), "Resolve", mock.Anything)
@@ -1070,7 +1127,8 @@ var _ = Describe("CustomDNSResolver", func() {
 							HaveResponseType(ResponseTypeCUSTOMDNS),
 							HaveReason("CUSTOM DNS"),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 
 				// will not delegate to next resolver
 				m.AssertNotCalled(GinkgoT(), "Resolve", mock.Anything)

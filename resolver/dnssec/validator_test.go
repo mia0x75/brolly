@@ -1081,11 +1081,13 @@ var _ = Describe("DNSSECValidator", func() {
 			question := dns.Question{Name: name(0), Qtype: dns.TypeA, Qclass: dns.ClassINET}
 
 			Expect(v.Validate(ctx, &dns.Msg{Answer: answer}, question)).Should(SatisfyAll(
-				HaveField("Result", ValidationResultBogus), HaveField("RanOut", true)))
+				HaveField("Result", ValidationResultBogus), HaveField("RanOut", true),
+			))
 
 			// The first link alone ends without the data asked for, and without the proof of that
 			Expect(v.Validate(ctx, &dns.Msg{Answer: answer[2:4]}, question)).Should(SatisfyAll(
-				HaveField("Result", ValidationResultBogus), HaveField("RanOut", false)))
+				HaveField("Result", ValidationResultBogus), HaveField("RanOut", false),
+			))
 
 			// An answer of signed.example. for a validator that may make one upstream query of the
 			// three that the chain of trust takes
@@ -1438,7 +1440,8 @@ var _ = Describe("DNSSECValidator", func() {
 
 			bigKSK, _, n, d := generateBigExponentRSAKey(chain.child)
 			dnsKeySig := signRRsetWithBigExponent(
-				[]dns.RR{bigKSK, chain.childKey}, dns.TypeDNSKEY, bigKSK, n, d)
+				[]dns.RR{bigKSK, chain.childKey}, dns.TypeDNSKEY, bigKSK, n, d,
+			)
 
 			absentKey, _, _ := newSignedZoneKey(chain.child)
 			dsRRset := make([]dns.RR, 0, 3)
@@ -2859,7 +2862,8 @@ var _ = Describe("DNSSECValidator", func() {
 					Res: &dns.Msg{
 						Rcode: dns.RcodeServerFailure,
 					},
-				}, nil)
+				}, nil,
+			)
 
 			// Create a response that has RRSIG (will trigger validation chain)
 			response := &dns.Msg{
@@ -3584,7 +3588,8 @@ var _ = Describe("DNSSECValidator", func() {
 					Res: &dns.Msg{
 						Rcode: dns.RcodeSuccess,
 					},
-				}, nil)
+				}, nil,
+			)
 
 			result := sut.ValidateResponse(ctx, response, question)
 

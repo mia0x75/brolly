@@ -45,7 +45,8 @@ func TestBootstrapDialFallsBackAfterTimeout(t *testing.T) {
 						}
 
 						return &model.Response{Res: reply}, nil
-					}).Once()
+					},
+				).Once()
 
 				var dialed []string
 				cfg := &bootstrapConfig{connectIPVersion: config.IPVersionV4, timeout: config.Duration(time.Second)}
@@ -88,7 +89,8 @@ func TestBootstrapDialTimeoutPreservesDeadlineAndErrors(t *testing.T) {
 				}
 
 				return &model.Response{Res: reply}, nil
-			}).Once()
+			},
+		).Once()
 
 		cfg := &bootstrapConfig{connectIPVersion: config.IPVersionV4, timeout: config.Duration(time.Second)}
 		b := &Bootstrap{resolver: m, configurable: withConfig(cfg), typed: withType("bootstrap")}

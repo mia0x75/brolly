@@ -279,7 +279,8 @@ var _ = Describe("DNSSECResolver", func() {
 					// unsigned answer; the local resolver may even assert AD, which we must not propagate
 					response.AuthenticatedData = true
 					mockUpstream.On("Resolve", mock.Anything).Return(
-						&model.Response{Res: response, RType: rType}, nil)
+						&model.Response{Res: response, RType: rType}, nil,
+					)
 
 					resp, err := sut.Resolve(ctx, request)
 					Expect(err).Should(Succeed())
@@ -305,7 +306,8 @@ var _ = Describe("DNSSECResolver", func() {
 			DescribeTable("rejects unsigned public-upstream responses with SERVFAIL",
 				func(rType model.ResponseType) {
 					mockUpstream.On("Resolve", mock.Anything).Return(
-						&model.Response{Res: response, RType: rType}, nil)
+						&model.Response{Res: response, RType: rType}, nil,
+					)
 
 					resp, err := sut.Resolve(ctx, request)
 					Expect(err).Should(Succeed())
@@ -332,10 +334,12 @@ var _ = Describe("DNSSECResolver", func() {
 					res := &dns.Msg{Answer: answer}
 					res.AuthenticatedData = true
 					mockUpstream.On("Resolve", mock.Anything).Return(
-						&model.Response{Res: res, RType: model.ResponseTypeRESOLVED}, nil).Once()
+						&model.Response{Res: res, RType: model.ResponseTypeRESOLVED}, nil,
+					).Once()
 				}
 				mockUpstream.On("Resolve", mock.Anything).Return(
-					&model.Response{Res: new(dns.Msg), RType: model.ResponseTypeRESOLVED}, nil)
+					&model.Response{Res: new(dns.Msg), RType: model.ResponseTypeRESOLVED}, nil,
+				)
 				for i, answer := range answers {
 					resp, err := sut.Resolve(ctx, request)
 					Expect(err).Should(Succeed())
@@ -359,7 +363,8 @@ var _ = Describe("DNSSECResolver", func() {
 						// unsigned answer under the default root anchor: bogus without CD
 						response.AuthenticatedData = true
 						mockUpstream.On("Resolve", mock.Anything).Return(
-							&model.Response{Res: response, RType: rType}, nil)
+							&model.Response{Res: response, RType: rType}, nil,
+						)
 
 						resp, err := sut.Resolve(ctx, request)
 						Expect(err).Should(Succeed())
@@ -396,7 +401,8 @@ var _ = Describe("DNSSECResolver", func() {
 						Signature:   "invalid",
 					})
 					mockUpstream.On("Resolve", mock.Anything).Return(
-						&model.Response{Res: response, RType: model.ResponseTypeRESOLVED}, nil)
+						&model.Response{Res: response, RType: model.ResponseTypeRESOLVED}, nil,
+					)
 
 					resp, err := sut.Resolve(ctx, request)
 					Expect(err).Should(Succeed())
@@ -1232,7 +1238,8 @@ var _ = Describe("DNSSECResolver", func() {
 					replies = []*dns.Msg{{Answer: signed(a)}}
 					noData := &dns.Msg{Ns: slices.Concat(
 						signed(newRR("example.com. 300 IN SOA ns.example.com. hostmaster.example.com. 1 3600 600 86400 300")),
-						signed(newRR("example.com. 300 IN NSEC unsigned.example.com. A NS SOA RRSIG NSEC DNSKEY")))}
+						signed(newRR("example.com. 300 IN NSEC unsigned.example.com. A NS SOA RRSIG NSEC DNSKEY")),
+					)}
 					resolve := mockUpstream.ResolveFn
 					mockUpstream.ResolveFn = func(ctx context.Context, req *model.Request) (*model.Response, error) {
 						if req.Req.Question[0].Qtype != dns.TypeAAAA {

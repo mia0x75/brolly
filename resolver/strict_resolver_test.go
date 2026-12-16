@@ -156,7 +156,8 @@ var _ = Describe("StrictResolver", Label("strictResolver"), func() {
 									HaveTTL(BeNumerically("==", 123)),
 									HaveResponseType(ResponseTypeRESOLVED),
 									HaveReturnCode(dns.RcodeSuccess),
-								))
+								),
+							)
 					})
 				})
 				When("first upstream times-out", func() {
@@ -177,7 +178,8 @@ var _ = Describe("StrictResolver", Label("strictResolver"), func() {
 								HaveTTL(BeNumerically("==", 123)),
 								HaveResponseType(ResponseTypeRESOLVED),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 					})
 				})
 				When("all upstreams timeout", func() {
@@ -214,7 +216,8 @@ var _ = Describe("StrictResolver", Label("strictResolver"), func() {
 								HaveTTL(BeNumerically("==", 123)),
 								HaveResponseType(ResponseTypeRESOLVED),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 				})
 			})
 			When("None are working", func() {
@@ -245,7 +248,8 @@ var _ = Describe("StrictResolver", Label("strictResolver"), func() {
 							HaveTTL(BeNumerically("==", 123)),
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 		})
 	})

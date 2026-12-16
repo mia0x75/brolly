@@ -429,7 +429,8 @@ var _ = Describe("DNSSEC validation", Label("dnssec"), func() {
 						"unsigned answer accepted for a DNSSEC-signed zone")
 					Expect(resp.AuthenticatedData).Should(BeFalse())
 					Expect(resp.Answer).ShouldNot(ContainElement(
-						BeDNSRecord("example.", A, "203.0.113.77")))
+						BeDNSRecord("example.", A, "203.0.113.77"),
+					))
 					ede := util.GetEdns0Option[*dns.EDNS0_EDE](resp)
 					Expect(ede).ShouldNot(BeNil())
 					Expect(ede.InfoCode).Should(Equal(dns.ExtendedErrorCodeRRSIGsMissing))
@@ -446,7 +447,8 @@ var _ = Describe("DNSSEC validation", Label("dnssec"), func() {
 
 						Expect(resp.Rcode).Should(Equal(dns.RcodeSuccess))
 						Expect(resp.Answer).Should(ContainElement(
-							BeDNSRecord("example.", A, "203.0.113.77")))
+							BeDNSRecord("example.", A, "203.0.113.77"),
+						))
 						Expect(resp.AuthenticatedData).Should(BeFalse())
 					})
 			})
@@ -505,7 +507,8 @@ var _ = Describe("DNSSEC validation", Label("dnssec"), func() {
 						Expect(err).Should(Succeed())
 
 						Expect(resp.Answer).ShouldNot(ContainElement(
-							BeDNSRecord("example.", A, "203.0.113.77")),
+							BeDNSRecord("example.", A, "203.0.113.77"),
+						),
 							"forged unsigned answer replayed from cache after upstream shutdown")
 					})
 
@@ -518,7 +521,8 @@ var _ = Describe("DNSSEC validation", Label("dnssec"), func() {
 						resp, err := doDNSRequest(ctx, brolly, msg)
 						Expect(err).Should(Succeed())
 						Expect(resp.Answer).Should(ContainElement(
-							BeDNSRecord("example.", A, "203.0.113.77")))
+							BeDNSRecord("example.", A, "203.0.113.77"),
+						))
 
 						// The upstream disappears; any later answer comes from the cache.
 						Expect(mokka.Terminate(ctx)).Should(Succeed())
@@ -530,7 +534,8 @@ var _ = Describe("DNSSEC validation", Label("dnssec"), func() {
 						Expect(err).Should(Succeed())
 						Expect(resp.Rcode).Should(Equal(dns.RcodeServerFailure))
 						Expect(resp.Answer).ShouldNot(ContainElement(
-							BeDNSRecord("example.", A, "203.0.113.77")),
+							BeDNSRecord("example.", A, "203.0.113.77"),
+						),
 							"answer fetched with CD served to a client without CD")
 					})
 			})
@@ -575,7 +580,8 @@ var _ = Describe("DNSSEC validation", Label("dnssec"), func() {
 						Expect(resp.Rcode).Should(Equal(dns.RcodeServerFailure),
 							"forged unsigned answer accepted under the default root anchor")
 						Expect(resp.Answer).ShouldNot(ContainElement(
-							BeDNSRecord("cloudflare.com.", A, "203.0.113.77")))
+							BeDNSRecord("cloudflare.com.", A, "203.0.113.77"),
+						))
 
 						// The malicious upstream disappears; any later answer comes from the cache.
 						Expect(mokka.Terminate(ctx)).Should(Succeed())
@@ -583,7 +589,8 @@ var _ = Describe("DNSSEC validation", Label("dnssec"), func() {
 						resp, err = doDNSRequest(ctx, brolly, msg)
 						Expect(err).Should(Succeed())
 						Expect(resp.Answer).ShouldNot(ContainElement(
-							BeDNSRecord("cloudflare.com.", A, "203.0.113.77")),
+							BeDNSRecord("cloudflare.com.", A, "203.0.113.77"),
+						),
 							"forged unsigned answer replayed from cache after upstream shutdown")
 					})
 			})

@@ -47,7 +47,8 @@ func TestDNS64PreservesSynthesisAuthority(t *testing.T) {
 					}
 
 					return &model.Response{Res: reply, RType: model.ResponseTypeRESOLVED}, nil
-				})
+				},
+			)
 			chain := Chain(NewDNS64Resolver(config.DNS64{Enable: true}), upstream)
 			query := new(dns.Msg).SetQuestion("host.example.", qtype)
 			response, err := chain.Resolve(t.Context(), &model.Request{Req: query})

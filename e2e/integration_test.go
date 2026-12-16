@@ -126,7 +126,8 @@ var _ = Describe("Integration tests", func() {
 							SatisfyAll(
 								BeDNSRecord("custom.local.", A, "10.0.0.1"),
 								HaveTTL(BeNumerically(">", 0)),
-							))
+							),
+						)
 				})
 
 				// Test 2: Custom DNS with multiple IPs
@@ -153,7 +154,8 @@ var _ = Describe("Integration tests", func() {
 							SatisfyAll(
 								BeDNSRecord("server.local.", A, "192.168.1.100"),
 								HaveTTL(BeNumerically("<=", 300)),
-							))
+							),
+						)
 
 					msg = util.NewMsgWithQuestion("nas.local.", A)
 					Expect(doDNSRequest(ctx, brolly, msg)).
@@ -161,7 +163,8 @@ var _ = Describe("Integration tests", func() {
 							SatisfyAll(
 								BeDNSRecord("nas.local.", A, "192.168.1.50"),
 								HaveTTL(BeNumerically("<=", 300)),
-							))
+							),
+						)
 				})
 
 				// Test 4: Blocking resolver with denylist
@@ -195,7 +198,8 @@ var _ = Describe("Integration tests", func() {
 							SatisfyAll(
 								BeDNSRecord("example.com.", A, "93.184.216.34"),
 								HaveTTL(BeNumerically("<=", 300)),
-							))
+							),
+						)
 				})
 
 				// Test 7: Default upstream resolution
@@ -206,7 +210,8 @@ var _ = Describe("Integration tests", func() {
 							SatisfyAll(
 								BeDNSRecord("google.com.", A, "8.8.8.8"),
 								HaveTTL(BeNumerically("<=", 300)),
-							))
+							),
+						)
 				})
 
 				// Test 8: Caching functionality
@@ -272,7 +277,8 @@ var _ = Describe("Integration tests", func() {
 							SatisfyAll(
 								BeDNSRecord("tracker.analytics.com.", A, "1.2.3.4"),
 								HaveTTL(BeNumerically("<=", 300)),
-							))
+							),
+						)
 
 					// Re-enable blocking
 					resp, err = client.Post(baseURL+"/api/blocking/enable", "application/json", nil)
@@ -362,7 +368,8 @@ var _ = Describe("Integration tests", func() {
 							SatisfyAll(
 								BeDNSRecord("server.local.", A, "192.168.1.100"),
 								HaveTTL(BeNumerically("<=", 300)),
-							))
+							),
+						)
 				})
 			})
 
@@ -387,7 +394,8 @@ var _ = Describe("Integration tests", func() {
 							SatisfyAll(
 								BeDNSRecord("CUSTOM.LOCAL.", A, "10.0.0.1"),
 								HaveTTL(BeNumerically(">", 0)),
-							))
+							),
+						)
 				})
 
 				// Test different query types

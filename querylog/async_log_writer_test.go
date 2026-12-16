@@ -587,7 +587,8 @@ var _ = Describe("AsyncLogWriter", func() {
 
 			Eventually(func() uint64 {
 				entities, listErr := storage.GetTopEntities(
-					storage.DimensionDomain, storage.GranularityWindow7d, 0, 0)
+					storage.DimensionDomain, storage.GranularityWindow7d, 0, 0,
+				)
 				if listErr != nil {
 					return 0
 				}
@@ -635,7 +636,8 @@ var _ = Describe("AsyncLogWriter", func() {
 			count := func(domain string) int {
 				var n int
 				if err := conn.QueryRow(
-					`SELECT COUNT(*) FROM query_logs WHERE domain_id = (SELECT id FROM entities WHERE value = ?)`, domain).Scan(&n); err != nil {
+					`SELECT COUNT(*) FROM query_logs WHERE domain_id = (SELECT id FROM entities WHERE value = ?)`, domain,
+				).Scan(&n); err != nil {
 					return -1
 				}
 
@@ -826,7 +828,8 @@ var _ = Describe("AsyncLogWriter", func() {
 			Expect(w.Close()).Should(Succeed())
 
 			domains, err := storage.GetTopEntities(
-				storage.DimensionDomain, storage.GranularityHour, hourBucket, hourBucket)
+				storage.DimensionDomain, storage.GranularityHour, hourBucket, hourBucket,
+			)
 			Expect(err).ShouldNot(HaveOccurred())
 
 			byDomain := make(map[string]storage.EntityMetric, len(domains))
@@ -843,7 +846,8 @@ var _ = Describe("AsyncLogWriter", func() {
 			Expect(byDomain["agg-blocked.com"].Blocked).Should(Equal(uint64(4)))
 
 			clients, err := storage.GetTopEntities(
-				storage.DimensionClient, storage.GranularityHour, hourBucket, hourBucket)
+				storage.DimensionClient, storage.GranularityHour, hourBucket, hourBucket,
+			)
 			Expect(err).ShouldNot(HaveOccurred())
 
 			byClient := make(map[string]storage.EntityMetric, len(clients))

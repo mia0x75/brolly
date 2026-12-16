@@ -48,7 +48,8 @@ func TestClientQueryCDEchoOnWire(t *testing.T) {
 					}}
 
 					return &model.Response{Res: reply, RType: model.ResponseTypeRESOLVED}, nil
-				})
+				},
+			)
 			cache, err := resolver.NewCachingResolver(t.Context(), config.Caching{}, config.DNSSEC{Validate: true})
 			require.NoError(t, err)
 			cache.Next(backend)
@@ -93,7 +94,8 @@ func TestClientQueryCDEchoAfterRequestMutation(t *testing.T) {
 						default:
 							return &model.Response{Res: reply, RType: model.ResponseTypeRESOLVED}, nil
 						}
-					})
+					},
+				)
 				srv := &Server{cfg: &config.Config{Upstreams: config.Upstreams{
 					Timeout: config.Duration(time.Second),
 				}}, queryResolver: backend}
@@ -133,7 +135,8 @@ func TestClientQueryRecursionAvailableOnWire(t *testing.T) {
 						}
 
 						return &model.Response{Res: reply, RType: responseType}, nil
-					})
+					},
+				)
 				srv := &Server{cfg: &config.Config{Upstreams: config.Upstreams{
 					Timeout: config.Duration(time.Second),
 				}}, queryResolver: backend}

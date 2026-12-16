@@ -194,7 +194,8 @@ func NewQueryLoggingResolver(ctx context.Context, cfg config.QueryLog) (*QueryLo
 				cfg.CreationAttempts,
 				err,
 			))
-		}))
+		}),
+	)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr

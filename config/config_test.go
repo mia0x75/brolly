@@ -233,7 +233,8 @@ var _ = Describe("Config", func() {
 								SatisfyAll(
 									helpertest.BeDNSRecord("www.example.com.", helpertest.A, "1.2.3.4"),
 									helpertest.HaveTTL(BeNumerically("==", 3600)),
-								)),
+								),
+							),
 						))
 				})
 				It("Should support the $INCLUDE directive with a relative filename", func() {
@@ -254,7 +255,8 @@ var _ = Describe("Config", func() {
 								SatisfyAll(
 									helpertest.BeDNSRecord("www.example.com.", helpertest.A, "1.2.3.4"),
 									helpertest.HaveTTL(BeNumerically("==", 3600)),
-								)),
+								),
+							),
 						))
 				})
 			})
@@ -276,7 +278,8 @@ var _ = Describe("Config", func() {
 								SatisfyAll(
 									helpertest.BeDNSRecord("www.example.com.", helpertest.A, "1.2.3.4"),
 									helpertest.HaveTTL(BeNumerically("==", 3600)),
-								)),
+								),
+							),
 						))
 				})
 				It("Should support the $INCLUDE directive with a relative filename", func() {
@@ -297,7 +300,8 @@ var _ = Describe("Config", func() {
 								SatisfyAll(
 									helpertest.BeDNSRecord("www.example.com.", helpertest.A, "1.2.3.4"),
 									helpertest.HaveTTL(BeNumerically("==", 3600)),
-								)),
+								),
+							),
 						))
 				})
 			})

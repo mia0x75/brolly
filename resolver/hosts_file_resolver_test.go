@@ -401,7 +401,8 @@ var _ = Describe("HostsFileResolver", func() {
 						SatisfyAll(
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 				m.AssertExpectations(GinkgoT())
 			})
 		})
@@ -421,7 +422,8 @@ var _ = Describe("HostsFileResolver", func() {
 						SatisfyAll(
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 				m.AssertExpectations(GinkgoT())
 			})
 		})
@@ -467,7 +469,8 @@ var _ = Describe("HostsFileResolver", func() {
 								HaveResponseType(ResponseTypeHOSTSFILE),
 								HaveReturnCode(dns.RcodeSuccess),
 								BeDNSRecord(name, A, "10.0.0.5"),
-							), name)
+							), name,
+						)
 				}
 			})
 		})
@@ -490,7 +493,8 @@ var _ = Describe("HostsFileResolver", func() {
 								HaveResponseType(ResponseTypeHOSTSFILE),
 								HaveReturnCode(dns.RcodeSuccess),
 								BeDNSRecord(name, A, "10.0.0.6"),
-							), name)
+							), name,
+						)
 				}
 			})
 
@@ -534,7 +538,8 @@ var _ = Describe("HostsFileResolver", func() {
 							HaveReturnCode(dns.RcodeSuccess),
 							BeDNSRecord("ipv4host.", A, "192.168.2.1"),
 							HaveTTL(BeNumerically("==", TTL)),
-						))
+						),
+					)
 			})
 			It("defined ipv4 query for alias should be resolved", func() {
 				Expect(sut.Resolve(ctx, newRequest("router2.", A))).
@@ -544,7 +549,8 @@ var _ = Describe("HostsFileResolver", func() {
 							HaveReturnCode(dns.RcodeSuccess),
 							BeDNSRecord("router2.", A, "10.0.0.1"),
 							HaveTTL(BeNumerically("==", TTL)),
-						))
+						),
+					)
 			})
 			It("ipv4 query should return NOERROR and empty result", func() {
 				Expect(sut.Resolve(ctx, newRequest("does.not.exist.", A))).
@@ -553,7 +559,8 @@ var _ = Describe("HostsFileResolver", func() {
 							HaveNoAnswer(),
 							HaveReturnCode(dns.RcodeSuccess),
 							HaveResponseType(ResponseTypeRESOLVED),
-						))
+						),
+					)
 			})
 		})
 
@@ -566,7 +573,8 @@ var _ = Describe("HostsFileResolver", func() {
 							HaveReturnCode(dns.RcodeSuccess),
 							BeDNSRecord("ipv6host.", AAAA, "faaf:faaf:faaf:faaf::1"),
 							HaveTTL(BeNumerically("==", TTL)),
-						))
+						),
+					)
 			})
 			It("ipv6 query should return NOERROR and empty result", func() {
 				Expect(sut.Resolve(ctx, newRequest("does.not.exist.", AAAA))).
@@ -575,7 +583,8 @@ var _ = Describe("HostsFileResolver", func() {
 							HaveNoAnswer(),
 							HaveReturnCode(dns.RcodeSuccess),
 							HaveResponseType(ResponseTypeRESOLVED),
-						))
+						),
+					)
 			})
 		})
 
@@ -607,7 +616,8 @@ var _ = Describe("HostsFileResolver", func() {
 								HaveReturnCode(dns.RcodeSuccess),
 								BeDNSRecord("2.0.0.10.in-addr.arpa.", PTR, "router3."),
 								HaveTTL(BeNumerically("==", TTL)),
-							))
+							),
+						)
 				})
 				By("ipv4 with aliases", func() {
 					Expect(sut.Resolve(ctx, newRequest("1.0.0.10.in-addr.arpa.", PTR))).
@@ -620,7 +630,8 @@ var _ = Describe("HostsFileResolver", func() {
 									BeDNSRecord("1.0.0.10.in-addr.arpa.", PTR, "router1."),
 									BeDNSRecord("1.0.0.10.in-addr.arpa.", PTR, "router2."),
 								)),
-							))
+							),
+						)
 				})
 				By("ipv6", func() {
 					Expect(sut.Resolve(ctx,
@@ -636,7 +647,8 @@ var _ = Describe("HostsFileResolver", func() {
 									BeDNSRecord("1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.f.a.a.f.f.a.a.f.f.a.a.f.f.a.a.f.ip6.arpa.",
 										PTR, "ipv6host.local.lan."),
 								)),
-							))
+							),
+						)
 				})
 			})
 
@@ -680,7 +692,8 @@ var _ = Describe("HostsFileResolver", func() {
 									BeDNSRecord("1.1.0.127.in-addr.arpa.", PTR, "localhost2."),
 									BeDNSRecord("1.1.0.127.in-addr.arpa.", PTR, "localhost2.local.lan."),
 								)),
-							))
+							),
+						)
 				})
 			})
 		})
@@ -707,11 +720,14 @@ var _ = Describe("HostsFileResolver", func() {
 					<-start
 					for range 100 {
 						Expect(sut.Resolve(ctx, newRequest("ipv4host.", A))).Should(
-							BeDNSRecord("ipv4host.", A, "192.168.2.1"))
+							BeDNSRecord("ipv4host.", A, "192.168.2.1"),
+						)
 						Expect(sut.Resolve(ctx, newRequest("ipv6host.", AAAA))).Should(
-							BeDNSRecord("ipv6host.", AAAA, "faaf:faaf:faaf:faaf::1"))
+							BeDNSRecord("ipv6host.", AAAA, "faaf:faaf:faaf:faaf::1"),
+						)
 						Expect(sut.LookupReverse(net.ParseIP("10.0.0.1"))).Should(
-							ConsistOf("router0", "router1", "router2"))
+							ConsistOf("router0", "router1", "router2"),
+						)
 						sut.LogConfig(logger)
 					}
 				})

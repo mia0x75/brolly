@@ -248,7 +248,8 @@ func (d *httpDownloader) downloadWithClient(ctx context.Context, link string, re
 		retry.DelayType(retry.FixedDelay),
 		retry.Delay(d.cfg.Cooldown.ToDuration()),
 		retry.LastErrorOnly(true),
-		retry.OnRetry(d.logRetry(link)))
+		retry.OnRetry(d.logRetry(link)),
+	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to download file from '%s': %w", util.RedactURL(link), err)
 	}

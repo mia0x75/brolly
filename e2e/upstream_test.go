@@ -126,7 +126,8 @@ var _ = Describe("Upstream resolver configuration tests", func() {
 						SatisfyAll(
 							BeDNSRecord("example.com.", A, "1.2.3.4"),
 							HaveTTL(BeNumerically("==", 123)),
-						))
+						),
+					)
 			})
 
 			By("query with timeout", func() {
@@ -232,7 +233,8 @@ var _ = Describe("Upstream resolver configuration tests", func() {
 									BeDNSRecord("strict.com.", A, "1.1.1.1"),
 									// TTL might be decremented slightly, so allow 95-100
 									HaveTTL(BeNumerically(">=", 95)),
-								))
+								),
+							)
 					}
 				})
 			})
@@ -267,7 +269,8 @@ var _ = Describe("Upstream resolver configuration tests", func() {
 						SatisfyAll(
 							BeDNSRecord("fallback.com.", A, "2.2.2.2"),
 							HaveTTL(BeNumerically(">=", 95)),
-						))
+						),
+					)
 			})
 		})
 
@@ -362,7 +365,8 @@ var _ = Describe("Upstream resolver configuration tests", func() {
 							SatisfyAll(
 								BeDNSRecord("stamp-test.com.", A, "10.11.12.13"),
 								HaveTTL(BeNumerically("==", 300)),
-							))
+							),
+						)
 				})
 			})
 		})

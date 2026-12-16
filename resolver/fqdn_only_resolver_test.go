@@ -71,7 +71,8 @@ var _ = Describe("FqdnOnlyResolver", func() {
 						HaveNoAnswer(),
 						HaveResponseType(ResponseTypeRESOLVED),
 						HaveReturnCode(dns.RcodeSuccess),
-					))
+					),
+				)
 
 			// delegated to next resolver
 			Expect(m.Calls).Should(HaveLen(1))
@@ -83,7 +84,8 @@ var _ = Describe("FqdnOnlyResolver", func() {
 						HaveNoAnswer(),
 						HaveResponseType(ResponseTypeNOTFQDN),
 						HaveReturnCode(dns.RcodeNameError),
-					))
+					),
+				)
 
 			// no call of next resolver
 			Expect(m.Calls).Should(BeZero())
@@ -129,7 +131,8 @@ var _ = Describe("FqdnOnlyResolver", func() {
 						HaveNoAnswer(),
 						HaveResponseType(ResponseTypeRESOLVED),
 						HaveReturnCode(dns.RcodeSuccess),
-					))
+					),
+				)
 
 			// delegated to next resolver
 			Expect(m.Calls).Should(HaveLen(1))
@@ -141,7 +144,8 @@ var _ = Describe("FqdnOnlyResolver", func() {
 						HaveNoAnswer(),
 						HaveResponseType(ResponseTypeRESOLVED),
 						HaveReturnCode(dns.RcodeSuccess),
-					))
+					),
+				)
 
 			// delegated to next resolver
 			Expect(m.Calls).Should(HaveLen(1))

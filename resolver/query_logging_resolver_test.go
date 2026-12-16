@@ -371,7 +371,8 @@ var _ = Describe("QueryLoggingResolver", func() {
 						SatisfyAll(
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 
 				m.AssertExpectations(GinkgoT())
 			})
@@ -391,7 +392,8 @@ var _ = Describe("QueryLoggingResolver", func() {
 						SatisfyAll(
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 
 				m.AssertExpectations(GinkgoT())
 			})
@@ -693,7 +695,8 @@ var _ = Describe("QueryLoggingResolver", func() {
 		It("matches exact, wildcard and regex entries", func() {
 			logger, _ := log.NewMockLogger()
 			matcher := newIgnoreDomainsMatcher(
-				[]string{"example.com", "*.lan", "/\\.arpa$/"}, logger)
+				[]string{"example.com", "*.lan", "/\\.arpa$/"}, logger,
+			)
 			Expect(matcher).ShouldNot(BeNil())
 
 			groups := []string{queryLogIgnoreGroup}
@@ -706,7 +709,8 @@ var _ = Describe("QueryLoggingResolver", func() {
 		It("warns and skips an invalid entry but keeps valid ones", func() {
 			logger, hook := log.NewMockLogger()
 			matcher := newIgnoreDomainsMatcher(
-				[]string{"/[invalid(/", "example.com"}, logger)
+				[]string{"/[invalid(/", "example.com"}, logger,
+			)
 
 			Expect(matcher).ShouldNot(BeNil())
 			Expect(matcher.Contains("example.com", []string{queryLogIgnoreGroup})).ShouldNot(BeEmpty())

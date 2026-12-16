@@ -66,7 +66,8 @@ var _ = Describe("Conditional fallback caching", Label("conditionalCache"), func
 			request := newRequest("host.internal.test.", A)
 			Expect(ttlCaching.isRequestCacheable(request)).To(BeTrue())
 			Expect(ttlCaching.Resolve(ctx, request)).To(SatisfyAll(
-				HaveResponseType(ResponseTypeCONDITIONAL), HaveTTL(Equal(uint32(1)))))
+				HaveResponseType(ResponseTypeCONDITIONAL), HaveTTL(Equal(uint32(1))),
+			))
 		}
 		Expect(ttlCaching.EntryCount()).To(BeZero())
 		Expect(internal.Calls).To(HaveLen(2))
@@ -108,7 +109,8 @@ var _ = Describe("Conditional fallback caching", Label("conditionalCache"), func
 		request := newRequest("Host.Source.Test.", A)
 		original := request.Req
 		Expect(caching.Resolve(ctx, request)).To(SatisfyAll(
-			BeDNSRecord("Host.Source.Test.", A, "192.0.2.1"), HaveResponseType(ResponseTypeRESOLVED)))
+			BeDNSRecord("Host.Source.Test.", A, "192.0.2.1"), HaveResponseType(ResponseTypeRESOLVED),
+		))
 		Expect(request.Req).To(BeIdenticalTo(original))
 		Expect(request.Req.Question[0].Name).To(Equal("Host.Source.Test."))
 
@@ -120,7 +122,8 @@ var _ = Describe("Conditional fallback caching", Label("conditionalCache"), func
 			return msg
 		}
 		Expect(caching.Resolve(ctx, request)).To(SatisfyAll(
-			BeDNSRecord("Host.Source.Test.", A, "192.0.2.2"), HaveResponseType(ResponseTypeCONDITIONAL)))
+			BeDNSRecord("Host.Source.Test.", A, "192.0.2.2"), HaveResponseType(ResponseTypeCONDITIONAL),
+		))
 		Expect(caching.EntryCount()).To(BeZero())
 		Expect(request.Req).To(BeIdenticalTo(original))
 	})
@@ -133,7 +136,8 @@ var _ = Describe("Conditional fallback caching", Label("conditionalCache"), func
 		caching.resultCache.Put(util.GenerateCacheKey(A, "host.source.test"), &cachedAnswer{wire: packed}, time.Minute)
 
 		Expect(caching.Resolve(ctx, newRequest("host.source.test.", A))).To(SatisfyAll(
-			BeDNSRecord("host.source.test.", A, "192.0.2.1"), HaveResponseType(ResponseTypeRESOLVED)))
+			BeDNSRecord("host.source.test.", A, "192.0.2.1"), HaveResponseType(ResponseTypeRESOLVED),
+		))
 	})
 
 	DescribeTable("uses the same rewrite and mapping rules for cache eligibility",

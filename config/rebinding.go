@@ -52,7 +52,8 @@ func (c *RebindingProtection) validate() error {
 			return fmt.Errorf(
 				"rebindingProtection.allowedDomains[%d] (%q) must be a plain domain"+
 					" (no wildcards, regexes or whitespace); subdomains match automatically",
-				i, domain)
+				i, domain,
+			)
 		}
 	}
 

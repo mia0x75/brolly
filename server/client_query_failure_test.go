@@ -29,7 +29,8 @@ func TestClientQueryFailureUsesOriginalQuestion(t *testing.T) {
 					}
 
 					return nil, context.DeadlineExceeded
-				})
+				},
+			)
 			server := &Server{cfg: &config.Config{Upstreams: config.Upstreams{
 				Timeout: config.Duration(time.Second),
 			}}, queryResolver: backend}

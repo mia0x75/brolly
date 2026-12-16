@@ -100,7 +100,8 @@ func TestBootstrapKeepsSuccessWhenOtherFamilyTimesOut(t *testing.T) {
 						}
 
 						return &model.Response{Res: reply}, nil
-					}).Times(2)
+					},
+				).Times(2)
 
 				cfg := &bootstrapConfig{connectIPVersion: config.IPVersionDual, timeout: config.Duration(time.Second)}
 				b := &Bootstrap{resolver: m, configurable: withConfig(cfg)}
@@ -134,7 +135,8 @@ func newPartialTimeoutBootstrap(t *testing.T, dialErr error) *Bootstrap {
 			reply.Answer = []dns.RR{&dns.AAAA{AAAA: net.ParseIP("2001:db8::1")}}
 
 			return &model.Response{Res: reply}, nil
-		}).Times(2)
+		},
+	).Times(2)
 	cfg := &bootstrapConfig{connectIPVersion: config.IPVersionDual, timeout: config.Duration(2 * time.Second)}
 	b := &Bootstrap{resolver: m, configurable: withConfig(cfg), typed: withType("bootstrap")}
 	b.dialer = funcDialer{fn: func(ctx context.Context, _, _ string) (net.Conn, error) {

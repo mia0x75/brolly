@@ -56,7 +56,8 @@ var _ = Describe("Caching configuration tests", func() {
 								BeDNSRecord("short-ttl.com.", A, "1.2.3.4"),
 								HaveTTL(BeNumerically(">=", 2)), // At least original TTL
 								HaveTTL(BeNumerically("<=", 5)), // But capped at minTime
-							))
+							),
+						)
 				})
 
 				By("Wait for TTL to decrease", func() {
@@ -83,7 +84,8 @@ var _ = Describe("Caching configuration tests", func() {
 							SatisfyAll(
 								BeDNSRecord("short-ttl.com.", A, "1.2.3.4"),
 								HaveTTL(BeNumerically(">", 0)), // Should still have TTL remaining
-							))
+							),
+						)
 				})
 
 				By("No warnings/errors in log", func() {
@@ -100,7 +102,8 @@ var _ = Describe("Caching configuration tests", func() {
 							SatisfyAll(
 								BeDNSRecord("long-ttl.com.", A, "5.6.7.8"),
 								HaveTTL(BeNumerically("<=", 30)),
-							))
+							),
+						)
 				})
 
 				By("No warnings/errors in log", func() {
@@ -256,7 +259,8 @@ var _ = Describe("Caching configuration tests", func() {
 				By("Query 4 different domains, exceeding the cache limit of 3", func() {
 					for _, d := range domains {
 						Expect(doDNSRequest(ctx, brolly, util.NewMsgWithQuestion(d.name, A))).Should(
-							BeDNSRecord(d.name, A, d.ip))
+							BeDNSRecord(d.name, A, d.ip),
+						)
 					}
 				})
 
@@ -267,7 +271,8 @@ var _ = Describe("Caching configuration tests", func() {
 				By("The most recently queried domain is still cached", func() {
 					// The newest entry should survive a capacity eviction.
 					Expect(doDNSRequest(ctx, brolly, util.NewMsgWithQuestion("domain4.com.", A))).Should(
-						BeDNSRecord("domain4.com.", A, "4.4.4.4"))
+						BeDNSRecord("domain4.com.", A, "4.4.4.4"),
+					)
 				})
 
 				By("maxItemsCount is enforced: not all earlier domains survive", func() {

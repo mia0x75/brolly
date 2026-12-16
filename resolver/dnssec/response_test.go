@@ -1275,7 +1275,8 @@ var _ = Describe("Status of a reply", func() {
 			// covers the next closer name b.pages
 			deep := slices.Concat(
 				expandedTo(sub("a.b.pages"), inChild(newRR(sub("*.pages")+" 300 IN CNAME "+sub("fastly")))),
-				inChild(newRR(sub("fastly")+" 300 IN A 192.0.2.1")))
+				inChild(newRR(sub("fastly")+" 300 IN A 192.0.2.1")),
+			)
 			Expect(status(reply(noError, deep, covering(sub("b.pages"))), sub("a.b.pages"), dns.TypeA)).
 				Should(Equal(ValidationResultSecure), "wildcard answer two labels below the wildcard, NSEC3")
 
@@ -1283,7 +1284,8 @@ var _ = Describe("Status of a reply", func() {
 			// asked for
 			expanded := slices.Concat(
 				expandedTo(sub("zz9xqq.id"), inChild(newRR(sub("*.id")+" 300 IN CNAME "+sub("wildcard")))),
-				inChild(newRR(sub("wildcard")+" 300 IN A 192.0.2.1")))
+				inChild(newRR(sub("wildcard")+" 300 IN A 192.0.2.1")),
+			)
 			Expect(status(reply(noError, expanded, nsec(sub("*.id"), sub("infrastructure"), "CNAME RRSIG NSEC")),
 				sub("zz9xqq.id"), dns.TypeA)).Should(Equal(ValidationResultSecure), "wildcard answer by the NSEC record of the wildcard")
 

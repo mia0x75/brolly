@@ -168,7 +168,8 @@ var _ = Describe("StatsResolver", func() {
 		It("records a resolved query", func(ctx context.Context) {
 			start(ctx)
 			m.On("Resolve", mock.Anything).Return(
-				&Response{Res: new(dns.Msg), RType: ResponseTypeRESOLVED, Reason: "RESOLVED"}, nil)
+				&Response{Res: new(dns.Msg), RType: ResponseTypeRESOLVED, Reason: "RESOLVED"}, nil,
+			)
 
 			_, err := sut.Resolve(ctx, newRequestWithClient("example.com.", A, "1.2.3.4", "client1"))
 			Expect(err).Should(Succeed())

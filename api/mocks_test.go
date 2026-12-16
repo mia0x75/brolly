@@ -20,11 +20,21 @@ import (
 func NewMockBlockingControl(t interface {
 	mock.TestingT
 	Cleanup(func())
-}) *MockBlockingControl {
+},
+) *MockBlockingControl {
+	if helper, ok := t.(interface{ Helper() }); ok {
+		helper.Helper()
+	}
+
 	mock := &MockBlockingControl{}
 	mock.Mock.Test(t)
 
-	t.Cleanup(func() { mock.AssertExpectations(t) })
+	t.Cleanup(func() {
+		if helper, ok := t.(interface{ Helper() }); ok {
+			helper.Helper()
+		}
+		mock.AssertExpectations(t)
+	})
 
 	return mock
 }
@@ -112,7 +122,7 @@ type MockBlockingControl_DisableBlocking_Call struct {
 //   - ctx context.Context
 //   - duration time.Duration
 //   - disableGroups []string
-func (_e *MockBlockingControl_Expecter) DisableBlocking(ctx interface{}, duration interface{}, disableGroups interface{}) *MockBlockingControl_DisableBlocking_Call {
+func (_e *MockBlockingControl_Expecter) DisableBlocking(ctx, duration, disableGroups any) *MockBlockingControl_DisableBlocking_Call {
 	return &MockBlockingControl_DisableBlocking_Call{Call: _e.mock.On("DisableBlocking", ctx, duration, disableGroups)}
 }
 
@@ -162,7 +172,7 @@ type MockBlockingControl_EnableBlocking_Call struct {
 
 // EnableBlocking is a helper method to define mock.On call
 //   - ctx context.Context
-func (_e *MockBlockingControl_Expecter) EnableBlocking(ctx interface{}) *MockBlockingControl_EnableBlocking_Call {
+func (_e *MockBlockingControl_Expecter) EnableBlocking(ctx any) *MockBlockingControl_EnableBlocking_Call {
 	return &MockBlockingControl_EnableBlocking_Call{Call: _e.mock.On("EnableBlocking", ctx)}
 }
 
@@ -194,11 +204,21 @@ func (_c *MockBlockingControl_EnableBlocking_Call) RunAndReturn(run func(ctx con
 func NewMockListRefresher(t interface {
 	mock.TestingT
 	Cleanup(func())
-}) *MockListRefresher {
+},
+) *MockListRefresher {
+	if helper, ok := t.(interface{ Helper() }); ok {
+		helper.Helper()
+	}
+
 	mock := &MockListRefresher{}
 	mock.Mock.Test(t)
 
-	t.Cleanup(func() { mock.AssertExpectations(t) })
+	t.Cleanup(func() {
+		if helper, ok := t.(interface{ Helper() }); ok {
+			helper.Helper()
+		}
+		mock.AssertExpectations(t)
+	})
 
 	return mock
 }
@@ -240,7 +260,7 @@ type MockListRefresher_RefreshLists_Call struct {
 
 // RefreshLists is a helper method to define mock.On call
 //   - ctx context.Context
-func (_e *MockListRefresher_Expecter) RefreshLists(ctx interface{}) *MockListRefresher_RefreshLists_Call {
+func (_e *MockListRefresher_Expecter) RefreshLists(ctx any) *MockListRefresher_RefreshLists_Call {
 	return &MockListRefresher_RefreshLists_Call{Call: _e.mock.On("RefreshLists", ctx)}
 }
 
@@ -272,11 +292,21 @@ func (_c *MockListRefresher_RefreshLists_Call) RunAndReturn(run func(ctx context
 func NewMockQuerier(t interface {
 	mock.TestingT
 	Cleanup(func())
-}) *MockQuerier {
+},
+) *MockQuerier {
+	if helper, ok := t.(interface{ Helper() }); ok {
+		helper.Helper()
+	}
+
 	mock := &MockQuerier{}
 	mock.Mock.Test(t)
 
-	t.Cleanup(func() { mock.AssertExpectations(t) })
+	t.Cleanup(func() {
+		if helper, ok := t.(interface{ Helper() }); ok {
+			helper.Helper()
+		}
+		mock.AssertExpectations(t)
+	})
 
 	return mock
 }
@@ -333,7 +363,7 @@ type MockQuerier_Query_Call struct {
 //   - clientIP net.IP
 //   - question string
 //   - qType dns.Type
-func (_e *MockQuerier_Expecter) Query(ctx interface{}, serverHost interface{}, clientIP interface{}, question interface{}, qType interface{}) *MockQuerier_Query_Call {
+func (_e *MockQuerier_Expecter) Query(ctx, serverHost, clientIP, question, qType any) *MockQuerier_Query_Call {
 	return &MockQuerier_Query_Call{Call: _e.mock.On("Query", ctx, serverHost, clientIP, question, qType)}
 }
 
@@ -385,11 +415,21 @@ func (_c *MockQuerier_Query_Call) RunAndReturn(run func(ctx context.Context, ser
 func NewMockCacheControl(t interface {
 	mock.TestingT
 	Cleanup(func())
-}) *MockCacheControl {
+},
+) *MockCacheControl {
+	if helper, ok := t.(interface{ Helper() }); ok {
+		helper.Helper()
+	}
+
 	mock := &MockCacheControl{}
 	mock.Mock.Test(t)
 
-	t.Cleanup(func() { mock.AssertExpectations(t) })
+	t.Cleanup(func() {
+		if helper, ok := t.(interface{ Helper() }); ok {
+			helper.Helper()
+		}
+		mock.AssertExpectations(t)
+	})
 
 	return mock
 }
@@ -420,7 +460,7 @@ type MockCacheControl_FlushCaches_Call struct {
 
 // FlushCaches is a helper method to define mock.On call
 //   - ctx context.Context
-func (_e *MockCacheControl_Expecter) FlushCaches(ctx interface{}) *MockCacheControl_FlushCaches_Call {
+func (_e *MockCacheControl_Expecter) FlushCaches(ctx any) *MockCacheControl_FlushCaches_Call {
 	return &MockCacheControl_FlushCaches_Call{Call: _e.mock.On("FlushCaches", ctx)}
 }
 
@@ -452,11 +492,21 @@ func (_c *MockCacheControl_FlushCaches_Call) RunAndReturn(run func(ctx context.C
 func NewMockStatsProvider(t interface {
 	mock.TestingT
 	Cleanup(func())
-}) *MockStatsProvider {
+},
+) *MockStatsProvider {
+	if helper, ok := t.(interface{ Helper() }); ok {
+		helper.Helper()
+	}
+
 	mock := &MockStatsProvider{}
 	mock.Mock.Test(t)
 
-	t.Cleanup(func() { mock.AssertExpectations(t) })
+	t.Cleanup(func() {
+		if helper, ok := t.(interface{ Helper() }); ok {
+			helper.Helper()
+		}
+		mock.AssertExpectations(t)
+	})
 
 	return mock
 }

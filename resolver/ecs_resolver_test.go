@@ -120,7 +120,9 @@ var _ = Describe("EcsResolver", func() {
 							HaveNoAnswer(),
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
-							HaveReason("Test")))
+							HaveReason("Test"),
+						),
+					)
 			})
 
 			It("should add ECS information with subnet 128", func(ctx context.Context) {
@@ -139,7 +141,9 @@ var _ = Describe("EcsResolver", func() {
 							HaveNoAnswer(),
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
-							HaveReason("Test")))
+							HaveReason("Test"),
+						),
+					)
 			})
 		})
 
@@ -172,7 +176,9 @@ var _ = Describe("EcsResolver", func() {
 							HaveNoAnswer(),
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
-							HaveReason("Test")))
+							HaveReason("Test"),
+						),
+					)
 			})
 
 			When("subnet mask is 24", func() {
@@ -202,7 +208,9 @@ var _ = Describe("EcsResolver", func() {
 								HaveNoAnswer(),
 								HaveResponseType(ResponseTypeRESOLVED),
 								HaveReturnCode(dns.RcodeSuccess),
-								HaveReason("Test")))
+								HaveReason("Test"),
+							),
+						)
 				})
 			})
 
@@ -227,7 +235,9 @@ var _ = Describe("EcsResolver", func() {
 							HaveNoAnswer(),
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
-							HaveReason("Test")))
+							HaveReason("Test"),
+						),
+					)
 			})
 		})
 
@@ -264,7 +274,9 @@ var _ = Describe("EcsResolver", func() {
 							HaveNoAnswer(),
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
-							HaveReason("Test")))
+							HaveReason("Test"),
+						),
+					)
 			})
 		})
 	})

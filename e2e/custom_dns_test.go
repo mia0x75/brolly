@@ -53,7 +53,8 @@ var _ = Describe("Custom DNS tests", func() {
 							SatisfyAll(
 								BeDNSRecord("printer.lan.", A, "192.168.178.3"),
 								HaveTTL(BeNumerically("==", 1800)), // 30m = 1800s
-							))
+							),
+						)
 				})
 
 				By("Resolving a custom entry with multiple IPs", func() {
@@ -64,7 +65,8 @@ var _ = Describe("Custom DNS tests", func() {
 							SatisfyAll(
 								BeDNSRecord("otherdevice.lan.", A, "192.168.178.15"),
 								HaveTTL(BeNumerically("==", 1800)),
-							))
+							),
+						)
 
 					// Test AAAA record
 					msg = util.NewMsgWithQuestion("otherdevice.lan.", AAAA)
@@ -73,7 +75,8 @@ var _ = Describe("Custom DNS tests", func() {
 							SatisfyAll(
 								BeDNSRecord("otherdevice.lan.", AAAA, "2001:0db8:85a3:08d3:1319:8a2e:0370:7344"),
 								HaveTTL(BeNumerically("==", 1800)),
-							))
+							),
+						)
 				})
 
 				By("Resolving subdomains of custom entries", func() {
@@ -83,7 +86,8 @@ var _ = Describe("Custom DNS tests", func() {
 							SatisfyAll(
 								BeDNSRecord("my.printer.lan.", A, "192.168.178.3"),
 								HaveTTL(BeNumerically("==", 1800)),
-							))
+							),
+						)
 				})
 
 				By("Falling back to upstream for non-custom domains", func() {
@@ -93,7 +97,8 @@ var _ = Describe("Custom DNS tests", func() {
 							SatisfyAll(
 								BeDNSRecord("google.com.", A, "1.2.3.4"),
 								HaveTTL(BeNumerically("==", 123)),
-							))
+							),
+						)
 				})
 			})
 		})
@@ -125,7 +130,8 @@ var _ = Describe("Custom DNS tests", func() {
 							SatisfyAll(
 								BeDNSRecord("printer.home.", A, "192.168.178.3"),
 								HaveTTL(BeNumerically("==", 3600)), // 1h = 3600s
-							))
+							),
+						)
 				})
 
 				By("Rewriting 'replace-me.com' to 'with-this.com'", func() {
@@ -135,7 +141,8 @@ var _ = Describe("Custom DNS tests", func() {
 							SatisfyAll(
 								BeDNSRecord("a.example.com.", A, "1.2.3.4"),
 								HaveTTL(BeNumerically("==", 3600)),
-							))
+							),
+						)
 				})
 			})
 		})
@@ -168,7 +175,8 @@ var _ = Describe("Custom DNS tests", func() {
 							SatisfyAll(
 								BeDNSRecord("www.example.com.", A, "1.2.3.5"),
 								HaveTTL(BeNumerically("==", 3600)),
-							))
+							),
+						)
 				})
 
 				By("Resolving CNAME record from zone", func() {
@@ -178,7 +186,8 @@ var _ = Describe("Custom DNS tests", func() {
 							SatisfyAll(
 								BeDNSRecord("example.com.", CNAME, "www.example.com."),
 								HaveTTL(BeNumerically("==", 3600)),
-							))
+							),
+						)
 				})
 			})
 		})
@@ -214,7 +223,8 @@ var _ = Describe("Custom DNS tests", func() {
 							SatisfyAll(
 								BeDNSRecord("printer.lan.", A, "192.168.178.3"),
 								HaveTTL(BeNumerically("==", 3600)),
-							))
+							),
+						)
 				})
 
 				By("Forwarding unmapped AAAA query to upstream", func() {
@@ -226,7 +236,8 @@ var _ = Describe("Custom DNS tests", func() {
 							SatisfyAll(
 								BeDNSRecord("printer.lan.", AAAA, "2001:db8::1"),
 								HaveTTL(BeNumerically("==", 123)),
-							))
+							),
+						)
 				})
 			})
 		})
@@ -260,7 +271,8 @@ var _ = Describe("Custom DNS tests", func() {
 							SatisfyAll(
 								BeDNSRecord("printer.lan.", A, "192.168.178.3"),
 								HaveTTL(BeNumerically("==", 3600)),
-							))
+							),
+						)
 				})
 
 				By("Returning empty result for unmapped AAAA query", func() {
@@ -302,7 +314,8 @@ var _ = Describe("Custom DNS tests", func() {
 							SatisfyAll(
 								BeDNSRecord(ptrName, PTR, "printer.lan."),
 								HaveTTL(BeNumerically("==", 3600)), // 1h = 3600s
-							))
+							),
+						)
 				})
 
 				By("Resolving PTR record for an IP with multiple domains", func() {
@@ -316,7 +329,8 @@ var _ = Describe("Custom DNS tests", func() {
 							SatisfyAll(
 								BeDNSRecord(ptrName, PTR, "multi.lan."),
 								HaveTTL(BeNumerically("==", 3600)),
-							))
+							),
+						)
 				})
 
 				By("Returning empty result for undefined IP address", func() {

@@ -109,7 +109,8 @@ func signWithBigExponent(rrset []dns.RR, sig *dns.RRSIG, n, d *big.Int) {
 	em := pkcs1v15EncodeSHA256(digest[:], k)
 
 	sig.Signature = base64.StdEncoding.EncodeToString(leftPadBig(new(big.Int).Exp(
-		new(big.Int).SetBytes(em), d, n).Bytes(), k))
+		new(big.Int).SetBytes(em), d, n,
+	).Bytes(), k))
 }
 
 // pkcs1v15EncodeSHA256 builds the EMSA-PKCS1-v1_5 encoding of a SHA-256 digest for a k-byte modulus.

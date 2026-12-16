@@ -260,7 +260,8 @@ var _ = Describe("Config file merging", func() {
 
 			Expect(err).Should(Succeed())
 			Expect(roundtrip(merged)).Should(Equal(yamlMap(
-				"blocking: {schedules: {source: {start: '12:00', end: '18:00', weekdays: [mon]}, target: {start: '10:00', end: '18:00', weekdays: [mon]}}}")))
+				"blocking: {schedules: {source: {start: '12:00', end: '18:00', weekdays: [mon]}, target: {start: '10:00', end: '18:00', weekdays: [mon]}}}",
+			)))
 		})
 
 		It("merges disjoint upstream groups", func() {
@@ -271,7 +272,8 @@ var _ = Describe("Config file merging", func() {
 
 			Expect(err).Should(Succeed())
 			Expect(roundtrip(merged)).Should(Equal(yamlMap(
-				"upstreams: {groups: {default: [8.8.8.8], 192.168.0.0/16: [1.1.1.1]}, strategy: parallel_best}")))
+				"upstreams: {groups: {default: [8.8.8.8], 192.168.0.0/16: [1.1.1.1]}, strategy: parallel_best}",
+			)))
 		})
 
 		It("applies files in the given order: later file wins", func() {

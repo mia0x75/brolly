@@ -2034,14 +2034,16 @@ func (u *universe) curatedDNAME() []uniCase {
 	// RFC 6672 §2.4 disallows multiple DNAMEs at one owner and data below that owner.
 	onward := slices.Concat(cname("a.ent.dname.nsec.", "a.ent.nsec3."), honest("a.ent.nsec3./A").Answer)
 	attack("substitution/two-records", "www.pair.nsec./A", msg(noError, slices.Concat(
-		made(nsec, "pair.nsec. DNAME nsec3.", "pair.nsec. DNAME other."), cname("www.pair.nsec.", "www.nsec3."), target)))
+		made(nsec, "pair.nsec. DNAME nsec3.", "pair.nsec. DNAME other."), cname("www.pair.nsec.", "www.nsec3."), target,
+	)))
 	attack("substitution/second-cname", below+"/A",
 		msg(noError, slices.Concat(redirect, made(nsec, below+" CNAME a.ent.dname.nsec."), onward)))
 
 	// The closest DNAME must redirect the name, and unrelated DNAMEs answer nothing.
 	attack("substitution/farther-dname", "a.ent.dname.nsec./A", msg(nameError, slices.Concat(
 		redirect, cname("a.ent.dname.nsec.", "a.ent.nsec3."), made(nsec3, "a.ent.nsec3. CNAME "+below),
-		made(nsec, "nsec. DNAME other."), cname(below, "www.dname.other.")), honest("www.dname.other./A").Ns))
+		made(nsec, "nsec. DNAME other."), cname(below, "www.dname.other."),
+	), honest("www.dname.other./A").Ns))
 	attack("substitution/unused-dname", "www.nsec3./A", msg(noError, slices.Concat(target, redirect)))
 
 	// RFC 6672 §3.3 leaves wildcard DNAME behavior undefined; Unbound also refuses this reply.
@@ -2065,7 +2067,8 @@ func (u *universe) curatedDNAME() []uniCase {
 	// An unsigned DNAME cannot authenticate a redirect into an unsigned zone either.
 	attack("substitution/unsigned-dname", below+"/A", msg(noError, slices.Concat(
 		[]dns.RR{uniRR(".", "dname.nsec. DNAME insecure.nsec.")}, cname(below, "www.insecure.nsec."),
-		honest("www.insecure.nsec./A").Answer)))
+		honest("www.insecure.nsec./A").Answer,
+	)))
 
 	// ANY cannot have NODATA at an owner with data, including the proving NSEC RRset itself.
 	attack("any/nsec-of-the-name", "www.nsec./ANY", msg(noError, nil, nsec.soa(), nsec.denials("www.nsec.")))

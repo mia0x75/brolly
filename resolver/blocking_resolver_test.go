@@ -336,7 +336,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 					SatisfyAll(
 						HaveResponseType(ResponseTypeRESOLVED),
 						HaveReturnCode(dns.RcodeSuccess),
-					))
+					),
+				)
 
 			m.AssertExpectations(GinkgoT())
 		})
@@ -506,7 +507,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveTTL(BeNumerically("==", 60)),
 							HaveResponseType(ResponseTypeBLOCKED),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 		})
 	})
@@ -558,7 +560,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 						HaveResponseType(ResponseTypeBLOCKED),
 						// the response itself is not log output and keeps the matched rule
 						HaveReason("BLOCKED (gr1: domain1.com)"),
-					))
+					),
+				)
 
 			Expect(loggedText()).Should(ContainSubstring("blocking request 'BLOCKED (gr1)'"))
 			Expect(loggedText()).ShouldNot(ContainSubstring("domain1"))
@@ -596,7 +599,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 						SatisfyAll(
 							HaveResponseType(ResponseTypeBLOCKED),
 							HaveReason("BLOCKED CNAME (gr1: badcnamedomain.com)"),
-						))
+						),
+					)
 
 				Expect(loggedText()).Should(ContainSubstring("blocking request 'BLOCKED CNAME (gr1)'"))
 				Expect(loggedText()).ShouldNot(ContainSubstring("badcnamedomain"))
@@ -637,7 +641,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveResponseType(ResponseTypeBLOCKED),
 							HaveReason("BLOCKED (gr1: domain1.com)"),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 			It("should block the A query if domain is on the denylist (multipart 1)", func() {
 				Expect(sut.Resolve(ctx, newRequestWithClient("domain1.com.", A, "1.2.1.2", "client2"))).
@@ -648,7 +653,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveResponseType(ResponseTypeBLOCKED),
 							HaveReason("BLOCKED (gr1: domain1.com)"),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 			It("should block the A query if domain is on the denylist (multipart 2)", func() {
 				Expect(sut.Resolve(ctx, newRequestWithClient("domain1.com.", A, "1.2.1.2", "client3"))).
@@ -659,7 +665,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveResponseType(ResponseTypeBLOCKED),
 							HaveReason("BLOCKED (gr1: domain1.com)"),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 			It("should block the A query if domain is on the denylist (merged)", func() {
 				Expect(sut.Resolve(ctx, newRequestWithClient("blocked2.com.", A, "1.2.1.2", "client3"))).
@@ -670,7 +677,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveResponseType(ResponseTypeBLOCKED),
 							HaveReason("BLOCKED (gr2: blocked2.com)"),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 			It("should block the AAAA query if domain is on the denylist", func() {
 				Expect(sut.Resolve(ctx, newRequestWithClient("domain1.com.", AAAA, "1.2.1.2", "client1"))).
@@ -681,7 +689,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveResponseType(ResponseTypeBLOCKED),
 							HaveReason("BLOCKED (gr1: domain1.com)"),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 			It("should block the HTTPS query if domain is on the denylist", func() {
 				Expect(sut.Resolve(ctx, newRequestWithClient("domain1.com.", HTTPS, "1.2.1.2", "client1"))).
@@ -703,7 +712,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveResponseType(ResponseTypeBLOCKED),
 							HaveReason("BLOCKED (gr1: domain1.com)"),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 		})
 		When("Client CIDR (10.43.8.64 - 10.43.8.79) is defined in client groups block", func() {
@@ -714,7 +724,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveNoAnswer(),
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 
 				// was delegated to next resolver
 				m.AssertExpectations(GinkgoT())
@@ -726,7 +737,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveNoAnswer(),
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 
 				// was delegated to next resolver
 				m.AssertExpectations(GinkgoT())
@@ -743,7 +755,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveResponseType(ResponseTypeBLOCKED),
 							HaveReason("BLOCKED (gr1: domain1.com)"),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 			It("should block the query for 10.43.8.79 if domain is on the denylist", func() {
 				Expect(sut.Resolve(ctx, newRequestWithClient("domain1.com.", A, "10.43.8.79", "unknown"))).
@@ -754,7 +767,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveResponseType(ResponseTypeBLOCKED),
 							HaveReason("BLOCKED (gr1: domain1.com)"),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 		})
 
@@ -768,7 +782,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveResponseType(ResponseTypeBLOCKED),
 							HaveReason("BLOCKED (gr1: domain1.com)"),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 			It("should block query if domain is in another group too", func() {
 				Expect(sut.Resolve(ctx, newRequestWithClient("blocked2.com.", A, "1.2.1.2", "client1", "altName"))).
@@ -779,7 +794,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveResponseType(ResponseTypeBLOCKED),
 							HaveReason("BLOCKED (gr2: blocked2.com)"),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 		})
 		When("Client name matches wildcard", func() {
@@ -792,7 +808,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveResponseType(ResponseTypeBLOCKED),
 							HaveReason("BLOCKED (gr1: domain1.com)"),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 		})
 
@@ -806,7 +823,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveResponseType(ResponseTypeBLOCKED),
 							HaveReason("BLOCKED (defaultGroup: blocked3.com)"),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 		})
 
@@ -834,7 +852,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveReason("BLOCKED (defaultGroup: blocked3.com)"),
 							HaveAuthority(),
 							HaveSOARecord(60, 60), // 1 minute = 60 seconds
-						))
+						),
+					)
 			})
 		})
 
@@ -861,7 +880,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveResponseType(ResponseTypeBLOCKED),
 							HaveReturnCode(dns.RcodeRefused),
 							HaveReason("BLOCKED (defaultGroup: blocked3.com)"),
-						))
+						),
+					)
 			})
 
 			// Unlike zeroIP and custom IPs, which fall back to NXDOMAIN for anything
@@ -876,7 +896,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 								HaveResponseType(ResponseTypeBLOCKED),
 								HaveReturnCode(dns.RcodeRefused),
 								HaveReason("BLOCKED (defaultGroup: blocked3.com)"),
-							))
+							),
+						)
 				},
 				Entry("AAAA", AAAA),
 				Entry("TXT", TXT),
@@ -909,7 +930,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveReason("BLOCKED (defaultGroup: blocked3.com)"),
 							HaveAuthority(),
 							HaveSOARecord(7200, 7200), // 2 hours in seconds
-						))
+						),
+					)
 			})
 		})
 
@@ -936,7 +958,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveResponseType(ResponseTypeBLOCKED),
 							HaveReturnCode(dns.RcodeSuccess),
 							HaveReason("BLOCKED (defaultGroup: blocked3.com)"),
-						))
+						),
+					)
 			})
 
 			When("BlockType is custom IP", func() {
@@ -953,7 +976,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 								HaveResponseType(ResponseTypeBLOCKED),
 								HaveReturnCode(dns.RcodeSuccess),
 								HaveReason("BLOCKED (defaultGroup: blocked3.com)"),
-							))
+							),
+						)
 				})
 			})
 		})
@@ -981,7 +1005,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveResponseType(ResponseTypeBLOCKED),
 							HaveReturnCode(dns.RcodeSuccess),
 							HaveReason("BLOCKED (defaultGroup: blocked3.com)"),
-						))
+						),
+					)
 			})
 
 			It("should return ipv6 address for AAAA query if query is blocked", func() {
@@ -993,7 +1018,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveResponseType(ResponseTypeBLOCKED),
 							HaveReturnCode(dns.RcodeSuccess),
 							HaveReason("BLOCKED (defaultGroup: blocked3.com)"),
-						))
+						),
+					)
 			})
 		})
 
@@ -1020,7 +1046,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveResponseType(ResponseTypeBLOCKED),
 							HaveReturnCode(dns.RcodeSuccess),
 							HaveReason("BLOCKED (defaultGroup: blocked3.com)"),
-						))
+						),
+					)
 			})
 		})
 
@@ -1039,7 +1066,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 								HaveResponseType(ResponseTypeBLOCKED),
 								HaveReturnCode(dns.RcodeSuccess),
 								HaveReason("BLOCKED IP (defaultGroup: 123.145.123.145)"),
-							))
+							),
+						)
 				})
 			})
 			When("IP6", func() {
@@ -1059,7 +1087,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 								HaveResponseType(ResponseTypeBLOCKED),
 								HaveReturnCode(dns.RcodeSuccess),
 								HaveReason("BLOCKED IP (defaultGroup: 2001:db8:85a3:8d3::370:7344)"),
-							))
+							),
+						)
 				})
 			})
 		})
@@ -1082,7 +1111,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveResponseType(ResponseTypeBLOCKED),
 							HaveReturnCode(dns.RcodeSuccess),
 							HaveReason("BLOCKED CNAME (defaultGroup: badcnamedomain.com)"),
-						))
+						),
+					)
 			})
 		})
 	})
@@ -1127,7 +1157,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveTTL(BeNumerically("==", 60)),
 							HaveResponseType(ResponseTypeBLOCKED),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 		})
 
@@ -1165,7 +1196,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 						SatisfyAll(
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 		})
 
@@ -1204,7 +1236,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveTTL(BeNumerically("==", 60)),
 							HaveResponseType(ResponseTypeBLOCKED),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 
 			It("should not block via the inactive scheduled group", func() {
@@ -1213,7 +1246,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 						SatisfyAll(
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 		})
 
@@ -1264,7 +1298,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveTTL(BeNumerically("==", 60)),
 							HaveResponseType(ResponseTypeBLOCKED),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 
 			It("should not block the list with an inactive schedule", func() {
@@ -1273,7 +1308,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 						SatisfyAll(
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 		})
 
@@ -1322,7 +1358,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveTTL(BeNumerically("==", 60)),
 							HaveResponseType(ResponseTypeBLOCKED),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 		})
 
@@ -1350,7 +1387,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 						SatisfyAll(
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 		})
 	})
@@ -1375,7 +1413,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveNoAnswer(),
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 
 				// was delegated to next resolver
 				m.AssertExpectations(GinkgoT())
@@ -1407,7 +1446,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 								HaveNoAnswer(),
 								HaveResponseType(ResponseTypeRESOLVED),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 
 					// was delegated to next resolver
 					m.AssertExpectations(GinkgoT())
@@ -1422,7 +1462,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 								HaveResponseType(ResponseTypeBLOCKED),
 								HaveReturnCode(dns.RcodeSuccess),
 								HaveReason("BLOCKED (ALLOWLIST ONLY)"),
-							))
+							),
+						)
 
 					Expect(m.Calls).Should(HaveLen(1))
 				})
@@ -1436,7 +1477,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 								HaveNoAnswer(),
 								HaveResponseType(ResponseTypeRESOLVED),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 
 					// was delegated to next resolver
 					m.AssertExpectations(GinkgoT())
@@ -1451,7 +1493,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 								HaveResponseType(ResponseTypeBLOCKED),
 								HaveReturnCode(dns.RcodeSuccess),
 								HaveReason("BLOCKED (ALLOWLIST ONLY)"),
-							))
+							),
+						)
 					Expect(m.Calls).Should(HaveLen(1))
 				})
 			})
@@ -1464,7 +1507,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 								HaveNoAnswer(),
 								HaveResponseType(ResponseTypeRESOLVED),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 
 					// was delegated to next resolver
 					m.AssertExpectations(GinkgoT())
@@ -1477,7 +1521,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 								HaveNoAnswer(),
 								HaveResponseType(ResponseTypeRESOLVED),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 					Expect(m.Calls).Should(HaveLen(2))
 				})
 			})
@@ -1516,7 +1561,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveNoAnswer(),
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 
 				m.AssertExpectations(GinkgoT())
 			})
@@ -1529,7 +1575,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveResponseType(ResponseTypeBLOCKED),
 							HaveReturnCode(dns.RcodeSuccess),
 							HaveReason("BLOCKED (ads: ads.example.com)"),
-						))
+						),
+					)
 			})
 
 			It("allows a domain the allowlist-only group excepts from the other group's denylist", func() {
@@ -1539,7 +1586,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveNoAnswer(),
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 
 				m.AssertExpectations(GinkgoT())
 			})
@@ -1552,7 +1600,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveResponseType(ResponseTypeBLOCKED),
 							HaveReturnCode(dns.RcodeSuccess),
 							HaveReason("BLOCKED (ads: social.example.com)"),
-						))
+						),
+					)
 			})
 
 			// Deactivating the denylist group must not promote the remaining allowlist
@@ -1566,7 +1615,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveNoAnswer(),
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 
 				m.AssertExpectations(GinkgoT())
 			})
@@ -1592,7 +1642,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							BeDNSRecord("example.com.", A, "123.145.123.145"),
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 				// was delegated to next resolver
 				m.AssertExpectations(GinkgoT())
 			})
@@ -1622,7 +1673,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveNoAnswer(),
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 		})
 		When("no lists defined", func() {
@@ -1639,7 +1691,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 							HaveNoAnswer(),
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 		})
 	})
@@ -1667,7 +1720,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 								HaveResponseType(ResponseTypeBLOCKED),
 								HaveReason("BLOCKED (defaultGroup: blocked3.com)"),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 				})
 
 				By("Perform query to ensure that the blocking status is active (group1)", func() {
@@ -1678,7 +1732,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 								HaveResponseType(ResponseTypeBLOCKED),
 								HaveReason("BLOCKED (group1: domain1.com)"),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 				})
 
 				By("Calling Rest API to deactivate all groups", func() {
@@ -1694,7 +1749,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 								HaveNoAnswer(),
 								HaveResponseType(ResponseTypeRESOLVED),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 
 					m.AssertExpectations(GinkgoT())
 					m.AssertNumberOfCalls(GinkgoT(), "Resolve", 1)
@@ -1708,7 +1764,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 								HaveNoAnswer(),
 								HaveResponseType(ResponseTypeRESOLVED),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 
 					m.AssertExpectations(GinkgoT())
 					m.AssertNumberOfCalls(GinkgoT(), "Resolve", 2)
@@ -1727,7 +1784,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 								HaveNoAnswer(),
 								HaveResponseType(ResponseTypeRESOLVED),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 
 					m.AssertExpectations(GinkgoT())
 					m.AssertNumberOfCalls(GinkgoT(), "Resolve", 3)
@@ -1741,7 +1799,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 								HaveResponseType(ResponseTypeBLOCKED),
 								HaveReason("BLOCKED (group1: domain1.com)"),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 				})
 			})
 		})
@@ -1756,7 +1815,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 								HaveResponseType(ResponseTypeBLOCKED),
 								HaveReason("BLOCKED (defaultGroup: blocked3.com)"),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 				})
 				By("Perform query to ensure that the blocking status is active (group1)", func() {
 					Expect(sut.Resolve(ctx, newRequestWithClient("domain1.com.", A, "1.2.1.2", "unknown"))).
@@ -1766,7 +1826,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 								HaveResponseType(ResponseTypeBLOCKED),
 								HaveReason("BLOCKED (group1: domain1.com)"),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 				})
 
 				By("Calling Rest API to deactivate blocking for 0.5 sec", func() {
@@ -1783,7 +1844,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 								HaveNoAnswer(),
 								HaveResponseType(ResponseTypeRESOLVED),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 
 					m.AssertExpectations(GinkgoT())
 					m.AssertNumberOfCalls(GinkgoT(), "Resolve", 1)
@@ -1796,7 +1858,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 								HaveNoAnswer(),
 								HaveResponseType(ResponseTypeRESOLVED),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 
 					m.AssertExpectations(GinkgoT())
 					m.AssertNumberOfCalls(GinkgoT(), "Resolve", 2)
@@ -1814,7 +1877,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 								HaveResponseType(ResponseTypeBLOCKED),
 								HaveReason("BLOCKED (defaultGroup: blocked3.com)"),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 
 					Expect(sut.Resolve(ctx, newRequestWithClient("domain1.com.", A, "1.2.1.2", "unknown"))).
 						Should(
@@ -1823,7 +1887,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 								HaveResponseType(ResponseTypeBLOCKED),
 								HaveReason("BLOCKED (group1: domain1.com)"),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 				})
 			})
 		})
@@ -1838,7 +1903,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 								HaveResponseType(ResponseTypeBLOCKED),
 								HaveReason("BLOCKED (defaultGroup: blocked3.com)"),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 				})
 				By("Perform query to ensure that the blocking status is active (group1)", func() {
 					Expect(sut.Resolve(ctx, newRequestWithClient("domain1.com.", A, "1.2.1.2", "unknown"))).
@@ -1848,7 +1914,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 								HaveResponseType(ResponseTypeBLOCKED),
 								HaveReason("BLOCKED (group1: domain1.com)"),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 				})
 
 				By("Calling Rest API to deactivate blocking for one group for 0.5 sec", func() {
@@ -1868,7 +1935,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 								HaveResponseType(ResponseTypeBLOCKED),
 								HaveReason("BLOCKED (defaultGroup: blocked3.com)"),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 				})
 				By("perform the same query again to ensure that this query will not be blocked (group1)", func() {
 					// now is blocking disabled, query the url again
@@ -1878,7 +1946,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 								HaveNoAnswer(),
 								HaveResponseType(ResponseTypeRESOLVED),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 
 					m.AssertExpectations(GinkgoT())
 					m.AssertNumberOfCalls(GinkgoT(), "Resolve", 1)
@@ -1896,7 +1965,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 								HaveResponseType(ResponseTypeBLOCKED),
 								HaveReason("BLOCKED (defaultGroup: blocked3.com)"),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 
 					Expect(sut.Resolve(ctx, newRequestWithClient("domain1.com.", A, "1.2.1.2", "unknown"))).
 						Should(
@@ -1905,7 +1975,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 								HaveResponseType(ResponseTypeBLOCKED),
 								HaveReason("BLOCKED (group1: domain1.com)"),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 				})
 			})
 		})
@@ -2002,7 +2073,8 @@ var _ = Describe("BlockingResolver", Label("blockingResolver"), func() {
 
 				Expect(err).Should(HaveOccurred())
 				Expect(err.Error()).Should(ContainSubstring(
-					"unknown blockType 'wrong', please use one of: ZeroIP, NxDomain, Refused or specify destination IP address(es)"))
+					"unknown blockType 'wrong', please use one of: ZeroIP, NxDomain, Refused or specify destination IP address(es)",
+				))
 			})
 		})
 		When("strategy is failOnError", func() {

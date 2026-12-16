@@ -17,11 +17,21 @@ import (
 func NewMockChainedResolver(t interface {
 	mock.TestingT
 	Cleanup(func())
-}) *MockChainedResolver {
+},
+) *MockChainedResolver {
+	if helper, ok := t.(interface{ Helper() }); ok {
+		helper.Helper()
+	}
+
 	mock := &MockChainedResolver{}
 	mock.Mock.Test(t)
 
-	t.Cleanup(func() { mock.AssertExpectations(t) })
+	t.Cleanup(func() {
+		if helper, ok := t.(interface{ Helper() }); ok {
+			helper.Helper()
+		}
+		mock.AssertExpectations(t)
+	})
 
 	return mock
 }
@@ -142,7 +152,7 @@ type MockChainedResolver_LogConfig_Call struct {
 
 // LogConfig is a helper method to define mock.On call
 //   - logger *slog.Logger
-func (_e *MockChainedResolver_Expecter) LogConfig(logger interface{}) *MockChainedResolver_LogConfig_Call {
+func (_e *MockChainedResolver_Expecter) LogConfig(logger any) *MockChainedResolver_LogConfig_Call {
 	return &MockChainedResolver_LogConfig_Call{Call: _e.mock.On("LogConfig", logger)}
 }
 
@@ -182,7 +192,7 @@ type MockChainedResolver_Next_Call struct {
 
 // Next is a helper method to define mock.On call
 //   - n Resolver
-func (_e *MockChainedResolver_Expecter) Next(n interface{}) *MockChainedResolver_Next_Call {
+func (_e *MockChainedResolver_Expecter) Next(n any) *MockChainedResolver_Next_Call {
 	return &MockChainedResolver_Next_Call{Call: _e.mock.On("Next", n)}
 }
 
@@ -245,7 +255,7 @@ type MockChainedResolver_Resolve_Call struct {
 // Resolve is a helper method to define mock.On call
 //   - ctx context.Context
 //   - req *model.Request
-func (_e *MockChainedResolver_Expecter) Resolve(ctx interface{}, req interface{}) *MockChainedResolver_Resolve_Call {
+func (_e *MockChainedResolver_Expecter) Resolve(ctx, req any) *MockChainedResolver_Resolve_Call {
 	return &MockChainedResolver_Resolve_Call{Call: _e.mock.On("Resolve", ctx, req)}
 }
 

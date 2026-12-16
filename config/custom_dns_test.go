@@ -205,7 +205,9 @@ cname 3600 CNAME www
 						SatisfyAll(
 							BeDNSRecord("www.example.com.", AAAA, "2001:db8:85a3::8a2e:370:7334"),
 							HaveTTL(BeNumerically("==", 3600)),
-						))))
+						),
+					),
+				))
 
 			Expect(z.RRs["www6.example.com."]).
 				Should(SatisfyAll(
@@ -214,7 +216,9 @@ cname 3600 CNAME www
 						SatisfyAll(
 							BeDNSRecord("www6.example.com.", AAAA, "2001:db8:85a3::8a2e:370:7334"),
 							HaveTTL(BeNumerically("==", 3600)),
-						))))
+						),
+					),
+				))
 
 			Expect(z.RRs["cname.example.com."]).
 				Should(SatisfyAll(
@@ -223,7 +227,9 @@ cname 3600 CNAME www
 						SatisfyAll(
 							BeDNSRecord("cname.example.com.", CNAME, "www.example.com."),
 							HaveTTL(BeNumerically("==", 3600)),
-						))))
+						),
+					),
+				))
 		})
 
 		It("Should support the $INCLUDE directive with an absolute path", func() {
@@ -249,7 +255,8 @@ $INCLUDE ` + file.Path)
 						SatisfyAll(
 							BeDNSRecord("www.example.com.", A, "1.2.3.4"),
 							HaveTTL(BeNumerically("==", 3600)),
-						)),
+						),
+					),
 				))
 		})
 

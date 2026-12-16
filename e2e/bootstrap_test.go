@@ -69,7 +69,8 @@ var _ = Describe("Bootstrap DNS tests", Label("e2e"), func() {
 							SatisfyAll(
 								BeDNSRecord("bootstrap-test.com.", A, "192.168.100.1"),
 								HaveTTL(BeNumerically("==", 300)),
-							))
+							),
+						)
 				})
 
 				By("resolving another query to verify consistent behavior", func() {
@@ -79,7 +80,8 @@ var _ = Describe("Bootstrap DNS tests", Label("e2e"), func() {
 							SatisfyAll(
 								BeDNSRecord("no-bootstrap-required.com.", A, "10.20.30.40"),
 								HaveTTL(BeNumerically("==", 600)),
-							))
+							),
+						)
 				})
 			})
 		})
@@ -253,7 +255,8 @@ var _ = Describe("Bootstrap DNS tests", Label("e2e"), func() {
 							SatisfyAll(
 								BeDNSRecord("with-bootstrap-test.com.", A, "192.168.50.1"),
 								HaveTTL(BeNumerically("==", 300)),
-							))
+							),
+						)
 				})
 			})
 		})

@@ -384,7 +384,8 @@ func checkBrollyReadiness(ctx context.Context, cfg *config.Config, container tes
 		}),
 		retry.Attempts(retryAttempts),
 		retry.DelayType(retry.BackOffDelay),
-		retry.Delay(time.Second))
+		retry.Delay(time.Second),
+	)
 	if err != nil {
 		return fmt.Errorf("can't perform the DNS healthcheck request: %w", err)
 	}
@@ -424,7 +425,8 @@ func checkBrollyReadiness(ctx context.Context, cfg *config.Config, container tes
 				}),
 				retry.Attempts(retryAttempts),
 				retry.DelayType(retry.BackOffDelay),
-				retry.Delay(time.Second))
+				retry.Delay(time.Second),
+			)
 			if err != nil {
 				return fmt.Errorf("can't perform the HTTP request: %w", err)
 			}

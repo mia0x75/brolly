@@ -16,11 +16,21 @@ import (
 func NewMockFileDownloader(t interface {
 	mock.TestingT
 	Cleanup(func())
-}) *MockFileDownloader {
+},
+) *MockFileDownloader {
+	if helper, ok := t.(interface{ Helper() }); ok {
+		helper.Helper()
+	}
+
 	mock := &MockFileDownloader{}
 	mock.Mock.Test(t)
 
-	t.Cleanup(func() { mock.AssertExpectations(t) })
+	t.Cleanup(func() {
+		if helper, ok := t.(interface{ Helper() }); ok {
+			helper.Helper()
+		}
+		mock.AssertExpectations(t)
+	})
 
 	return mock
 }
@@ -74,7 +84,7 @@ type MockFileDownloader_DownloadFile_Call struct {
 // DownloadFile is a helper method to define mock.On call
 //   - ctx context.Context
 //   - link string
-func (_e *MockFileDownloader_Expecter) DownloadFile(ctx interface{}, link interface{}) *MockFileDownloader_DownloadFile_Call {
+func (_e *MockFileDownloader_Expecter) DownloadFile(ctx, link any) *MockFileDownloader_DownloadFile_Call {
 	return &MockFileDownloader_DownloadFile_Call{Call: _e.mock.On("DownloadFile", ctx, link)}
 }
 

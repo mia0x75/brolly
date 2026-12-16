@@ -134,7 +134,8 @@ var _ = Describe("FilteringResolver", func() {
 						HaveNoAnswer(),
 						HaveResponseType(ResponseTypeRESOLVED),
 						HaveReturnCode(dns.RcodeSuccess),
-					))
+					),
+				)
 
 			// delegated to next resolver
 			Expect(m.Calls).Should(HaveLen(1))
@@ -146,7 +147,8 @@ var _ = Describe("FilteringResolver", func() {
 						HaveNoAnswer(),
 						HaveResponseType(ResponseTypeFILTERED),
 						HaveReturnCode(dns.RcodeSuccess),
-					))
+					),
+				)
 
 			// no call of next resolver
 			Expect(m.Calls).Should(BeZero())
@@ -164,7 +166,8 @@ var _ = Describe("FilteringResolver", func() {
 						HaveNoAnswer(),
 						HaveResponseType(ResponseTypeRESOLVED),
 						HaveReturnCode(dns.RcodeSuccess),
-					))
+					),
+				)
 
 			// delegated to next resolver
 			Expect(m.Calls).Should(HaveLen(1))

@@ -52,7 +52,8 @@ var _ = Describe("DNS rebinding protection", func() {
 					SatisfyAll(
 						BeDNSRecord("public.example.com.", A, "1.2.3.4"),
 						HaveTTL(BeNumerically("==", 123)),
-					))
+					),
+				)
 		})
 
 		It("should filter private IPv4 answers, also on repeat (cached) queries", func(ctx context.Context) {

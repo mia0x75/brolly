@@ -319,7 +319,8 @@ func (v *Validator) checkRRSIG(ctx context.Context, rrset []dns.RR, rrsig *dns.R
 		"verifyRRSIG: Using DNSKEY flags=%d, protocol=%d, algorithm=%d, "+
 			"Header.Name='%s' to verify RRSIG keytag=%d, algorithm=%d, SignerName='%s'",
 		key.Flags, key.Protocol, key.Algorithm, util.Obfuscate(key.Header().Name),
-		rrsig.KeyTag, rrsig.Algorithm, util.Obfuscate(rrsig.SignerName)))
+		rrsig.KeyTag, rrsig.Algorithm, util.Obfuscate(rrsig.SignerName),
+	))
 
 	// RFC 4035 §5.3.1: the Labels field counts no more labels than the owner name has, as an RRSIG
 	// made for that name counts them (see isWildcardExpansion)

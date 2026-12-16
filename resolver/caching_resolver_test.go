@@ -531,7 +531,8 @@ var _ = Describe("CachingResolver", func() {
 								WithTransform(ToAnswer, SatisfyAll(
 									HaveLen(2),
 								)),
-							))
+							),
+						)
 
 					Expect(result.Res.Answer[0]).Should(HaveTTL(BeNumerically("==", 600)))
 					Expect(result.Res.Answer[1]).Should(HaveTTL(BeNumerically("==", 950)))
@@ -550,7 +551,9 @@ var _ = Describe("CachingResolver", func() {
 									HaveReturnCode(dns.RcodeSuccess),
 									WithTransform(ToAnswer, SatisfyAll(
 										HaveLen(2),
-									))))
+									)),
+								),
+							)
 
 						g.Expect(result.Res.Answer[0]).Should(HaveTTL(BeNumerically("<=", 599)))
 						g.Expect(result.Res.Answer[1]).Should(HaveTTL(BeNumerically("<=", 949)))
@@ -636,7 +639,9 @@ var _ = Describe("CachingResolver", func() {
 									HaveResponseType(ResponseTypeRESOLVED),
 									HaveReturnCode(dns.RcodeSuccess),
 									BeDNSRecord("example.com.", A, "123.122.121.120"),
-									HaveTTL(BeNumerically("==", 600))))
+									HaveTTL(BeNumerically("==", 600)),
+								),
+							)
 
 						Expect(m.Calls).Should(HaveLen(1))
 
@@ -652,7 +657,9 @@ var _ = Describe("CachingResolver", func() {
 										HaveReturnCode(dns.RcodeSuccess),
 										BeDNSRecord("example.com.", A, "123.122.121.120"),
 										// ttl is smaller
-										HaveTTL(BeNumerically("<=", 599))))
+										HaveTTL(BeNumerically("<=", 599)),
+									),
+								)
 
 							// still one call to upstream
 							g.Expect(m.Calls).Should(HaveLen(1))
@@ -674,7 +681,9 @@ var _ = Describe("CachingResolver", func() {
 										HaveResponseType(ResponseTypeRESOLVED),
 										HaveReturnCode(dns.RcodeSuccess),
 										BeDNSRecord("example.com.", A, "123.122.121.120"),
-										HaveTTL(BeNumerically("==", 300))))
+										HaveTTL(BeNumerically("==", 300)),
+									),
+								)
 
 							Expect(m.Calls).Should(HaveLen(1))
 						})
@@ -689,7 +698,9 @@ var _ = Describe("CachingResolver", func() {
 										HaveReturnCode(dns.RcodeSuccess),
 										BeDNSRecord("example.com.", A, "123.122.121.120"),
 										// ttl is smaller
-										HaveTTL(BeNumerically("<=", 299))))
+										HaveTTL(BeNumerically("<=", 299)),
+									),
+								)
 
 							// still one call to upstream
 							Expect(m.Calls).Should(HaveLen(1))
@@ -711,7 +722,9 @@ var _ = Describe("CachingResolver", func() {
 										HaveResponseType(ResponseTypeRESOLVED),
 										HaveReturnCode(dns.RcodeSuccess),
 										BeDNSRecord("example.com.", AAAA, "2001:db8:85a3:8d3:1319:8a2e:370:7344"),
-										HaveTTL(BeNumerically("==", 300))))
+										HaveTTL(BeNumerically("==", 300)),
+									),
+								)
 							Expect(m.Calls).Should(HaveLen(1))
 						})
 
@@ -725,7 +738,9 @@ var _ = Describe("CachingResolver", func() {
 										HaveReturnCode(dns.RcodeSuccess),
 										BeDNSRecord("example.com.", AAAA, "2001:db8:85a3:8d3:1319:8a2e:370:7344"),
 										// ttl is smaller
-										HaveTTL(BeNumerically("<=", 299))))
+										HaveTTL(BeNumerically("<=", 299)),
+									),
+								)
 
 							// still one call to upstream
 							Expect(m.Calls).Should(HaveLen(1))
@@ -758,7 +773,9 @@ var _ = Describe("CachingResolver", func() {
 									HaveResponseType(ResponseTypeRESOLVED),
 									HaveReturnCode(dns.RcodeSuccess),
 									BeDNSRecord("example.com.", AAAA, "2001:db8:85a3:8d3:1319:8a2e:370:7344"),
-									HaveTTL(BeNumerically("==", 1230))))
+									HaveTTL(BeNumerically("==", 1230)),
+								),
+							)
 						Expect(m.Calls).Should(HaveLen(1))
 					})
 
@@ -772,7 +789,9 @@ var _ = Describe("CachingResolver", func() {
 									HaveReturnCode(dns.RcodeSuccess),
 									BeDNSRecord("example.com.", AAAA, "2001:db8:85a3:8d3:1319:8a2e:370:7344"),
 									// ttl is smaller
-									HaveTTL(BeNumerically("==", 1230))))
+									HaveTTL(BeNumerically("==", 1230)),
+								),
+							)
 
 						//  one more call to upstream
 						Expect(m.Calls).Should(HaveLen(2))
@@ -795,7 +814,9 @@ var _ = Describe("CachingResolver", func() {
 									HaveReturnCode(dns.RcodeSuccess),
 									BeDNSRecord("example.com.",
 										AAAA, "2001:db8:85a3:8d3:1319:8a2e:370:7344"),
-									HaveTTL(BeNumerically("==", 240))))
+									HaveTTL(BeNumerically("==", 240)),
+								),
+							)
 					})
 
 					By("second request", func() {
@@ -809,7 +830,9 @@ var _ = Describe("CachingResolver", func() {
 									BeDNSRecord("example.com.",
 										AAAA, "2001:db8:85a3:8d3:1319:8a2e:370:7344"),
 									// ttl is smaller
-									HaveTTL(BeNumerically("<=", 239))))
+									HaveTTL(BeNumerically("<=", 239)),
+								),
+							)
 
 						// still one call to upstream
 						Expect(m.Calls).Should(HaveLen(1))
@@ -836,7 +859,9 @@ var _ = Describe("CachingResolver", func() {
 									HaveReturnCode(dns.RcodeSuccess),
 									BeDNSRecord("example.com.",
 										A, "1.1.1.1"),
-									HaveTTL(BeNumerically("==", 1))))
+									HaveTTL(BeNumerically("==", 1)),
+								),
+							)
 
 						Expect(m.Calls).Should(HaveLen(1))
 					})
@@ -1188,7 +1213,8 @@ var _ = Describe("CachingResolver", func() {
 
 		It("replaces the failed cached response with the new upstream response", func() {
 			Expect(sut.Resolve(ctx, newRequest("google.de.", A))).Should(SatisfyAll(
-				HaveResponseType(ResponseTypeRESOLVED), BeDNSRecord("google.de.", A, "1.1.1.1")))
+				HaveResponseType(ResponseTypeRESOLVED), BeDNSRecord("google.de.", A, "1.1.1.1"),
+			))
 			Expect(m.Calls).Should(HaveLen(1))
 
 			nextAnswer, err := util.NewMsgWithAnswer("google.de.", 180, A, "2.2.2.2")
@@ -1197,11 +1223,13 @@ var _ = Describe("CachingResolver", func() {
 			again := newRequest("google.de.", A)
 			again.AskedAgain = true
 			Expect(sut.Resolve(ctx, again)).Should(SatisfyAll(
-				HaveResponseType(ResponseTypeRESOLVED), BeDNSRecord("google.de.", A, "2.2.2.2")))
+				HaveResponseType(ResponseTypeRESOLVED), BeDNSRecord("google.de.", A, "2.2.2.2"),
+			))
 			Expect(m.Calls).Should(HaveLen(2))
 
 			Expect(sut.Resolve(ctx, newRequest("google.de.", A))).Should(SatisfyAll(
-				HaveResponseType(ResponseTypeCACHED), BeDNSRecord("google.de.", A, "2.2.2.2")))
+				HaveResponseType(ResponseTypeCACHED), BeDNSRecord("google.de.", A, "2.2.2.2"),
+			))
 			Expect(m.Calls).Should(HaveLen(2))
 		})
 	})
@@ -1468,7 +1496,8 @@ var _ = Describe("CachingResolver", func() {
 						Should(SatisfyAll(
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeNameError),
-							WithTransform(authorityTTL, BeNumerically("==", 5))))
+							WithTransform(authorityTTL, BeNumerically("==", 5)),
+						))
 				})
 
 				By("second request", func() {
@@ -1481,7 +1510,8 @@ var _ = Describe("CachingResolver", func() {
 						Should(SatisfyAll(
 							HaveResponseType(ResponseTypeCACHED),
 							HaveReturnCode(dns.RcodeNameError),
-							WithTransform(authorityTTL, BeNumerically("<", 5))))
+							WithTransform(authorityTTL, BeNumerically("<", 5)),
+						))
 
 					Expect(m.Calls).Should(HaveLen(1))
 				})
@@ -1507,7 +1537,8 @@ var _ = Describe("CachingResolver", func() {
 						Should(SatisfyAll(
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeNameError),
-							WithTransform(authorityTTL, BeNumerically("==", 5))))
+							WithTransform(authorityTTL, BeNumerically("==", 5)),
+						))
 				})
 
 				By("second request", func() {
@@ -1519,7 +1550,8 @@ var _ = Describe("CachingResolver", func() {
 							HaveResponseType(ResponseTypeCACHED),
 							HaveReturnCode(dns.RcodeNameError),
 							HaveTTL(BeNumerically("<", 60)),
-							WithTransform(authorityTTL, BeNumerically("<", 5))))
+							WithTransform(authorityTTL, BeNumerically("<", 5)),
+						))
 
 					Expect(m.Calls).Should(HaveLen(1))
 				})
@@ -1546,7 +1578,8 @@ var _ = Describe("CachingResolver", func() {
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveTTL(BeNumerically("==", 3600)),
 							WithTransform(authorityTTL, BeNumerically("==", 3600)),
-							WithTransform(additionalTTL, BeNumerically("==", 3600))))
+							WithTransform(additionalTTL, BeNumerically("==", 3600)),
+						))
 				})
 
 				By("second request", func() {
@@ -1557,7 +1590,8 @@ var _ = Describe("CachingResolver", func() {
 							HaveResponseType(ResponseTypeCACHED),
 							HaveTTL(BeNumerically("<", 3600)),
 							WithTransform(authorityTTL, BeNumerically("<", 3600)),
-							WithTransform(additionalTTL, BeNumerically("<", 3600))))
+							WithTransform(additionalTTL, BeNumerically("<", 3600)),
+						))
 
 					Expect(m.Calls).Should(HaveLen(1))
 				})

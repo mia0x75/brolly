@@ -588,7 +588,8 @@ var _ = Describe("Downloader", func() {
 					// Use Or() to combine matchers instead of the | operator
 					Expect(loggerHook.LastRecord().Message).Should(Or(
 						ContainSubstring("Can't download file:"),
-						ContainSubstring("Name resolution err:")))
+						ContainSubstring("Name resolution err:"),
+					))
 				})
 		})
 		When("a proxy is configured", func() {

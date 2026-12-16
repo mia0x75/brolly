@@ -433,7 +433,8 @@ func BenchmarkNewRequest(b *testing.B) {
 
 	for b.Loop() {
 		_, request := newRequest(
-			b.Context(), clientIP, "client-1", model.RequestProtocolUDP, msg)
+			b.Context(), clientIP, "client-1", model.RequestProtocolUDP, msg,
+		)
 
 		if request == nil {
 			b.Fatal("no request")

@@ -80,7 +80,8 @@ var _ = Describe("Basic functionality", func() {
 							SatisfyAll(
 								BeDNSRecord("google.de.", A, "1.2.3.4"),
 								HaveTTL(BeNumerically("==", 123)),
-							))
+							),
+						)
 				})
 
 				It("reports 'healthy' status via container healthcheck", func(ctx context.Context) {
@@ -206,14 +207,16 @@ var _ = Describe("Basic functionality", func() {
 						SatisfyAll(
 							BeDNSRecord("google.com.", A, "1.2.3.4"),
 							HaveTTL(BeNumerically("==", 123)),
-						))
+						),
+					)
 
 				Expect(doDNSRequest(ctx, brolly, msg)).
 					Should(
 						SatisfyAll(
 							BeDNSRecord("google.com.", A, "1.2.3.4"),
 							HaveTTL(BeNumerically("<=", 123)),
-						))
+						),
+					)
 
 				// Verify logs don't contain sensitive information
 				Expect(getContainerLogs(ctx, brolly)).ShouldNot(ContainElement(ContainSubstring("google.com")))

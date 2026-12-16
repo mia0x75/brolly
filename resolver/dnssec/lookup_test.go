@@ -213,7 +213,8 @@ var _ = Describe("Validation that cannot be completed", func() {
 			signRRset(answer.Answer[:1], dns.TypeA, c.childKey, c.childPriv, c.child))
 
 		Expect(v.Validate(ctx, answer, question)).Should(Equal(
-			refused(networkError, "truncated reply to the DS query for signed.example.")))
+			refused(networkError, "truncated reply to the DS query for signed.example."),
+		))
 		Expect(c.queries).Should(Equal([]string{"DNSKEY example.", "DS signed.example.", "DS signed.example."}))
 	})
 
@@ -240,7 +241,8 @@ var _ = Describe("Validation that cannot be completed", func() {
 		noData := &dns.Msg{Ns: signedNSEC("www.other.", key, priv, "other.", dns.TypeA)}
 
 		Expect(v.Validate(ctx, noData, question)).Should(Equal(
-			refused(dns.ExtendedErrorCodeDNSBogus, "no proof that www.signed.example. has no TXT RRset")))
+			refused(dns.ExtendedErrorCodeDNSBogus, "no proof that www.signed.example. has no TXT RRset"),
+		))
 
 		key, priv, _ = newSignedZoneKey("other.example.")
 		noData = &dns.Msg{Ns: signedNSEC("www.other.example.", key, priv, "other.example.", dns.TypeA)}
@@ -251,7 +253,8 @@ var _ = Describe("Validation that cannot be completed", func() {
 
 	It("says that RRSIGs are missing for data without RRSIG that a signed zone holds", func() {
 		Expect(v.Validate(ctx, unsigned, question)).Should(Equal(
-			refused(dns.ExtendedErrorCodeRRSIGsMissing, "no RRSIG for www.signed.example. A in a signed zone")))
+			refused(dns.ExtendedErrorCodeRRSIGsMissing, "no RRSIG for www.signed.example. A in a signed zone"),
+		))
 	})
 
 	It("keeps a zone Bogus whose DNSKEY RRset came and does not verify, and does not ask again for it", func() {
@@ -365,7 +368,8 @@ var _ = Describe("Validation that cannot be completed", func() {
 		forged.A = net.ParseIP("203.0.113.66")
 
 		Expect(v.Validate(ctx, signed, question)).Should(Equal(
-			refused(dns.ExtendedErrorCodeDNSBogus, "www.signed.example. A failed validation")))
+			refused(dns.ExtendedErrorCodeDNSBogus, "www.signed.example. A failed validation"),
+		))
 	})
 
 	// A chain-failure regression: an answer that is a CNAME chain across several signed zones, with

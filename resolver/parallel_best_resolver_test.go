@@ -260,7 +260,8 @@ var _ = Describe("ParallelBestResolver", Label("parallelBestResolver"), func() {
 								HaveTTL(BeNumerically("==", 123)),
 								HaveResponseType(ResponseTypeRESOLVED),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 				})
 			})
 			When("one resolver is slow, but another returns an error", func() {
@@ -280,7 +281,8 @@ var _ = Describe("ParallelBestResolver", Label("parallelBestResolver"), func() {
 								HaveTTL(BeNumerically("==", 123)),
 								HaveResponseType(ResponseTypeRESOLVED),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 				})
 			})
 			When("all resolvers return errors", func() {
@@ -315,7 +317,8 @@ var _ = Describe("ParallelBestResolver", Label("parallelBestResolver"), func() {
 							HaveTTL(BeNumerically("==", 123)),
 							HaveResponseType(ResponseTypeRESOLVED),
 							HaveReturnCode(dns.RcodeSuccess),
-						))
+						),
+					)
 			})
 		})
 	})
@@ -452,7 +455,8 @@ var _ = Describe("ParallelBestResolver", Label("parallelBestResolver"), func() {
 									HaveTTL(BeNumerically("==", 123)),
 									HaveResponseType(ResponseTypeRESOLVED),
 									HaveReturnCode(dns.RcodeSuccess),
-								))
+								),
+							)
 						})
 					})
 					When("all upstreams exceed timeout", func() {
@@ -506,7 +510,8 @@ var _ = Describe("ParallelBestResolver", Label("parallelBestResolver"), func() {
 								HaveTTL(BeNumerically("==", 123)),
 								HaveResponseType(ResponseTypeRESOLVED),
 								HaveReturnCode(dns.RcodeSuccess),
-							))
+							),
+						)
 				})
 			})
 		})

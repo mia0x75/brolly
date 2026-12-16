@@ -209,7 +209,8 @@ func TestAPIQueryNormalizesAbsoluteTargetClientID(t *testing.T) {
 				Res:   new(dns.Msg).SetReply(request.Req),
 				RType: model.ResponseTypeRESOLVED, Reason: request.RequestClientID,
 			}, nil
-		}).Twice()
+		},
+	).Twice()
 	srv := &Server{cfg: &config.Config{Upstreams: config.Upstreams{Timeout: config.Duration(time.Second)}}, queryResolver: upstream}
 	router := chi.NewRouter()
 	api.RegisterOpenAPIEndpoints(router, api.NewOpenAPIInterfaceImpl(nil, srv, nil, nil, nil))
@@ -260,7 +261,8 @@ func TestDoHResponsesKeepClientPoliciesPrivate(t *testing.T) {
 			answer.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: "host.example.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60}, A: ip}}
 
 			return &model.Response{Res: answer}, nil
-		}).Twice()
+		},
+	).Twice()
 	srv := &Server{cfg: &config.Config{Upstreams: config.Upstreams{Timeout: config.Duration(time.Second)}}, queryResolver: upstream}
 	query, err := new(dns.Msg).SetQuestion("host.example.", dns.TypeA).Pack()
 	require.NoError(t, err)
