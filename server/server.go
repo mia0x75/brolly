@@ -606,6 +606,7 @@ func createQueryResolver(
 		// Dropped queries therefore carry no client name and are attributed to the client
 		// IP in the statistics.
 		resolver.NewRateLimitingResolver(ctx, cfg.RateLimit),
+		resolver.NewHealthCheckResolver(),
 		// adopts the ECS subnet as the internal client IP (ecs.useAsClient) before the
 		// client-name lookup, blocking and the cache consume the client identity, so the
 		// ECS client is used for those features and is preserved across cache hits
@@ -648,9 +649,6 @@ func (s *Server) registerDNSHandlers(ctx context.Context) {
 		server.Handler = handler
 		handler.HandleFunc(".", func(w dns.ResponseWriter, m *dns.Msg) {
 			s.OnRequest(ctx, w, m)
-		})
-		handler.HandleFunc("healthcheck.brolly", func(w dns.ResponseWriter, m *dns.Msg) {
-			s.OnHealthCheck(ctx, w, m)
 		})
 	}
 }
@@ -1185,20 +1183,6 @@ func normalizeExtendedRcode(response *model.Response) {
 	reply := response.Res.Copy()
 	reply.Rcode = dns.RcodeServerFailure
 	response.Res = reply
-}
-
-// OnHealthCheck Handler for docker health check. Just returns OK code without delegating to resolver chain
-func (s *Server) OnHealthCheck(ctx context.Context, w dns.ResponseWriter, request *dns.Msg) {
-	writeHealthcheck(ctx, w, request)
-}
-
-func writeHealthcheck(ctx context.Context, w msgWriter, request *dns.Msg) {
-	resp := new(dns.Msg)
-	resp.SetReply(request)
-	resp.Rcode = dns.RcodeSuccess
-
-	err := w.WriteMsg(resp)
-	util.LogOnError(ctx, "can't write message: ", err)
 }
 
 func resolveClientIPAndProtocol(addr net.Addr) (ip net.IP, protocol model.RequestProtocol) {

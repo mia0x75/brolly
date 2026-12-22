@@ -12,12 +12,13 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/mia0x75/brolly/config"
 	"github.com/mia0x75/brolly/model"
+	"github.com/mia0x75/brolly/resolver"
 	"github.com/miekg/dns"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
-func TestDoHHealthcheckDoesNotUseResolver(t *testing.T) {
+func TestDoHHealthcheckUsesResolverChainWithoutUpstream(t *testing.T) {
 	t.Parallel()
 	for _, encrypted := range []bool{false, true} {
 		name := "HTTP"
@@ -33,7 +34,9 @@ func TestDoHHealthcheckDoesNotUseResolver(t *testing.T) {
 					upstream := NewMockChainedResolver(t)
 					upstream.On("Resolve", mock.Anything, mock.Anything).
 						Return((*model.Response)(nil), errors.New("upstream unavailable")).Maybe()
-					srv := &Server{cfg: &cfg, queryResolver: upstream}
+					healthCheck := resolver.NewHealthCheckResolver()
+					healthCheck.Next(upstream)
+					srv := &Server{cfg: &cfg, queryResolver: healthCheck}
 					router := chi.NewRouter()
 					srv.registerDoHEndpoints(router, &cfg)
 					var listener *httptest.Server
@@ -44,6 +47,7 @@ func TestDoHHealthcheckDoesNotUseResolver(t *testing.T) {
 					}
 					t.Cleanup(listener.Close)
 					query := new(dns.Msg).SetQuestion("HeAlThChEcK.Brolly.", dns.TypeAAAA)
+					query.SetEdns0(1232, true)
 					wire, err := query.Pack()
 					require.NoError(t, err)
 					target := listener.URL + cfg.Ports.DOHPath
@@ -66,6 +70,9 @@ func TestDoHHealthcheckDoesNotUseResolver(t *testing.T) {
 					require.Equal(t, query.Question, reply.Question)
 					require.Equal(t, dns.RcodeSuccess, reply.Rcode)
 					require.Empty(t, reply.Answer)
+					require.NotNil(t, reply.IsEdns0())
+					require.Equal(t, uint16(dns.DefaultMsgSize), reply.IsEdns0().UDPSize())
+					require.True(t, reply.IsEdns0().Do())
 					upstream.AssertNotCalled(t, "Resolve", mock.Anything, mock.Anything)
 				})
 			}

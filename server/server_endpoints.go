@@ -194,12 +194,6 @@ func (s *Server) processDohMessage(rawMsg []byte, rw http.ResponseWriter, httpRe
 
 		return
 	}
-	if strings.EqualFold(msg.Question[0].Name, "healthcheck.brolly.") {
-		writeHealthcheck(httpReq.Context(), httpMsgWriter{rw: rw}, msg)
-
-		return
-	}
-
 	ctx, dnsReq, err := newRequestFromHTTP(httpReq.Context(), httpReq, msg, s.cfg.ParsedTrustedProxies()...)
 	if err != nil {
 		http.Error(rw, err.Error(), http.StatusBadRequest)

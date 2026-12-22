@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/mia0x75/brolly/config"
+	"github.com/mia0x75/brolly/resolver"
 	"github.com/miekg/dns"
 	"github.com/stretchr/testify/require"
 )
@@ -22,7 +23,7 @@ func TestStaticDoHPathsRegisterEndpoints(t *testing.T) {
 			cfg, err := config.WithDefaults[config.Config]()
 			require.NoError(t, err)
 			cfg.Ports.DOHPath = path
-			srv := &Server{cfg: &cfg}
+			srv := &Server{cfg: &cfg, queryResolver: resolver.NewHealthCheckResolver()}
 			router := chi.NewRouter()
 			srv.registerDoHEndpoints(router, &cfg)
 			query := new(dns.Msg).SetQuestion("healthcheck.brolly.", dns.TypeA)

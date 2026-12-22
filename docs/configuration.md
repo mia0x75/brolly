@@ -2114,18 +2114,18 @@ DNS64 adds overhead to DNS resolution:
 ## Healthcheck
 
 Brolly responds to a dedicated `healthcheck.brolly` DNS query that is
-designed for container liveness probes. The handler is registered on
-the DNS listeners created by Brolly (UDP, TCP, DoT, HTTP DoH, HTTPS DoH) and responds to any
-query type with `NOERROR` and an empty answer section. It does **not**
-go through the resolver chain, so it stays cheap and is unaffected by
-upstream health.
+designed for container liveness probes. The resolver chain answers it on
+the DNS listeners created by Brolly (UDP, TCP, DoT, HTTP DoH, HTTPS DoH)
+for any query type with `NOERROR` and an empty answer section. No upstream
+is asked, and normal response handling adds an OPT record when the query
+uses EDNS.
 
 The built-in `healthcheck` command selects the first configured listener in this order:
 plain DNS, DoT, HTTPS DoH, then HTTP DoH. It uses UDP when the plain DNS TCP listener
 requires a PROXY protocol header. `--bindip` and `--port` override the target address;
 the protocol and DoH path still come from the selected configuration.
 DoH probes send a DNS query and require a matching `NOERROR` response. They send no
-management credentials, do not follow HTTP redirects, and bypass upstream resolution.
+management credentials and do not follow HTTP redirects.
 
 When `certFile` is set, TLS probes trust that configured certificate. For numeric
 loopback targets, they verify the certificate's own identity so that a wildcard bind

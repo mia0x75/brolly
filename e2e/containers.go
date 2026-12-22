@@ -375,12 +375,20 @@ func checkBrollyReadiness(ctx context.Context, cfg *config.Config, container tes
 
 	err := retry.Do(
 		func() error {
-			_, err := doDNSRequest(ctx, container, util.NewMsgWithQuestion("healthcheck.brolly.", dns.Type(dns.TypeA)))
+			host, port, err := getContainerHostPort(ctx, container, strconv.Itoa(e2eDNSPort)+"/tcp")
+			if err != nil {
+				return err
+			}
 
-			return err
+			conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", net.JoinHostPort(host, port))
+			if err != nil {
+				return fmt.Errorf("DNS port is not reachable: %w", err)
+			}
+
+			return conn.Close()
 		},
 		retry.OnRetry(func(n uint, err error) {
-			log.Log().InfoContext(ctx, fmt.Sprintf("Performing retry DNS request #%d: %s\n", n, err))
+			log.Log().InfoContext(ctx, fmt.Sprintf("Retrying DNS port check #%d: %s\n", n, err))
 		}),
 		retry.Attempts(retryAttempts),
 		retry.DelayType(retry.BackOffDelay),
