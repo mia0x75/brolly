@@ -129,4 +129,6 @@ type Request struct {
 	Diagnostics bool
 	// HasLocalRecords marks a known local name whose negative answer must not be NXDOMAIN.
 	HasLocalRecords bool
+	// FromHTTP prevents a local reverse proxy from being treated as a DNS liveness probe.
+	FromHTTP bool
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -77,6 +78,31 @@ func TestDoHHealthcheckUsesResolverChainWithoutUpstream(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func TestRateLimitedDoHHealthcheckDoesNotUseLoopbackProbeException(t *testing.T) {
+	t.Parallel()
+	cfg := config.RateLimit{Enable: true, Rate: 1, Burst: 1, IPv4Prefix: 32, IPv6Prefix: 128}
+	chain := resolver.Chain(
+		resolver.NewProbeResolver(cfg),
+		resolver.NewRateLimitingResolver(t.Context(), cfg),
+		resolver.NewHealthCheckResolver(),
+		resolver.NewNoOpResolver(),
+	)
+
+	for i := range 2 {
+		ctx, request := newHTTPRequest(t.Context(), net.IPv4(127, 0, 0, 1), "", new(dns.Msg).SetQuestion("healthcheck.brolly.", dns.TypeA))
+		response, err := chain.Resolve(ctx, request)
+		require.True(t, request.FromHTTP)
+		if i == 1 {
+			require.Nil(t, response)
+			require.ErrorIs(t, err, model.ErrRateLimited)
+
+			continue
+		}
+		require.NoError(t, err)
+		require.Equal(t, dns.RcodeSuccess, response.Res.Rcode)
 	}
 }
 

@@ -652,6 +652,11 @@ Overflow use emits a WARN log at most once per second across all overflow
 clients, with `bucket_scope="shared overflow"`. Existing client buckets keep
 their own limits. Fully refilled client buckets are reclaimed every minute.
 
+With rate limiting enabled, only health checks sent to a DNS listener from a loopback address
+or an allowlisted address bypass the limiter. Health checks sent over DoH or `/api/query` are
+ordinary HTTP requests and are rate-limited, even when a local reverse proxy makes them appear
+to come from loopback.
+
 ### Configuration
 
 ```yaml
@@ -2119,6 +2124,13 @@ the DNS listeners created by Brolly (UDP, TCP, DoT, HTTP DoH, HTTPS DoH)
 for any query type with `NOERROR` and an empty answer section. No upstream
 is asked, and normal response handling adds an OPT record when the query
 uses EDNS.
+
+Without rate limiting, health checks return before client lookups and statistics collection.
+With rate limiting enabled, only DNS probes from loopback addresses or `rateLimit.allowlist`
+return before the limiter. Other requests pass through rate limiting and client-name lookup.
+HTTP requests (DoH and `/api/query`) never use the probe exemption when rate limiting is
+enabled: a local reverse proxy may represent a remote caller. Use a DNS listener for liveness
+probes with rate limiting, and allowlist probes from other hosts.
 
 The built-in `healthcheck` command selects the first configured listener in this order:
 plain DNS, DoT, HTTPS DoH, then HTTP DoH. It uses UDP when the plain DNS TCP listener

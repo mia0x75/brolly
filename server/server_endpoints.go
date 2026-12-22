@@ -266,7 +266,7 @@ func (s *Server) Query(
 	msg := util.NewMsgWithQuestion(question, qType)
 	clientID := extractClientIDFromHost(serverHost)
 
-	ctx, req := newRequest(ctx, clientIP, clientID, model.RequestProtocolTCP, msg)
+	ctx, req := newHTTPRequest(ctx, clientIP, clientID, msg)
 	req.Diagnostics = true
 
 	return s.resolve(ctx, req)

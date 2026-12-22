@@ -195,6 +195,7 @@ func TestHTTPClientIDOwnsBoundedStorage(t *testing.T) {
 			router.ServeHTTP(httptest.NewRecorder(), req)
 			require.NoError(t, parseErr)
 			require.Equal(t, tc.want, request.RequestClientID)
+			require.True(t, request.FromHTTP)
 			require.NotSame(t, unsafe.StringData(source), unsafe.StringData(request.RequestClientID))
 		})
 	}

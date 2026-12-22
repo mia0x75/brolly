@@ -597,6 +597,7 @@ func createQueryResolver(
 	}
 
 	r := resolver.Chain(
+		resolver.NewProbeResolver(cfg.RateLimit),
 		resolver.NewStatsResolver(ctx, cfg.Statistics),
 		parts.queryLogging,
 		// stays above the ECS and client-name lookups: its bucket key must remain the
@@ -606,7 +607,6 @@ func createQueryResolver(
 		// Dropped queries therefore carry no client name and are attributed to the client
 		// IP in the statistics.
 		resolver.NewRateLimitingResolver(ctx, cfg.RateLimit),
-		resolver.NewHealthCheckResolver(),
 		// adopts the ECS subnet as the internal client IP (ecs.useAsClient) before the
 		// client-name lookup, blocking and the cache consume the client identity, so the
 		// ECS client is used for those features and is preserved across cache hits
@@ -616,6 +616,7 @@ func createQueryResolver(
 		// and the statistics would attribute those to the raw client IP while the same
 		// client's other queries are attributed to its name
 		parts.clientNames,
+		resolver.NewHealthCheckResolver(),
 		resolver.NewFilteringResolver(cfg.Filtering),
 		resolver.NewFQDNOnlyResolver(cfg.FQDNOnly),
 		resolver.NewEDEResolver(cfg.EDE),
@@ -1013,10 +1014,18 @@ func newRequestFromDNS(ctx context.Context, rw dns.ResponseWriter, msg *dns.Msg)
 	return newRequest(ctx, clientIP, clientID, protocol, msg)
 }
 
+func newHTTPRequest(
+	ctx context.Context, clientIP net.IP, clientID string, msg *dns.Msg,
+) (context.Context, *model.Request) {
+	ctx, request := newRequest(ctx, clientIP, clientID, model.RequestProtocolTCP, msg)
+	request.FromHTTP = true
+
+	return ctx, request
+}
+
 func newRequestFromHTTP(
 	ctx context.Context, req *http.Request, msg *dns.Msg, trusted ...*net.IPNet,
 ) (context.Context, *model.Request, error) {
-	protocol := model.RequestProtocolTCP
 	clientIP := util.HTTPClientIP(req, trusted...)
 
 	// Sanitize untrusted URL input before it can become a metrics or log label.
@@ -1027,7 +1036,7 @@ func newRequestFromHTTP(
 	if len(clientID) > maxClientIDLength {
 		return ctx, nil, fmt.Errorf("client ID exceeds %d bytes", maxClientIDLength)
 	}
-	ctx, request := newRequest(ctx, clientIP, clientID, protocol, msg)
+	ctx, request := newHTTPRequest(ctx, clientIP, clientID, msg)
 
 	return ctx, request, nil
 }
