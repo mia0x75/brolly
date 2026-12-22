@@ -3,6 +3,8 @@ package config
 import (
 	"fmt"
 	"log/slog"
+	"regexp"
+	"strings"
 	"time"
 )
 
@@ -52,7 +54,33 @@ func (c *Caching) validate() error {
 		}
 	}
 
+	if _, err := c.CompileExclude(); err != nil {
+		return err
+	}
+
 	return nil
+}
+
+// CompileExclude compiles the slash-delimited cache exclusion patterns.
+func (c *Caching) CompileExclude() ([]*regexp.Regexp, error) {
+	compiled := make([]*regexp.Regexp, 0, len(c.Exclude))
+
+	for _, entry := range c.Exclude {
+		pattern, opened := strings.CutPrefix(entry, "/")
+		pattern, closed := strings.CutSuffix(pattern, "/")
+		if !opened || !closed {
+			return nil, fmt.Errorf("cache exclusion configuration '%s' fail because of missing slashes", entry)
+		}
+
+		re, err := regexp.Compile(strings.TrimSpace(pattern))
+		if err != nil {
+			return nil, fmt.Errorf("cache exclusion configuration '%s' fail because '%w'", entry, err)
+		}
+
+		compiled = append(compiled, re)
+	}
+
+	return compiled, nil
 }
 
 // LogConfig implements `config.Configurable`.

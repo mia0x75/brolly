@@ -136,5 +136,17 @@ var _ = Describe("CachingConfig", func() {
 
 			Expect(cfg.Exclude).Should(BeEmpty())
 		})
+
+		It("rejects an invalid regular expression during config validation", func() {
+			cfg.Exclude = []string{"/[]/"}
+
+			Expect(cfg.validate()).Should(MatchError(ContainSubstring("cache exclusion configuration '/[]/' fail because")))
+		})
+
+		It("rejects an exclusion without slash delimiters during config validation", func() {
+			cfg.Exclude = []string{"lan"}
+
+			Expect(cfg.validate()).Should(MatchError(ContainSubstring("cache exclusion configuration 'lan' fail because of missing slashes")))
+		})
 	})
 })

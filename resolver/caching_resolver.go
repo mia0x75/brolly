@@ -168,16 +168,9 @@ func configureCaches(ctx context.Context, c *CachingResolver, cfg *config.Cachin
 }
 
 func configureExclusions(c *CachingResolver, cfg *config.Caching) error {
-	compiled := []*regexp.Regexp{}
-	for _, expStr := range cfg.Exclude {
-		if len(expStr) < 2 || !strings.HasPrefix(expStr, "/") || !strings.HasSuffix(expStr, "/") {
-			return fmt.Errorf("cache exclusion configuration '%s' fail because of missing slashes", expStr)
-		}
-		re, err := regexp.Compile(strings.TrimSpace(expStr[1 : len(expStr)-1]))
-		if err != nil {
-			return fmt.Errorf("cache exclusion configuration '%s' fail because '%s'", expStr, err.Error())
-		}
-		compiled = append(compiled, re)
+	compiled, err := cfg.CompileExclude()
+	if err != nil {
+		return err
 	}
 	c.compiledExclusions = compiled
 
