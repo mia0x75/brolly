@@ -2079,6 +2079,13 @@ You can configure a custom exclusion set using the `dns64.exclusionSet` paramete
         - 64:ff9b::/96   # Includes configured prefix
     ```
 
+### Lookups That Fail
+
+DNS64 first asks for AAAA records and asks for A records only when no usable AAAA answer is available.
+
+- **AAAA lookup:** NXDOMAIN is returned as-is. SERVFAIL or a lookup error ends the request; other DNS response codes are treated as an empty AAAA result and lead to the A lookup. SERVFAIL is terminal because it may represent DNSSEC validation failure.
+- **A lookup:** a non-NOERROR response is returned for the original AAAA question. Extended response codes are normalized to SERVFAIL. A lookup that fails without a DNS response also ends in SERVFAIL; it is not reported as successful NODATA.
+
 ### DNSSEC Handling
 
 DNS64 handles DNSSEC as follows:
