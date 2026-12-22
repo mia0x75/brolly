@@ -1476,6 +1476,20 @@ var _ = Describe("CachingResolver", func() {
 		})
 	})
 
+	Describe("Flushing the cache", func() {
+		It("publishes the empty cache size", func() {
+			mockAnswer, _ = util.NewMsgWithAnswer("example.com.", 600, A, "192.0.2.1")
+			Expect(sut.Resolve(ctx, newRequest("example.com.", A))).Should(HaveResponseType(ResponseTypeRESOLVED))
+
+			sizes := make(chan int, 1)
+			Expect(Bus().SubscribeOnce(CachingResultCacheChanged, func(size int) { sizes <- size })).Should(Succeed())
+
+			sut.FlushCaches(ctx)
+
+			Expect(sizes).Should(Receive(Equal(0)))
+		})
+	})
+
 	Describe("TTLs of the authority and additional section", func() {
 		authorityTTL := func(res *Response) uint32 { return res.Res.Ns[0].Header().Ttl }
 		additionalTTL := func(res *Response) uint32 { return res.Res.Extra[0].Header().Ttl }

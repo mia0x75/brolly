@@ -681,4 +681,5 @@ func (r *CachingResolver) FlushCaches(ctx context.Context) {
 	defer r.missesMu.Unlock()
 	r.resultCache.Clear()
 	r.misses = new(singleflight.Group)
+	evt.Bus().Publish(evt.CachingResultCacheChanged, r.resultCache.TotalCount())
 }
