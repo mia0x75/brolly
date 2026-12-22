@@ -44,6 +44,9 @@ const (
 	// connPoolIdleTimeout discards pooled connections idle longer than this,
 	// before an upstream is likely to have closed them.
 	connPoolIdleTimeout = 30 * time.Second
+	// Probe idle DoH HTTP/2 connections and retire them promptly when their path fails.
+	dohPingInterval = 5 * time.Second
+	dohPingTimeout  = 2 * time.Second
 
 	// upstreamUDPBufferFloor is the minimum EDNS0 UDP buffer (bytes) brolly advertises to plain-DNS
 	// upstreams, independent of what the client requested. 1232 is the DNS-flag-day-2020 value: big
@@ -220,6 +223,8 @@ func createHTTPUpstreamClient(cfg upstreamConfig, tlsConfig *tls.Config) upstrea
 	transport := util.DefaultHTTPTransport()
 	transport.TLSClientConfig = tlsConfig
 	transport.Proxy = nil
+	transport.TLSNextProto = nil
+	transport.HTTP2 = &http.HTTP2Config{SendPingTimeout: dohPingInterval, PingTimeout: dohPingTimeout}
 	if cfg.Proxy != "" && cfg.Proxy != config.ProxyNone {
 		// Keep upstream SNI and certificate pins off the proxy's TLS connection.
 		transport.DialContext = upstreamProxyDialer(cfg, tlsConfig)
