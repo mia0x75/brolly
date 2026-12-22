@@ -1048,6 +1048,9 @@ type msgWriter interface {
 
 func (s *Server) handleReq(ctx context.Context, request *model.Request, w msgWriter) error {
 	query := newClientQuery(request)
+	if util.GetEdns0Option[*dns.EDNS0_PADDING](request.Req) != nil {
+		query.padTo = paddedResponseLimit(w, request.Req)
+	}
 	response, err := s.resolveQuery(ctx, request, query)
 	switch {
 	case errors.Is(err, model.ErrRateLimited):
@@ -1062,6 +1065,33 @@ func (s *Server) handleReq(ctx context.Context, request *model.Request, w msgWri
 	}
 
 	return nil
+}
+
+func paddedResponseLimit(w msgWriter, request *dns.Msg) int {
+	sizeIgnored := false
+	switch writer := w.(type) {
+	case httpMsgWriter:
+		if !writer.encrypted {
+			return 0
+		}
+		sizeIgnored = true
+	case dns.ConnectionStater:
+		if writer.ConnectionState() == nil {
+			return 0
+		}
+	default:
+		return 0
+	}
+
+	limit := dns.MaxMsgSize
+	if !sizeIgnored {
+		limit = dns.MinMsgSize
+		if opt := request.IsEdns0(); opt != nil {
+			limit = max(limit, int(opt.UDPSize()))
+		}
+	}
+
+	return limit
 }
 
 func (s *Server) resolve(ctx context.Context, request *model.Request) (*model.Response, error) {

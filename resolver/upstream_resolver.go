@@ -58,6 +58,8 @@ const (
 	tcpFallbackBudgetDivisor = 4
 )
 
+const queryPaddingBlockSize = 128
+
 type upstreamConfig struct {
 	config.Upstreams
 	config.Upstream
@@ -792,6 +794,24 @@ func (r *UpstreamResolver) testResolve(ctx context.Context) error {
 	return nil
 }
 
+func paddedQuery(msg *dns.Msg, sizeIgnored bool) *dns.Msg {
+	query := msg.Copy()
+	if query.IsEdns0() == nil {
+		query.SetEdns0(upstreamUDPBufferFloor, false)
+	}
+
+	limit := dns.MaxMsgSize
+	if !sizeIgnored {
+		limit = dns.MinMsgSize
+		if opt := query.IsEdns0(); opt != nil {
+			limit = max(limit, int(opt.UDPSize()))
+		}
+	}
+	util.PadEdns0(query, queryPaddingBlockSize, limit)
+
+	return query
+}
+
 // Resolve calls external resolver
 func (r *UpstreamResolver) Resolve(ctx context.Context, request *model.Request) (response *model.Response, err error) {
 	ctx, logger := r.log(ctx)
@@ -814,12 +834,20 @@ func (r *UpstreamResolver) Resolve(ctx context.Context, request *model.Request) 
 			ctx, cancel := context.WithTimeout(ctx, r.cfg.Timeout.ToDuration())
 			defer cancel()
 
-			response, rtt, err := r.upstreamClient.callExternal(ctx, request.Req, upstreamURL)
-			if (err == nil || response != nil) && !validUpstreamResponse(request.Req, response) {
+			query := request.Req
+			if r.cfg.Net != config.NetProtocolTcpUdp {
+				query = paddedQuery(request.Req, r.cfg.Net != config.NetProtocolTcpTls)
+			}
+
+			response, rtt, err := r.upstreamClient.callExternal(ctx, query, upstreamURL)
+			if (err == nil || response != nil) && !validUpstreamResponse(query, response) {
 				return fmt.Errorf("upstream %s returned a response that does not match the request", r.cfg)
 			}
 			if err != nil {
 				return fmt.Errorf("can't resolve request via upstream server %s (%s): %w", r.cfg, ip, err)
+			}
+			if request.Req.IsEdns0() == nil {
+				util.RemoveEdns0Record(response)
 			}
 
 			resp = response

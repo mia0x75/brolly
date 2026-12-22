@@ -9,8 +9,22 @@ import (
 
 // EDNS0Option is an interface for all EDNS0 options as type constraint for generics.
 type EDNS0Option interface {
-	*dns.EDNS0_SUBNET | *dns.EDNS0_EDE | *dns.EDNS0_LOCAL | *dns.EDNS0_NSID | *dns.EDNS0_COOKIE | *dns.EDNS0_UL
+	*dns.EDNS0_SUBNET | *dns.EDNS0_EDE | *dns.EDNS0_LOCAL | *dns.EDNS0_NSID | *dns.EDNS0_COOKIE | *dns.EDNS0_UL |
+		*dns.EDNS0_PADDING
 	Option() uint16
+}
+
+// PadEdns0 pads a message with an OPT record to the next block boundary, up to limit.
+func PadEdns0(msg *dns.Msg, block, limit int) {
+	const optionHeaderSize = 4
+
+	opt := msg.IsEdns0()
+	if opt == nil || block <= 0 || msg.Len()+optionHeaderSize > limit {
+		return
+	}
+
+	padding := (block - (msg.Len()+optionHeaderSize)%block) % block
+	opt.Option = append(opt.Option, &dns.EDNS0_PADDING{Padding: make([]byte, min(padding, limit-msg.Len()-optionHeaderSize))})
 }
 
 // RemoveEdns0Record removes the OPT record from the Extra section of the given message.

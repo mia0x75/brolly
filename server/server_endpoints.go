@@ -185,7 +185,7 @@ func (s *Server) processDohMessage(rawMsg []byte, rw http.ResponseWriter, httpRe
 		if action == dns.MsgRejectNotImplemented {
 			reply.Opcode, reply.Rcode = msg.Opcode, dns.RcodeNotImplemented
 		}
-		util.LogOnError(httpReq.Context(), "can't write message: ", httpMsgWriter{rw}.WriteMsg(reply))
+		util.LogOnError(httpReq.Context(), "can't write message: ", httpMsgWriter{rw: rw}.WriteMsg(reply))
 
 		return
 	}
@@ -195,7 +195,7 @@ func (s *Server) processDohMessage(rawMsg []byte, rw http.ResponseWriter, httpRe
 		return
 	}
 	if strings.EqualFold(msg.Question[0].Name, "healthcheck.brolly.") {
-		writeHealthcheck(httpReq.Context(), httpMsgWriter{rw}, msg)
+		writeHealthcheck(httpReq.Context(), httpMsgWriter{rw: rw}, msg)
 
 		return
 	}
@@ -207,13 +207,14 @@ func (s *Server) processDohMessage(rawMsg []byte, rw http.ResponseWriter, httpRe
 		return
 	}
 
-	if err := s.handleReq(ctx, dnsReq, httpMsgWriter{rw}); errors.Is(err, model.ErrRateLimited) {
+	if err := s.handleReq(ctx, dnsReq, httpMsgWriter{rw: rw, encrypted: httpReq.TLS != nil}); errors.Is(err, model.ErrRateLimited) {
 		http.Error(rw, "too many requests", http.StatusTooManyRequests)
 	}
 }
 
 type httpMsgWriter struct {
-	rw http.ResponseWriter
+	rw        http.ResponseWriter
+	encrypted bool
 }
 
 func (r httpMsgWriter) WriteMsg(msg *dns.Msg) error {

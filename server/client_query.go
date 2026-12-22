@@ -44,6 +44,7 @@ type clientQuery struct {
 	// qType is the QTYPE of the query, which drives the "explicitly requested" exception when
 	// DNSSEC records are stripped. Zero when the query carries no question at all.
 	qType uint16
+	padTo int
 }
 
 func newClientQuery(request *model.Request) clientQuery {
@@ -149,7 +150,12 @@ func (q clientQuery) normalizeResponse(res *dns.Msg) {
 	// Truncate disables compression when the message fits uncompressed. Compress anyway: some
 	// stub resolvers drop uncompressed answers, and a forwarder may relay this to a smaller client.
 	res.Compress = true
+	if q.padTo > 0 {
+		util.PadEdns0(res, responsePaddingBlockSize, q.padTo)
+	}
 }
+
+const responsePaddingBlockSize = 468
 
 // IPv4 headers leave at most 65507 bytes for a UDP payload.
 const maxUDPResponseSize = 65507

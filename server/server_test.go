@@ -2414,7 +2414,7 @@ var _ = Describe("Running DNS server", func() {
 			}
 			request := &model.Request{Req: msg, Protocol: model.RequestProtocolUDP}
 			writer := httptest.NewRecorder()
-			Expect(s.handleReq(ctx, request, httpMsgWriter{writer})).Should(Succeed())
+			Expect(s.handleReq(ctx, request, httpMsgWriter{rw: writer})).Should(Succeed())
 			reply := new(dns.Msg)
 			Expect(reply.Unpack(writer.Body.Bytes())).Should(Succeed())
 			Expect(reply.Rcode).Should(Equal(dns.RcodeServerFailure))
