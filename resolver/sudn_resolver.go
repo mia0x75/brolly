@@ -3,6 +3,7 @@ package resolver
 import (
 	"context"
 	"net"
+	"strconv"
 	"strings"
 
 	"github.com/mia0x75/brolly/config"
@@ -229,11 +230,82 @@ func newSUDNResponse(response *model.Request, rcode int) *model.Response {
 }
 
 func sudnNXDomain(request *model.Request, _ *config.SUDN) *model.Response {
+	question := request.Req.Question[0]
+	if zone, found := locallyServedReverseZone(question.Name); found {
+		return answerLocallyServedReverse(request, zone)
+	}
+
 	return newSUDNResponse(request, dns.RcodeNameError)
 }
 
 func sudnNoData(request *model.Request, _ *config.SUDN) *model.Response {
 	return newSUDNResponse(request, dns.RcodeSuccess)
+}
+
+func locallyServedReverseZone(name string) (string, bool) {
+	name = strings.ToLower(dns.Fqdn(name))
+	for offset := 0; offset < len(name); {
+		candidate := name[offset:]
+		switch candidate {
+		case "0.in-addr.arpa.", "10.in-addr.arpa.", "127.in-addr.arpa.", "168.192.in-addr.arpa.",
+			"254.169.in-addr.arpa.", "2.0.192.in-addr.arpa.", "100.51.198.in-addr.arpa.",
+			"113.0.203.in-addr.arpa.", "255.255.255.255.in-addr.arpa.",
+			"0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa.",
+			loopbackV6ReverseName, "d.f.ip6.arpa.", "8.b.d.0.1.0.0.2.ip6.arpa.",
+			"8.e.f.ip6.arpa.", "9.e.f.ip6.arpa.", "a.e.f.ip6.arpa.", "b.e.f.ip6.arpa.":
+
+			return candidate, true
+		}
+
+		for _, suffix := range []string{".172.in-addr.arpa.", ".100.in-addr.arpa."} {
+			prefix, ok := strings.CutSuffix(candidate, suffix)
+			if !ok {
+				continue
+			}
+			number, err := strconv.Atoi(prefix)
+			if err != nil || strconv.Itoa(number) != prefix ||
+				(strings.HasSuffix(suffix, ".172.in-addr.arpa.") && (number < 16 || number > 31)) ||
+				(strings.HasSuffix(suffix, ".100.in-addr.arpa.") && (number < 64 || number > 127)) {
+				continue
+			}
+
+			return candidate, true
+		}
+		next, end := dns.NextLabel(name, offset)
+		if end {
+			break
+		}
+		offset = next
+	}
+
+	return "", false
+}
+
+func answerLocallyServedReverse(request *model.Request, zone string) *model.Response {
+	question := request.Req.Question[0]
+	isApex := strings.EqualFold(question.Name, zone)
+	if isApex && question.Qtype == dns.TypeDS {
+		return newSUDNResponse(request, dns.RcodeSuccess)
+	}
+
+	soa := util.CreateSOAForNegativeResponse(dns.Question{Name: zone}, sudnNegativeTTL)
+	if isApex && (question.Qtype == dns.TypeSOA || question.Qtype == dns.TypeANY) {
+		soa.Hdr.Name = question.Name
+		response := newSUDNResponse(request, dns.RcodeSuccess)
+		response.Res.Answer = []dns.RR{soa}
+
+		return response
+	}
+
+	rcode := dns.RcodeNameError
+	if isApex || request.HasLocalRecords {
+		rcode = dns.RcodeSuccess
+	}
+
+	response := newSUDNResponse(request, rcode)
+	response.Res.Ns = []dns.RR{soa}
+
+	return response
 }
 
 func sudnLocalhost(request *model.Request, cfg *config.SUDN) *model.Response {
@@ -268,15 +340,22 @@ func sudnLocalhostPTR(request *model.Request, cfg *config.SUDN) *model.Response 
 		return sudnNXDomain(request, cfg)
 	}
 
+	zone, _ := locallyServedReverseZone(q.Name)
 	isAddress := strings.EqualFold(q.Name, loopbackV4ReverseName) || strings.EqualFold(q.Name, loopbackV6ReverseName)
-	if !isAddress || q.Qtype != dns.TypePTR {
-		return sudnNoData(request, cfg)
+	if isAddress && (q.Qtype == dns.TypePTR || q.Qtype == dns.TypeANY) {
+		response := newSUDNResponse(request, dns.RcodeSuccess)
+		hdr := util.CreateHeader(q, 0)
+		hdr.Rrtype = dns.TypePTR
+		response.Res.Answer = []dns.RR{&dns.PTR{Hdr: hdr, Ptr: "localhost."}}
+
+		return response
 	}
 
-	response := newSUDNResponse(request, dns.RcodeSuccess)
-	response.Res.Answer = []dns.RR{&dns.PTR{Hdr: util.CreateHeader(q, 0), Ptr: "localhost."}}
+	if dns.IsSubDomain(q.Name, loopbackV4ReverseName) || dns.IsSubDomain(q.Name, loopbackV6ReverseName) {
+		request.HasLocalRecords = true
+	}
 
-	return response
+	return answerLocallyServedReverse(request, zone)
 }
 
 func sudnRFC6762AppendixG(request *model.Request, cfg *config.SUDN) *model.Response {
@@ -290,15 +369,13 @@ func sudnRFC6762AppendixG(request *model.Request, cfg *config.SUDN) *model.Respo
 func sudnLocallyServed(zone string) sudnHandler {
 	return func(request *model.Request, cfg *config.SUDN) *model.Response {
 		question := request.Req.Question[0]
-		if strings.EqualFold(question.Name, zone) {
-			if question.Qtype == dns.TypeDS {
-				// Only the parent's proof for the zone's unsigned delegation is forwarded.
-				return nil
-			}
-
-			return sudnNoData(request, cfg)
+		if strings.EqualFold(question.Name, zone) && question.Qtype == dns.TypeDS {
+			// Only the parent's proof for the zone's unsigned delegation is forwarded.
+			return nil
 		}
 
-		return sudnNXDomain(request, cfg)
+		return answerLocallyServedReverse(request, zone)
 	}
 }
+
+const sudnNegativeTTL = 300

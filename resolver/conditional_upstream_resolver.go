@@ -22,7 +22,8 @@ type ConditionalUpstreamResolver struct {
 	NextResolver
 	typed
 
-	mapping map[string]Resolver
+	mapping    map[string]Resolver
+	localNames map[string]struct{}
 }
 
 // NewConditionalUpstreamResolver returns new resolver instance
@@ -52,10 +53,38 @@ func NewConditionalUpstreamResolver(
 		configurable: withConfig(&cfg),
 		typed:        withType("conditional_upstream"),
 
-		mapping: m,
+		mapping:    m,
+		localNames: conditionalLocalNames(m, cfg.Rewrite),
 	}
 
 	return &r, nil
+}
+
+func conditionalLocalNames(mapping map[string]Resolver, rewrites map[string]string) map[string]struct{} {
+	names := make(map[string]struct{}, len(mapping))
+	for domain := range mapping {
+		addArpaAncestors(names, domain)
+	}
+	for key, target := range rewrites {
+		key, target = util.ExtractDomainOnly(key), util.ExtractDomainOnly(target)
+		for configuredDomain := range mapping {
+			domain := util.ExtractDomainOnly(configuredDomain)
+			if domain == target {
+				addArpaAncestors(names, key)
+
+				continue
+			}
+			prefix, ok := strings.CutSuffix(domain, "."+target)
+			if target == "" {
+				prefix, ok = domain, domain != "."
+			}
+			if ok && prefix != "" {
+				addArpaAncestors(names, prefix+"."+key)
+			}
+		}
+	}
+
+	return names
 }
 
 // Close releases conditional upstreams; the main chain closes the next resolver.
@@ -108,6 +137,9 @@ func (r *ConditionalUpstreamResolver) mayFallback(request *model.Request) bool {
 // Resolve uses the conditional resolver to resolve the query
 func (r *ConditionalUpstreamResolver) Resolve(ctx context.Context, request *model.Request) (*model.Response, error) {
 	ctx, logger := r.log(ctx)
+	if _, found := r.localNames[util.ExtractDomain(request.Req.Question[0])]; found {
+		request.HasLocalRecords = true
+	}
 
 	// Apply domain rewrites if configured
 	original := request.Req
@@ -136,6 +168,10 @@ func (r *ConditionalUpstreamResolver) Resolve(ctx context.Context, request *mode
 		return r.next.Resolve(ctx, request)
 	}
 
+	if err == nil && response != nil && response.Res != nil &&
+		response.Res.Rcode == dns.RcodeSuccess && len(response.Res.Answer) == 0 {
+		request.HasLocalRecords = true
+	}
 	// The mapped resolver failed or had nothing: ask the rest of the chain,
 	// using the original name (`fallbackUpstream`).
 	if shouldFallbackUpstream(ctx, &r.cfg.RewriterConfig, response, err) {
@@ -143,7 +179,6 @@ func (r *ConditionalUpstreamResolver) Resolve(ctx context.Context, request *mode
 
 		return r.next.Resolve(ctx, request)
 	}
-
 	if err != nil {
 		return nil, err
 	}

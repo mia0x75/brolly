@@ -207,7 +207,8 @@ func (s *Server) processDohMessage(rawMsg []byte, rw http.ResponseWriter, httpRe
 		return
 	}
 
-	if err := s.handleReq(ctx, dnsReq, httpMsgWriter{rw: rw, encrypted: httpReq.TLS != nil}); errors.Is(err, model.ErrRateLimited) {
+	writer := httpMsgWriter{rw: rw, encrypted: httpReq.TLS != nil}
+	if err := s.handleReq(ctx, dnsReq, writer); errors.Is(err, model.ErrRateLimited) {
 		http.Error(rw, "too many requests", http.StatusTooManyRequests)
 	}
 }

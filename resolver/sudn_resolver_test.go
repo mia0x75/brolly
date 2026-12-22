@@ -31,6 +31,27 @@ var _ = Describe("SudnResolver", Label("sudnResolver"), func() {
 		})
 	})
 
+	It("answers an empty locally-served zone with its SOA", func() {
+		for _, question := range []struct {
+			name        string
+			qtype       uint16
+			rcode       int
+			soaInAnswer bool
+		}{
+			{name: "home.arpa.", qtype: dns.TypeSOA, rcode: dns.RcodeSuccess, soaInAnswer: true},
+			{name: "missing.home.arpa.", qtype: dns.TypeA, rcode: dns.RcodeNameError},
+		} {
+			response, err := sut.Resolve(ctx, newRequest(question.name, dns.Type(question.qtype)))
+			Expect(err).Should(Succeed())
+			Expect(response.Res.Rcode).Should(Equal(question.rcode))
+			if question.soaInAnswer {
+				Expect(response.Res.Answer).Should(ContainElement(BeAssignableToTypeOf(&dns.SOA{})))
+			} else {
+				Expect(response.Res.Ns).Should(ContainElement(BeAssignableToTypeOf(&dns.SOA{})))
+			}
+		}
+	})
+
 	BeforeEach(func() {
 		var err error
 

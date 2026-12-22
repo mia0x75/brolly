@@ -1631,16 +1631,20 @@ Some RFCs have optional recommendations, which are configurable as described bel
 However, you can completely deactivate the blocking of SUDN by setting enable to false.
 Warning! You should only disable this if your upstream DNS server is local, as it shouldn't be disabled for remote upstreams.
 
-Reverse zones for RFC 6303 locally served zones, including the documentation ranges, the IPv6 documentation
-prefix, the IPv6 unique-local and link-local ranges, and the unspecified and limited-broadcast addresses,
-are answered locally with NXDOMAIN instead of being forwarded to public upstreams. The loopback addresses
-`127.0.0.1` and `::1` return PTR `localhost.`; other names in their reverse zones return NODATA for
-the zone and NXDOMAIN outside the zone. Other reverse zones continue through the resolver chain.
+Reverse zones in the IANA Locally-Served DNS Zones registry (RFC 6303, including private/shared IPv4, link-local,
+loopback, unique-local IPv6, documentation, unspecified, and limited-broadcast ranges) are answered locally rather
+than forwarded to public upstreams. Their apex returns NODATA for ordinary types and the zone's SOA for an SOA query;
+negative answers carry that SOA with a five-minute TTL and MINIMUM. Names below an empty zone return NXDOMAIN with
+the same SOA. The reverse names of `127.0.0.1` and `::1` return PTR `localhost.`. A reverse-zone apex DS query is
+answered locally with NODATA and no SOA; unlike `home.arpa.` and `service.arpa.`, it is not forwarded.
 
-`home.arpa.` and `service.arpa.` are locally served empty zones. Queries at the zone apex return NODATA;
-names below it return NXDOMAIN. Only an exact-apex DS query is forwarded for the parent's delegation proof.
-Custom DNS and conditional upstreams take priority. To use DNS-SD under `default.service.arpa`, configure
-custom zone records or a conditional upstream for that domain pointing to your local service-discovery DNS server.
+`home.arpa.` and `service.arpa.` are locally served empty zones with SOA-backed negative answers. An exact-apex DS
+query is forwarded for the parent's delegation proof. Names known to custom DNS, the hosts file, or conditional
+mapping are treated as existing if the requested type has no record; their other types return NODATA rather than
+NXDOMAIN. Ancestors of known names and mapped zones are also treated as existing so a cached NXDOMAIN cannot hide a
+configured descendant. A rewrite target counts as known only when backed by a local record or mapped zone. To use
+DNS-SD under `default.service.arpa`, configure custom zone records or a conditional upstream for that domain pointing
+to your local service-discovery DNS server.
 
 This also covers [RFC 9462 (Discovery of Designated Resolvers)](https://www.rfc-editor.org/rfc/rfc9462): queries
 for any name in `resolver.arpa.` (e.g. `_dns.resolver.arpa.`) are answered locally with NODATA and never

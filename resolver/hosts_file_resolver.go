@@ -69,6 +69,10 @@ func (r *HostsFileResolver) LogConfig(logger *slog.Logger) {
 }
 
 func (r *HostsFileResolver) handleReverseDNS(request *model.Request) *model.Response {
+	return r.handleReverseDNSData(*r.hosts.Load(), request)
+}
+
+func (r *HostsFileResolver) handleReverseDNSData(hosts splitHostsFileData, request *model.Request) *model.Response {
 	question := request.Req.Question[0]
 	if question.Qtype != dns.TypePTR {
 		return nil
@@ -80,7 +84,7 @@ func (r *HostsFileResolver) handleReverseDNS(request *model.Request) *model.Resp
 		return nil
 	}
 
-	hostNames := r.lookupHostNames(questionIP)
+	hostNames := r.lookupHostNamesData(hosts, questionIP)
 	if len(hostNames) == 0 {
 		return nil
 	}
@@ -102,12 +106,15 @@ func (r *HostsFileResolver) handleReverseDNS(request *model.Request) *model.Resp
 // loaded hosts files, or nil if there is no match. Loopback addresses are skipped when
 // FilterLoopback is enabled. Only in-memory data is consulted (no network I/O).
 func (r *HostsFileResolver) lookupHostNames(ip net.IP) []string {
+	return r.lookupHostNamesData(*r.hosts.Load(), ip)
+}
+
+func (r *HostsFileResolver) lookupHostNamesData(hosts splitHostsFileData, ip net.IP) []string {
 	if r.cfg.FilterLoopback && ip.IsLoopback() {
 		// skip the search: we won't find anything
 		return nil
 	}
 
-	hosts := r.hosts.Load()
 	hostsData := hosts.v4
 	if ip.To4() == nil {
 		hostsData = hosts.v6
@@ -128,8 +135,9 @@ func (r *HostsFileResolver) Resolve(ctx context.Context, request *model.Request)
 	}
 
 	ctx, logger := r.log(ctx)
+	hosts := *r.hosts.Load()
 
-	reverseResp := r.handleReverseDNS(request)
+	reverseResp := r.handleReverseDNSData(hosts, request)
 	if reverseResp != nil {
 		return reverseResp, nil
 	}
@@ -137,7 +145,7 @@ func (r *HostsFileResolver) Resolve(ctx context.Context, request *model.Request)
 	question := request.Req.Question[0]
 	domain := util.ExtractDomain(question)
 
-	response := r.resolve(question, domain)
+	response := r.resolveData(hosts, question, domain)
 	if response != nil {
 		if logger.Enabled(ctx, slog.LevelDebug) {
 			logger.LogAttrs(
@@ -151,14 +159,17 @@ func (r *HostsFileResolver) Resolve(ctx context.Context, request *model.Request)
 
 		return model.NewResponseWithAnswers(request, response, model.ResponseTypeHOSTSFILE, "HOSTS FILE"), nil
 	}
+	if hosts.hasName(domain) {
+		request.HasLocalRecords = true
+	}
 
 	logger.LogAttrs(ctx, log.LevelTrace, "go to next resolver", slog.Any("next_resolver", Name(r.next)))
 
 	return r.next.Resolve(ctx, request)
 }
 
-func (r *HostsFileResolver) resolve(question dns.Question, domain string) []dns.RR {
-	ip := r.hosts.Load().getIP(dns.Type(question.Qtype), domain)
+func (r *HostsFileResolver) resolveData(hosts splitHostsFileData, question dns.Question, domain string) []dns.RR {
+	ip := hosts.getIP(dns.Type(question.Qtype), domain)
 	if ip == nil {
 		return nil
 	}
@@ -226,6 +237,7 @@ func (r *HostsFileResolver) loadSources(ctx context.Context) error {
 
 	newHosts.v4.indexReverse()
 	newHosts.v6.indexReverse()
+	newHosts.indexLocalNames()
 	// Published snapshots are immutable so lookups can continue during refresh.
 	r.hosts.Store(&newHosts)
 
@@ -287,8 +299,9 @@ func (r *HostsFileResolver) parseFile(
 
 // Store hosts file data separately for each address family.
 type splitHostsFileData struct {
-	v4 hostsFileData
-	v6 hostsFileData
+	v4         hostsFileData
+	v6         hostsFileData
+	localNames map[string]struct{}
 }
 
 func newSplitHostsDataWithSameCapacity(other splitHostsFileData) splitHostsFileData {
@@ -315,6 +328,29 @@ func (d splitHostsFileData) getIP(qType dns.Type, domain string) net.IP {
 	}
 
 	return nil
+}
+
+func (d splitHostsFileData) hasName(domain string) bool {
+	_, found := d.localNames[domain]
+
+	return found
+}
+
+func (d *splitHostsFileData) indexLocalNames() {
+	d.localNames = make(map[string]struct{}, d.len())
+	for _, hosts := range []hostsFileData{d.v4, d.v6} {
+		for name, ip := range hosts.hosts {
+			addNameAndAncestors(d.localNames, name)
+			if reverse, err := dns.ReverseAddr(ip.String()); err == nil {
+				if _, found := locallyServedReverseZone(reverse); found {
+					addNameAndAncestors(d.localNames, reverse)
+				}
+			}
+		}
+		for name := range hosts.aliases {
+			addNameAndAncestors(d.localNames, name)
+		}
+	}
 }
 
 func (d splitHostsFileData) add(entry *parsers.HostsFileEntry) {

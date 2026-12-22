@@ -12,15 +12,21 @@ import (
 )
 
 func TestSUDNLocallyServedReverseZones(t *testing.T) {
-	for _, name := range []string{
-		"1.0.0.0.in-addr.arpa.", "1.2.0.192.in-addr.arpa.",
-		"1.100.51.198.in-addr.arpa.", "1.113.0.203.in-addr.arpa.",
-		"255.255.255.255.in-addr.arpa.",
-		"0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa.",
-		"1.d.f.ip6.arpa.", "D.F.IP6.ARPA.",
-		"1.8.b.d.0.1.0.0.2.ip6.arpa.",
+	for _, tc := range []struct {
+		name  string
+		rcode int
+	}{
+		{name: "1.0.0.0.in-addr.arpa.", rcode: dns.RcodeNameError},
+		{name: "1.2.0.192.in-addr.arpa.", rcode: dns.RcodeNameError},
+		{name: "1.100.51.198.in-addr.arpa.", rcode: dns.RcodeNameError},
+		{name: "1.113.0.203.in-addr.arpa.", rcode: dns.RcodeNameError},
+		{name: "255.255.255.255.in-addr.arpa.", rcode: dns.RcodeSuccess},
+		{name: "0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa.", rcode: dns.RcodeSuccess},
+		{name: "1.d.f.ip6.arpa.", rcode: dns.RcodeNameError},
+		{name: "D.F.IP6.ARPA.", rcode: dns.RcodeSuccess},
+		{name: "1.8.b.d.0.1.0.0.2.ip6.arpa.", rcode: dns.RcodeNameError},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			resolver := NewSpecialUseDomainNamesResolver(config.SUDN{Enable: true})
 			upstream := &mockResolver{ResolveFn: func(context.Context, *model.Request) (*model.Response, error) {
 				t.Fatal("locally served reverse query reached the upstream")
@@ -29,13 +35,44 @@ func TestSUDNLocallyServedReverseZones(t *testing.T) {
 			}}
 			upstream.On("Resolve", mock.Anything).Return(nil, nil)
 			resolver.Next(upstream)
-			query := newRequest(name, dns.Type(dns.TypePTR))
+			query := newRequest(tc.name, dns.Type(dns.TypePTR))
 			response, err := resolver.Resolve(t.Context(), query)
 			require.NoError(t, err)
-			require.Equal(t, dns.RcodeNameError, response.Res.Rcode)
+			require.Equal(t, tc.rcode, response.Res.Rcode)
 			require.Equal(t, model.ResponseTypeSPECIAL, response.RType)
 			require.Equal(t, query.Req.Question, response.Res.Question)
 			require.Empty(t, response.Res.Answer)
+			require.Len(t, response.Res.Ns, 1)
+			require.IsType(t, &dns.SOA{}, response.Res.Ns[0])
+			require.Equal(t, uint32(300), response.Res.Ns[0].(*dns.SOA).Hdr.Ttl)
+			require.Equal(t, uint32(300), response.Res.Ns[0].(*dns.SOA).Minttl)
+		})
+	}
+}
+
+func TestLocallyServedReverseZoneRanges(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want string
+	}{
+		{name: "1.16.172.in-addr.arpa.", want: "16.172.in-addr.arpa."},
+		{name: "1.31.172.in-addr.arpa.", want: "31.172.in-addr.arpa."},
+		{name: "1.15.172.in-addr.arpa."},
+		{name: "1.016.172.in-addr.arpa."},
+		{name: "1.+16.172.in-addr.arpa."},
+		{name: "1.64.100.in-addr.arpa.", want: "64.100.in-addr.arpa."},
+		{name: "1.127.100.in-addr.arpa.", want: "127.100.in-addr.arpa."},
+		{name: "1.128.100.in-addr.arpa."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			zone, found := locallyServedReverseZone(tc.name)
+			if tc.want == "" {
+				require.False(t, found)
+
+				return
+			}
+			require.True(t, found)
+			require.Equal(t, tc.want, zone)
 		})
 	}
 }

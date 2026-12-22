@@ -127,4 +127,6 @@ type Request struct {
 	AskedAgain bool
 	// Only management queries need rule provenance.
 	Diagnostics bool
+	// HasLocalRecords marks a known local name whose negative answer must not be NXDOMAIN.
+	HasLocalRecords bool
 }

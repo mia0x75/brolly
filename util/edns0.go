@@ -24,7 +24,8 @@ func PadEdns0(msg *dns.Msg, block, limit int) {
 	}
 
 	padding := (block - (msg.Len()+optionHeaderSize)%block) % block
-	opt.Option = append(opt.Option, &dns.EDNS0_PADDING{Padding: make([]byte, min(padding, limit-msg.Len()-optionHeaderSize))})
+	paddingLen := min(padding, limit-msg.Len()-optionHeaderSize)
+	opt.Option = append(opt.Option, &dns.EDNS0_PADDING{Padding: make([]byte, paddingLen)})
 }
 
 // HasMultipleOptRecords reports whether a message has more than one OPT record.

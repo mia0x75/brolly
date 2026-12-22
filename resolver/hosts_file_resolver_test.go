@@ -175,6 +175,33 @@ func TestHostsReverseNamesMergePolicyAcrossRefresh(t *testing.T) {
 	}
 }
 
+func TestHostsFileMarksKnownNamesAndAncestorsBeforeNextResolver(t *testing.T) {
+	for _, name := range []string{"nas.home.arpa.", "home.arpa."} {
+		t.Run(name, func(t *testing.T) {
+			cfg := config.HostsFile{Sources: config.NewBytesSources("inline")}
+			r := &HostsFileResolver{configurable: withConfig(&cfg), typed: withType("hosts_file")}
+			data := splitHostsFileData{v4: hostsFileData{
+				hosts:   map[string]net.IP{"nas.home.arpa": net.ParseIP("192.168.178.5")},
+				aliases: map[string]net.IP{},
+			}}
+			data.v4.indexReverse()
+			data.indexLocalNames()
+			r.hosts.Store(&data)
+			seen := false
+			next := &mockResolver{ResolveFn: func(_ context.Context, request *Request) (*Response, error) {
+				seen = request.HasLocalRecords
+
+				return &Response{Res: new(dns.Msg).SetReply(request.Req)}, nil
+			}}
+			next.On("Resolve", mock.Anything).Return(nil, nil)
+			r.Next(next)
+
+			_, _ = r.Resolve(t.Context(), newRequest(name, AAAA))
+			require.True(t, seen, "hosts file must mark a known name and its ancestors before the next resolver runs")
+		})
+	}
+}
+
 func TestHostsReverseNamesFollowForwardMappings(t *testing.T) {
 	for _, tc := range []struct {
 		name, source string

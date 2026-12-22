@@ -41,6 +41,7 @@ type CustomDNSResolver struct {
 	createAnswerFromQuestion createAnswerFunc
 	mapping                  config.CustomDNSMapping
 	reverseAddresses         map[string][]string
+	localNames               map[string]struct{}
 	clients                  clientIndex[*customDNSView]
 }
 
@@ -48,6 +49,7 @@ type CustomDNSResolver struct {
 type customDNSView struct {
 	mapping          config.CustomDNSMapping
 	reverseAddresses map[string][]string
+	localNames       map[string]struct{}
 }
 
 // NewCustomDNSResolver creates new resolver instance
@@ -62,7 +64,7 @@ func NewCustomDNSResolver(cfg config.CustomDNS) *CustomDNSResolver {
 
 	clients := make(map[string]*customDNSView, len(cfg.ClientMapping))
 	for key, mapping := range cfg.ClientMapping {
-		view := newCustomDNSView(mappingRecords(mapping, cfg.CustomTTL.SecondsU32()), dnsRecords)
+		view := newCustomDNSView(mappingRecords(mapping, cfg.CustomTTL.SecondsU32()), dnsRecords, cfg.Rewrite)
 		// Invalid and duplicate identifiers are rejected during configuration loading.
 		ids, _ := config.ParseClientIdentifiers(key)
 		for _, id := range ids {
@@ -77,6 +79,7 @@ func NewCustomDNSResolver(cfg config.CustomDNS) *CustomDNSResolver {
 		createAnswerFromQuestion: util.CreateAnswerFromQuestion,
 		mapping:                  dnsRecords,
 		reverseAddresses:         reverseIndex(dnsRecords),
+		localNames:               customDNSLocalNames(dnsRecords, cfg.Rewrite),
 		clients:                  newClientIndex(clients),
 	}
 }
@@ -96,7 +99,7 @@ func mappingRecords(mapping config.CustomDNSMapping, ttl uint32) config.CustomDN
 	return records
 }
 
-func newCustomDNSView(client, global config.CustomDNSMapping) *customDNSView {
+func newCustomDNSView(client, global config.CustomDNSMapping, rewrite map[string]string) *customDNSView {
 	visible := make(config.CustomDNSMapping, len(global))
 	maps.Copy(visible, global)
 	maps.Copy(visible, client)
@@ -104,6 +107,92 @@ func newCustomDNSView(client, global config.CustomDNSMapping) *customDNSView {
 	return &customDNSView{
 		mapping:          client,
 		reverseAddresses: reverseIndex(visible),
+		localNames:       customDNSLocalNames(visible, rewrite),
+	}
+}
+
+func customDNSLocalNames(records config.CustomDNSMapping, rewrites map[string]string) map[string]struct{} {
+	names := make(map[string]struct{}, len(records))
+	for name, entries := range records {
+		addNameAndAncestors(names, name)
+		for _, entry := range entries {
+			if ip := extractIPFromRecord(entry); ip != nil {
+				reverse, err := dns.ReverseAddr(ip.String())
+				if err == nil {
+					if _, locallyServed := locallyServedReverseZone(reverse); locallyServed {
+						addNameAndAncestors(names, reverse)
+					}
+				}
+			}
+		}
+	}
+
+	for key, target := range rewrites {
+		key, target = util.ExtractDomainOnly(key), util.ExtractDomainOnly(target)
+		for name := range records {
+			if name == target {
+				addNameAndAncestors(names, key)
+
+				continue
+			}
+			prefix, ok := strings.CutSuffix(name, "."+target)
+			if target == "" {
+				prefix, ok = name, name != "."
+			}
+			if ok && prefix != "" {
+				addNameAndAncestors(names, prefix+"."+key)
+			}
+		}
+	}
+
+	return names
+}
+
+func addNameAndAncestors(names map[string]struct{}, name string) {
+	name = util.ExtractDomainOnly(name)
+	if !dns.IsSubDomain("arpa.", dns.Fqdn(name)) {
+		return
+	}
+	for len(name) > 0 {
+		if name == "arpa" {
+			return
+		}
+		names[name] = struct{}{}
+		i, end := dns.NextLabel(name, 0)
+		if end {
+			return
+		}
+		name = name[i:]
+	}
+}
+
+func addArpaAncestors(names map[string]struct{}, name string) {
+	name = util.ExtractDomainOnly(name)
+	if !dns.IsSubDomain("arpa.", dns.Fqdn(name)) {
+		return
+	}
+	offset, end := dns.NextLabel(name, 0)
+	if end {
+		return
+	}
+	name = name[offset:]
+	for len(name) > 0 && name != "arpa" {
+		names[name] = struct{}{}
+		offset, end = dns.NextLabel(name, 0)
+		if end {
+			return
+		}
+		name = name[offset:]
+	}
+}
+
+func (r *CustomDNSResolver) markLocalName(request *model.Request, view *customDNSView) {
+	localNames := r.localNames
+	if view != nil {
+		localNames = view.localNames
+	}
+	if _, found := localNames[util.ExtractDomain(request.Req.Question[0])]; found {
+		request.HasLocalRecords = true
 	}
 }
 
@@ -210,6 +299,7 @@ func (r *CustomDNSResolver) processRequest(
 		entries, found := r.entriesFor(view, domain)
 
 		if found {
+			request.HasLocalRecords = true
 			response, err = r.processEntries(ctx, logger, request, view, resolvedCnames, entries)
 			if err != nil || isFailure(response) {
 				return true, response, err
@@ -327,6 +417,7 @@ func (r *CustomDNSResolver) Resolve(ctx context.Context, request *model.Request)
 	ctx, logger := r.log(ctx)
 
 	view := r.clientView(request)
+	r.markLocalName(request, view)
 	reverseResp := r.handleReverseDNS(request, view)
 	if reverseResp != nil {
 		return reverseResp, nil
@@ -462,9 +553,11 @@ func (r *CustomDNSResolver) processCNAME(
 	// Target resolution must preserve the client's view and DNS options without mutating the alias.
 	targetRequest := *request
 	targetRequest.Req = request.Req.Copy()
+	targetRequest.HasLocalRecords = false
 	targetRequest.Req.Question = []dns.Question{
 		{Name: dns.Fqdn(targetWithoutDot), Qtype: question.Qtype, Qclass: question.Qclass},
 	}
+	r.markLocalName(&targetRequest, view)
 
 	// Resolve recursively in the view chosen for the original query.
 	handled, targetResp, err := r.processRequest(ctx, logger, &targetRequest, view, cnames)

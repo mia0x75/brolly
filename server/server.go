@@ -1046,6 +1046,8 @@ type msgWriter interface {
 	WriteMsg(msg *dns.Msg) error
 }
 
+const customDNSReason = "CUSTOM DNS"
+
 // maxHeaderRcode is the largest RCODE that fits in the DNS header without EDNS.
 const maxHeaderRcode = 15
 
@@ -1118,7 +1120,9 @@ func (s *Server) resolveQuery(
 	defer cancel()
 
 	if util.HasMultipleOptRecords(request.Req) {
-		response = &model.Response{Res: rejectedMultipleOPTReply(request.Req), RType: model.ResponseTypeCUSTOMDNS, Reason: "CUSTOM DNS"}
+		response = &model.Response{
+			Res: rejectedMultipleOPTReply(request.Req), RType: model.ResponseTypeCUSTOMDNS, Reason: customDNSReason,
+		}
 		query.normalizeResponse(response.Res)
 
 		return response, nil
@@ -1128,7 +1132,7 @@ func (s *Server) resolveQuery(
 		badVersion := new(dns.Msg)
 		badVersion.SetRcode(request.Req, dns.RcodeBadVers)
 		badVersion.SetEdns0(opt.UDPSize(), false)
-		response = &model.Response{Res: badVersion, RType: model.ResponseTypeCUSTOMDNS, Reason: "CUSTOM DNS"}
+		response = &model.Response{Res: badVersion, RType: model.ResponseTypeCUSTOMDNS, Reason: customDNSReason}
 		query.normalizeResponse(response.Res)
 
 		return response, nil
@@ -1144,7 +1148,7 @@ func (s *Server) resolveQuery(
 
 		log.FromCtx(ctx).ErrorContext(ctx, "query must have exactly one question")
 
-		response = &model.Response{Res: m, RType: model.ResponseTypeCUSTOMDNS, Reason: "CUSTOM DNS"}
+		response = &model.Response{Res: m, RType: model.ResponseTypeCUSTOMDNS, Reason: customDNSReason}
 	default:
 		var err error
 
