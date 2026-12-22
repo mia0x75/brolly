@@ -46,7 +46,6 @@ func failureCacheKey(request *model.Request, view string, subnet *dns.EDNS0_SUBN
 	for i := range query.Question {
 		query.Question[i].Name = dns.CanonicalName(query.Question[i].Name)
 	}
-	// ECS may be rewritten below this resolver; preserve the client's original option separately.
 	util.RemoveEdns0OptionKeepRecord[*dns.EDNS0_SUBNET](query)
 	packed, err := query.Pack()
 	if err != nil {

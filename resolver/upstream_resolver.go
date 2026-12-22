@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -738,7 +739,61 @@ func responseMatchesRequest(req, resp *dns.Msg) bool {
 func validUpstreamResponse(req, resp *dns.Msg) bool {
 	// Unverified TSIG records must not enter the cache or disable client-side truncation.
 	return resp != nil && resp.IsTsig() == nil && resp.Response && resp.Id == req.Id && resp.Opcode == req.Opcode &&
-		(len(resp.Question) > 0 || util.IsFailureRcode(resp.Rcode)) && responseMatchesRequest(req, resp)
+		(len(resp.Question) > 0 || util.IsFailureRcode(resp.Rcode)) && responseMatchesRequest(req, resp) &&
+		upstreamECSMatches(req, resp)
+}
+
+func upstreamECSMatches(query, reply *dns.Msg) bool {
+	sent := util.GetEdns0Option[*dns.EDNS0_SUBNET](query)
+	if sent == nil {
+		return true
+	}
+	if util.HasMultipleEdns0Options[*dns.EDNS0_SUBNET](reply) {
+		return false
+	}
+	answered := util.GetEdns0Option[*dns.EDNS0_SUBNET](reply)
+	if answered == nil {
+		return true
+	}
+	if sent.Family != 0 && sent.Family != answered.Family {
+		return false
+	}
+	if sent.SourceNetmask == 0 {
+		return true
+	}
+	if sent.SourceNetmask != answered.SourceNetmask {
+		return false
+	}
+
+	if sent.Family != ecsFamilyIPv4 && sent.Family != ecsFamilyIPv6 {
+		return false
+	}
+	sentAddress, ok := netip.AddrFromSlice(sent.Address)
+	if !ok {
+		return false
+	}
+	answeredAddress, ok := netip.AddrFromSlice(answered.Address)
+	if !ok {
+		return false
+	}
+	if sent.Family == ecsFamilyIPv4 {
+		sentAddress = sentAddress.Unmap()
+		answeredAddress = answeredAddress.Unmap()
+	}
+	if sentAddress.IsUnspecified() {
+		return true
+	}
+	sentSubnet, err := sentAddress.Prefix(int(sent.SourceNetmask))
+	if err != nil {
+		return false
+	}
+
+	answeredSubnet, err := answeredAddress.Prefix(int(answered.SourceNetmask))
+	if err != nil {
+		return false
+	}
+
+	return sentSubnet.Masked() == answeredSubnet.Masked()
 }
 
 // NewUpstreamResolver creates new resolver instance
@@ -853,6 +908,8 @@ func (r *UpstreamResolver) Resolve(ctx context.Context, request *model.Request) 
 			}
 			if request.Req.IsEdns0() == nil {
 				util.RemoveEdns0Record(response)
+			} else if util.GetEdns0Option[*dns.EDNS0_SUBNET](request.Req) == nil {
+				util.RemoveEdns0OptionKeepRecord[*dns.EDNS0_SUBNET](response)
 			}
 
 			resp = response

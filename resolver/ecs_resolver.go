@@ -102,63 +102,98 @@ func NewECSResolver(cfg config.ECS) ChainedResolver {
 // separately by the ECSClientResolver, which runs above the client-name lookup and the cache.
 func (r *ECSResolver) Resolve(ctx context.Context, request *model.Request) (*model.Response, error) {
 	_, logger := r.log(ctx)
+	subnet := upstreamOption(r.cfg, request)
 	so := util.GetEdns0Option[*dns.EDNS0_SUBNET](request.Req)
+	if ecsSubnetEqual(so, subnet) {
+		return r.next.Resolve(ctx, request)
+	}
 
-	// Enforce privacy even when this client's address family has no replacement mask.
-	if so != nil && !r.cfg.Forward {
+	// The original request may be used again by DNSSEC or DNS64; only the upstream copy gets an ECS option.
+	sent := *request
+	sent.Req = request.Req.Copy()
+	request = &sent
+	if subnet == nil {
 		logger.DebugContext(ctx, "remove edns0 subnet option")
 		util.RemoveEdns0OptionKeepRecord[*dns.EDNS0_SUBNET](request.Req)
-	}
-	if r.cfg.IPv4Mask > 0 || r.cfg.IPv6Mask > 0 {
-		r.setSubnet(ctx, so, request, logger)
+	} else {
+		logger.DebugContext(ctx, "set edns0 subnet option")
+		util.SetEdns0Option(request.Req, subnet)
 	}
 
 	return r.next.Resolve(ctx, request)
 }
 
-// setSubnet appends the subnet information to the request as EDNS0 option
-// if the client IP is IPv4 or IPv6 and the corresponding mask is set in the configuration
-func (r *ECSResolver) setSubnet(
-	ctx context.Context,
-	so *dns.EDNS0_SUBNET,
-	request *model.Request,
-	logger *slog.Logger,
-) {
-	var subIP net.IP
-	if so != nil && r.cfg.Forward && so.Address != nil {
-		subIP = so.Address
-	} else {
-		subIP = request.ClientIP
+func upstreamOption(cfg *config.ECS, request *model.Request) *dns.EDNS0_SUBNET {
+	option := util.GetEdns0Option[*dns.EDNS0_SUBNET](request.Req)
+	if !cfg.IsEnabled() || option != nil && option.SourceNetmask == 0 {
+		return inQuery(option)
 	}
 
-	var edsOption *dns.EDNS0_SUBNET
+	if !cfg.Forward {
+		option = nil
+	}
+	var address net.IP
+	family := uint16(0)
+	if cfg.UseAsClient && option != nil && option.Address != nil &&
+		((option.Family == ecsFamilyIPv4 && option.SourceNetmask == ecsMaskIPv4) ||
+			(option.Family == ecsFamilyIPv6 && option.SourceNetmask == ecsMaskIPv6)) {
+		address, family = option.Address, option.Family
+	} else if option != nil && option.Address != nil {
+		address, family = option.Address, option.Family
+	} else if ip := request.ClientIP.To4(); ip != nil {
+		address, family = ip, ecsFamilyIPv4
+	} else if ip := request.ClientIP.To16(); ip != nil {
+		address, family = ip, ecsFamilyIPv6
+	}
 
-	if ip := subIP.To4(); ip != nil && r.cfg.IPv4Mask > 0 {
-		if mip, err := maskIP(ip, r.cfg.IPv4Mask); err == nil {
-			edsOption = newEdnsSubnetOption(mip, ecsFamilyIPv4, r.cfg.IPv4Mask)
+	if family == ecsFamilyIPv4 && cfg.IPv4Mask > 0 {
+		masked, err := maskIP(address, cfg.IPv4Mask)
+		if err == nil {
+			return newEdnsSubnetOption(masked, family, cfg.IPv4Mask)
 		}
-	} else if ip := subIP.To16(); ip != nil && r.cfg.IPv6Mask > 0 {
-		if mip, err := maskIP(ip, r.cfg.IPv6Mask); err == nil {
-			edsOption = newEdnsSubnetOption(mip, ecsFamilyIPv6, r.cfg.IPv6Mask)
+	}
+	if family == ecsFamilyIPv6 && cfg.IPv6Mask > 0 {
+		masked, err := maskIP(address, cfg.IPv6Mask)
+		if err == nil {
+			return newEdnsSubnetOption(masked, family, cfg.IPv6Mask)
 		}
 	}
 
-	if edsOption != nil {
-		if logger.Enabled(ctx, slog.LevelDebug) {
-			logger.DebugContext(ctx, fmt.Sprintf("set edns0 subnet option address: %s", edsOption.Address))
-		}
-		util.SetEdns0Option(request.Req, edsOption)
+	return inQuery(option)
+}
+
+func inQuery(option *dns.EDNS0_SUBNET) *dns.EDNS0_SUBNET {
+	if option == nil || option.SourceScope == ecsSourceScope {
+		return option
 	}
+
+	queryOption := *option
+	queryOption.SourceScope = ecsSourceScope
+
+	return &queryOption
+}
+
+func ecsSubnetEqual(left, right *dns.EDNS0_SUBNET) bool {
+	if left == nil || right == nil {
+		return left == right
+	}
+
+	return left.Family == right.Family && left.SourceNetmask == right.SourceNetmask &&
+		left.Address.Equal(right.Address) && left.SourceScope == right.SourceScope
 }
 
 // maskIP masks the IP with the given mask and return an error if the mask is invalid
 func maskIP[maskType ECSMask](ip net.IP, mask maskType) (net.IP, error) {
-	_, mip, err := net.ParseCIDR(fmt.Sprintf("%s/%d", ip.String(), mask))
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse CIDR for ECS mask (IP: %s, mask: %d): %w", ip, mask, err)
+	address, bits := ip.To16(), int(ecsMaskIPv6)
+	if _, ipv4 := any(mask).(config.ECSv4Mask); ipv4 {
+		address, bits = ip.To4(), int(ecsMaskIPv4)
+	}
+	subnet := net.CIDRMask(int(mask), bits)
+	if address == nil || subnet == nil {
+		return nil, fmt.Errorf("no ECS mask of %d bits for IP %s", mask, ip)
 	}
 
-	return mip.IP, nil
+	return address.Mask(subnet), nil
 }
 
 // newEdnsSubnetOption( creates a new EDNS0 subnet option with the given IP, family and mask

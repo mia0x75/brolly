@@ -85,6 +85,25 @@ func TestDoHAgeAppliedToDNSRecordTTLs(t *testing.T) {
 	}
 }
 
+func TestValidUpstreamResponseRejectsDifferentECSSubnet(t *testing.T) {
+	query := new(dns.Msg).SetQuestion("example.com.", dns.TypeA)
+	query.Id = 7
+	query.SetEdns0(1232, false)
+	util.SetEdns0Option(query, &dns.EDNS0_SUBNET{
+		Code: dns.EDNS0SUBNET, Family: ecsFamilyIPv4, SourceNetmask: 24,
+		Address: net.IPv4(192, 0, 2, 0).To4(),
+	})
+	reply := new(dns.Msg).SetReply(query)
+	reply.Extra = nil
+	reply.SetEdns0(1232, false)
+	util.SetEdns0Option(reply, &dns.EDNS0_SUBNET{
+		Code: dns.EDNS0SUBNET, Family: ecsFamilyIPv4, SourceNetmask: 24,
+		Address: net.IPv4(198, 51, 100, 0).To4(),
+	})
+
+	require.False(t, validUpstreamResponse(query, reply))
+}
+
 func TestDoHAgeRejectsMalformedHeader(t *testing.T) {
 	query := new(dns.Msg).SetQuestion("age.example.", dns.TypeA)
 	reply := new(dns.Msg).SetReply(query)

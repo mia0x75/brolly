@@ -550,7 +550,7 @@ func newQueryResolverParts(
 		},
 		func() {
 			// UpstreamTree is passed to the DNSSEC resolver so it can query for DNSKEY/DS records
-			parts.dnssecResolver, parts.dsErr = resolver.NewDNSSECResolver(ctx, cfg.DNSSEC, parts.upstreamTree)
+			parts.dnssecResolver, parts.dsErr = resolver.NewDNSSECResolver(ctx, cfg.DNSSEC, parts.upstreamTree, cfg.ECS)
 		},
 	})
 
@@ -1127,6 +1127,16 @@ func (s *Server) resolveQuery(
 	defer cancel()
 
 	if util.HasMultipleOptRecords(request.Req) {
+		query.ecs = nil
+		response = &model.Response{
+			Res: rejectedMultipleOPTReply(request.Req), RType: model.ResponseTypeCUSTOMDNS, Reason: customDNSReason,
+		}
+		query.normalizeResponse(response.Res)
+
+		return response, nil
+	}
+	if util.HasMultipleEdns0Options[*dns.EDNS0_SUBNET](request.Req) {
+		query.ecs = nil
 		response = &model.Response{
 			Res: rejectedMultipleOPTReply(request.Req), RType: model.ResponseTypeCUSTOMDNS, Reason: customDNSReason,
 		}
@@ -1136,6 +1146,7 @@ func (s *Server) resolveQuery(
 	}
 
 	if opt := request.Req.IsEdns0(); opt != nil && opt.Version() != 0 {
+		query.ecs = nil
 		badVersion := new(dns.Msg)
 		badVersion.SetRcode(request.Req, dns.RcodeBadVers)
 		badVersion.SetEdns0(opt.UDPSize(), false)

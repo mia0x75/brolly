@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net/netip"
 	"strings"
 
 	"github.com/mia0x75/brolly/model"
@@ -45,6 +46,7 @@ type clientQuery struct {
 	// DNSSEC records are stripped. Zero when the query carries no question at all.
 	qType uint16
 	padTo int
+	ecs   *dns.EDNS0_SUBNET
 }
 
 func newClientQuery(request *model.Request) clientQuery {
@@ -55,6 +57,12 @@ func newClientQuery(request *model.Request) clientQuery {
 	var question dns.Question
 	if len(request.Req.Question) > 0 {
 		question = request.Req.Question[0]
+	}
+
+	var ecs *dns.EDNS0_SUBNET
+	if option := util.GetEdns0Option[*dns.EDNS0_SUBNET](request.Req); option != nil {
+		optionCopy := *option
+		ecs = &optionCopy
 	}
 
 	return clientQuery{
@@ -69,6 +77,7 @@ func newClientQuery(request *model.Request) clientQuery {
 		recursionDesired: request.Req.RecursionDesired,
 		checkingDisabled: request.Req.CheckingDisabled,
 		qType:            question.Qtype,
+		ecs:              ecs,
 	}
 }
 
@@ -128,6 +137,7 @@ func (q clientQuery) normalizeResponse(res *dns.Msg) {
 	} else if opt := res.IsEdns0(); opt != nil {
 		// Hop-scoped EDNS options from an upstream are not meaningful to the client.
 		util.RemoveEdns0HopOptions(res)
+		q.normalizeECS(res)
 
 		// RFC 3225 §3: the DO bit of the query is copied into the response
 		opt.SetDo(q.wantsDNSSEC)
@@ -153,6 +163,57 @@ func (q clientQuery) normalizeResponse(res *dns.Msg) {
 	if q.padTo > 0 {
 		util.PadEdns0(res, responsePaddingBlockSize, q.padTo)
 	}
+}
+
+func (q clientQuery) normalizeECS(res *dns.Msg) {
+	answered := util.GetEdns0Option[*dns.EDNS0_SUBNET](res)
+	if q.ecs == nil {
+		if answered != nil {
+			util.RemoveEdns0OptionKeepRecord[*dns.EDNS0_SUBNET](res)
+		}
+
+		return
+	}
+
+	ecs := *q.ecs
+	ecs.SourceScope = responseEcsScope(q.ecs, answered)
+	util.SetEdns0Option(res, &ecs)
+}
+
+func responseEcsScope(asked, answered *dns.EDNS0_SUBNET) uint8 {
+	if asked.SourceNetmask == 0 || answered == nil || answered.SourceScope == 0 {
+		return 0
+	}
+	if (asked.Family != 1 && asked.Family != 2) || asked.Family != answered.Family ||
+		answered.SourceScope > asked.SourceNetmask ||
+		answered.SourceScope > answered.SourceNetmask {
+		return asked.SourceNetmask
+	}
+
+	askedAddress, askedOK := netip.AddrFromSlice(asked.Address)
+	answeredAddress, answeredOK := netip.AddrFromSlice(answered.Address)
+	if !askedOK || !answeredOK {
+		return asked.SourceNetmask
+	}
+	if asked.Family == 1 {
+		askedAddress = askedAddress.Unmap()
+		answeredAddress = answeredAddress.Unmap()
+	}
+	if (asked.Family == 1 && (!askedAddress.Is4() || !answeredAddress.Is4())) ||
+		(asked.Family == 2 && (!askedAddress.Is6() || !answeredAddress.Is6())) {
+		return asked.SourceNetmask
+	}
+
+	askedNetwork, err := askedAddress.Prefix(int(answered.SourceScope))
+	if err != nil {
+		return asked.SourceNetmask
+	}
+	answeredNetwork, err := answeredAddress.Prefix(int(answered.SourceScope))
+	if err != nil || askedNetwork.Masked() != answeredNetwork.Masked() {
+		return asked.SourceNetmask
+	}
+
+	return answered.SourceScope
 }
 
 const responsePaddingBlockSize = 468

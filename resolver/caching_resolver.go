@@ -474,11 +474,10 @@ func (r *CachingResolver) isRequestCacheable(request *model.Request) bool {
 	if questionsMatchAnyExcludedElement(request.Req.Question, r.compiledExclusions) {
 		return false
 	}
-	// shortcut: client-dependent answers bypass caching; add per-view keys and view-aware prefetching if needed.
+	// shortcut: ECS-dependent answers bypass caching; add subnet indexing and view-aware prefetch before enabling them.
 	if util.GetEdns0Option[*dns.EDNS0_SUBNET](request.Req) != nil {
 		return false
 	}
-
 	cacheable := true
 	ForEach(r.next, func(next Resolver) {
 		if _, clientViews := next.(*UpstreamTreeResolver); clientViews {

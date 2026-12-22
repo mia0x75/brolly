@@ -14,6 +14,7 @@ import (
 	"github.com/mia0x75/brolly/config"
 	"github.com/mia0x75/brolly/model"
 	"github.com/mia0x75/brolly/resolver"
+	"github.com/mia0x75/brolly/util"
 	"github.com/miekg/dns"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -73,6 +74,48 @@ func TestClientQueryCDEchoOnWire(t *testing.T) {
 			require.Equal(t, tc.cd, reply.CheckingDisabled)
 		})
 	}
+}
+
+func TestClientQueryReturnsOnlyItsOwnECSOption(t *testing.T) {
+	clientOption := &dns.EDNS0_SUBNET{
+		Code: dns.EDNS0SUBNET, Family: 1, SourceNetmask: 24,
+		Address: net.IPv4(192, 0, 2, 0).To4(),
+	}
+	request := new(dns.Msg).SetQuestion("ecs.example.", dns.TypeA)
+	request.SetEdns0(1232, false)
+	request.IsEdns0().Option = []dns.EDNS0{clientOption}
+	client := newClientQuery(&model.Request{Req: request})
+
+	response := new(dns.Msg).SetReply(request)
+	response.SetEdns0(4096, false)
+	util.SetEdns0Option(response, &dns.EDNS0_SUBNET{
+		Code: dns.EDNS0SUBNET, Family: 1, SourceNetmask: 24, SourceScope: 16,
+		Address: net.IPv4(192, 0, 0, 0).To4(),
+	})
+	client.normalizeResponse(response)
+	ecs := util.GetEdns0Option[*dns.EDNS0_SUBNET](response)
+	require.Equal(t, clientOption.Address, ecs.Address)
+	require.Equal(t, clientOption.SourceNetmask, ecs.SourceNetmask)
+	require.Equal(t, uint8(16), ecs.SourceScope)
+
+	request = new(dns.Msg).SetQuestion("plain.example.", dns.TypeA)
+	client = newClientQuery(&model.Request{Req: request})
+	response = new(dns.Msg).SetReply(request)
+	response.SetEdns0(1232, false)
+	util.SetEdns0Option(response, clientOption)
+	client.normalizeResponse(response)
+	require.Nil(t, util.GetEdns0Option[*dns.EDNS0_SUBNET](response))
+}
+
+func TestResponseEcsScopeRejectsUnknownFamily(t *testing.T) {
+	asked := &dns.EDNS0_SUBNET{
+		Family: 3, SourceNetmask: 24, Address: net.IPv4(192, 0, 2, 0).To4(),
+	}
+	answered := &dns.EDNS0_SUBNET{
+		Family: 3, SourceNetmask: 24, SourceScope: 16, Address: net.IPv4(192, 0, 0, 0).To4(),
+	}
+
+	require.Equal(t, asked.SourceNetmask, responseEcsScope(asked, answered))
 }
 
 func TestClientQueryCDEchoAfterRequestMutation(t *testing.T) {

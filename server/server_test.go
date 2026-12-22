@@ -52,19 +52,27 @@ func TestResolveValidatesEDNSVersion(t *testing.T) {
 		}}),
 	}
 	for _, tc := range []struct {
-		name        string
-		version     uint8
-		wantRcode   int
-		wantAnswers int
+		name         string
+		version      uint8
+		duplicateECS bool
+		wantRcode    int
+		wantAnswers  int
 	}{
 		{name: "EDNS0", version: 0, wantRcode: dns.RcodeSuccess, wantAnswers: 1},
 		{name: "unsupported version", version: 1, wantRcode: dns.RcodeBadVers},
+		{name: "duplicate ECS options", duplicateECS: true, wantRcode: dns.RcodeFormatError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			query := new(dns.Msg).SetQuestion("edns.example.", dns.TypeA)
 			query.SetEdns0(1232, false)
 			query.IsEdns0().SetVersion(tc.version)
+			if tc.duplicateECS {
+				query.IsEdns0().Option = []dns.EDNS0{
+					&dns.EDNS0_SUBNET{Code: dns.EDNS0SUBNET, Family: 1, SourceNetmask: 24, Address: net.IPv4(192, 0, 2, 0).To4()},
+					&dns.EDNS0_SUBNET{Code: dns.EDNS0SUBNET, Family: 1, SourceNetmask: 24, Address: net.IPv4(198, 51, 100, 0).To4()},
+				}
+			}
 			response, err := server.resolve(t.Context(), &model.Request{Req: query})
 			require.NoError(t, err)
 
@@ -76,6 +84,9 @@ func TestResolveValidatesEDNSVersion(t *testing.T) {
 			require.Len(t, decoded.Answer, tc.wantAnswers)
 			require.NotNil(t, decoded.IsEdns0())
 			require.Zero(t, decoded.IsEdns0().Version())
+			if tc.duplicateECS || tc.version != 0 {
+				require.Nil(t, util.GetEdns0Option[*dns.EDNS0_SUBNET](decoded))
+			}
 		})
 	}
 }

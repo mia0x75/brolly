@@ -1621,6 +1621,12 @@ EDNS Client Subnet (ECS) configuration parameters:
 | ecs.ipv4Mask    | int  | no        | 0             | Add ECS option for IPv4 requests if mask is greater than zero (max value 32)                  |
 | ecs.ipv6Mask    | int  | no        | 0             | Add ECS option for IPv6 requests if mask is greater than zero (max value 128)                 |
 
+When ECS is not configured, a client-provided subnet is forwarded unchanged. With ECS settings enabled, `forward`
+controls whether that subnet is forwarded; a configured family mask can replace it with a masked client address.
+Queries with more than one ECS option are rejected with `FORMERR`, and upstream replies naming a different subnet
+are ignored. Requests containing ECS bypass the local response cache, so answers for one subnet are not reused for
+another; subnet-aware caching and prefetch are not enabled.
+
 !!! example
 
     ```yaml

@@ -40,6 +40,27 @@ func HasMultipleOptRecords(msg *dns.Msg) bool {
 	return count > 1
 }
 
+// HasMultipleEdns0Options reports whether the OPT record contains more than one option of type T.
+func HasMultipleEdns0Options[T EDNS0Option](msg *dns.Msg) bool {
+	opt := msg.IsEdns0()
+	if opt == nil {
+		return false
+	}
+
+	var target T
+	count := 0
+	for _, option := range opt.Option {
+		if option.Option() == target.Option() {
+			count++
+			if count > 1 {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
 // RemoveEdns0Record removes the OPT record from the Extra section of the given message.
 // If the OPT record is removed, true will be returned.
 func RemoveEdns0Record(msg *dns.Msg) bool {
@@ -132,21 +153,13 @@ func RemoveEdns0OptionKeepRecord[T EDNS0Option](msg *dns.Msg) bool {
 		return false
 	}
 
-	res := false
-
 	var t T
+	before := len(opt.Option)
+	opt.Option = slices.DeleteFunc(opt.Option, func(option dns.EDNS0) bool {
+		return option.Option() == t.Option()
+	})
 
-	for i, o := range opt.Option {
-		if o.Option() == t.Option() {
-			opt.Option = slices.Delete(opt.Option, i, i+1)
-
-			res = true
-
-			break
-		}
-	}
-
-	return res
+	return len(opt.Option) < before
 }
 
 // SetEdns0Option adds the given option to the OPT record in the Extra section of the

@@ -58,14 +58,14 @@ var _ = Describe("EcsResolver", func() {
 	})
 
 	When("ECS is disabled", func() {
-		It("strips incoming ECS while preserving DNSSEC and other options", func(ctx context.Context) {
+		It("forwards incoming ECS while preserving DNSSEC and other options", func(ctx context.Context) {
 			request := newRequest("example.com.", A)
 			request.Req.SetEdns0(1232, true)
 			addEcsOption(request.Req, ecsIP, 32)
 			cookie := &dns.EDNS0_COOKIE{Code: dns.EDNS0COOKIE, Cookie: "0123456789abcdef"}
 			util.SetEdns0Option(request.Req, cookie)
 			m.ResolveFn = func(_ context.Context, req *Request) (*Response, error) {
-				Expect(req.Req).ShouldNot(HaveEdnsOption(dns.EDNS0SUBNET))
+				Expect(req.Req).Should(HaveEdnsOption(dns.EDNS0SUBNET))
 				opt := req.Req.IsEdns0()
 				Expect(opt).ShouldNot(BeNil())
 				Expect(opt.Do()).Should(BeTrue())
@@ -145,6 +145,43 @@ var _ = Describe("EcsResolver", func() {
 						),
 					)
 			})
+
+			It("does not replace a client subnet with a prefix of zero", func(ctx context.Context) {
+				request := newRequest("example.com.", A)
+				request.ClientIP = origIP
+				request.Req.SetEdns0(1232, false)
+				addEcsOption(request.Req, net.IPv4zero, 0)
+
+				m.ResolveFn = func(ctx context.Context, req *Request) (*Response, error) {
+					option := util.GetEdns0Option[*dns.EDNS0_SUBNET](req.Req)
+					Expect(option).ShouldNot(BeNil())
+					Expect(option.SourceNetmask).Should(BeZero())
+
+					return respondWith(mockAnswer), nil
+				}
+
+				_, err = sut.Resolve(ctx, request)
+				Expect(err).Should(Succeed())
+			})
+
+			It("leaves the client request unchanged when adding a subnet", func(ctx context.Context) {
+				request := newRequest("example.com.", A)
+				request.ClientIP = origIP
+				original, err := request.Req.Pack()
+				Expect(err).Should(Succeed())
+
+				m.ResolveFn = func(ctx context.Context, req *Request) (*Response, error) {
+					Expect(req.Req).Should(HaveEdnsOption(dns.EDNS0SUBNET))
+
+					return respondWith(mockAnswer), nil
+				}
+
+				_, err = sut.Resolve(ctx, request)
+				Expect(err).Should(Succeed())
+				actual, err := request.Req.Pack()
+				Expect(err).Should(Succeed())
+				Expect(actual).Should(Equal(original))
+			})
 		})
 
 		When("forward ECS information", func() {
@@ -179,6 +216,24 @@ var _ = Describe("EcsResolver", func() {
 							HaveReason("Test"),
 						),
 					)
+			})
+
+			It("uses the option family for an IPv4-mapped IPv6 subnet", func(ctx context.Context) {
+				request := newRequest("example.com.", A)
+				request.ClientIP = origIP
+				addEcsOption(request.Req, net.ParseIP("::ffff:192.0.2.1"), 128)
+				request.Req.IsEdns0().Option[0].(*dns.EDNS0_SUBNET).Family = ecsFamilyIPv6
+
+				m.ResolveFn = func(ctx context.Context, req *Request) (*Response, error) {
+					option := util.GetEdns0Option[*dns.EDNS0_SUBNET](req.Req)
+					Expect(option.Family).Should(Equal(ecsFamilyIPv6))
+					Expect(option.SourceNetmask).Should(Equal(uint8(128)))
+
+					return respondWith(mockAnswer), nil
+				}
+
+				_, err := sut.Resolve(ctx, request)
+				Expect(err).Should(Succeed())
 			})
 
 			When("subnet mask is 24", func() {

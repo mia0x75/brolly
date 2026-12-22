@@ -24,14 +24,20 @@ type DNSSECResolver struct {
 
 	validator    *dnssec.Validator
 	upstreams    *UpstreamTreeResolver
+	ecs          config.ECS
 	failureCache interface {
 		cache.ExpiringCache[validationFailure]
 		Del(key string)
 	}
 }
 
-func NewDNSSECResolver(ctx context.Context, cfg config.DNSSEC, upstream Resolver) (ChainedResolver, error) {
+func NewDNSSECResolver(
+	ctx context.Context, cfg config.DNSSEC, upstream Resolver, ecs ...config.ECS,
+) (ChainedResolver, error) {
 	r := &DNSSECResolver{configurable: withConfig(&cfg), typed: withType("dnssec")}
+	if len(ecs) > 0 {
+		r.ecs = ecs[0]
+	}
 	r.upstreams, _ = upstream.(*UpstreamTreeResolver)
 	if cfg.IsEnabled() {
 		anchors, err := dnssec.NewTrustAnchorStore(cfg.TrustAnchors)
@@ -64,10 +70,7 @@ func (r *DNSSECResolver) Resolve(ctx context.Context, request *model.Request) (*
 	} else {
 		request.Req.SetEdns0(ednsUDPSize, true)
 	}
-	q := &askedQuery{
-		view:   r.upstreamGroup(ctx, logger, request),
-		subnet: util.GetEdns0Option[*dns.EDNS0_SUBNET](request.Req),
-	}
+	q := &askedQuery{view: r.upstreamGroup(ctx, logger, request), subnet: upstreamOption(&r.ecs, request)}
 
 	return r.answer(ctx, logger, request, q)
 }
