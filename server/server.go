@@ -1046,6 +1046,9 @@ type msgWriter interface {
 	WriteMsg(msg *dns.Msg) error
 }
 
+// maxHeaderRcode is the largest RCODE that fits in the DNS header without EDNS.
+const maxHeaderRcode = 15
+
 func (s *Server) handleReq(ctx context.Context, request *model.Request, w msgWriter) error {
 	query := newClientQuery(request)
 	if util.GetEdns0Option[*dns.EDNS0_PADDING](request.Req) != nil {
@@ -1114,6 +1117,13 @@ func (s *Server) resolveQuery(
 
 	defer cancel()
 
+	if util.HasMultipleOptRecords(request.Req) {
+		response = &model.Response{Res: rejectedMultipleOPTReply(request.Req), RType: model.ResponseTypeCUSTOMDNS, Reason: "CUSTOM DNS"}
+		query.normalizeResponse(response.Res)
+
+		return response, nil
+	}
+
 	if opt := request.Req.IsEdns0(); opt != nil && opt.Version() != 0 {
 		badVersion := new(dns.Msg)
 		badVersion.SetRcode(request.Req, dns.RcodeBadVers)
@@ -1147,9 +1157,30 @@ func (s *Server) resolveQuery(
 		}
 	}
 
+	normalizeExtendedRcode(response)
 	query.normalizeResponse(response.Res)
 
 	return response, nil
+}
+
+func rejectedMultipleOPTReply(request *dns.Msg) *dns.Msg {
+	reply := new(dns.Msg)
+	reply.SetRcode(request, dns.RcodeFormatError)
+	if opt := request.IsEdns0(); opt != nil {
+		reply.SetEdns0(opt.UDPSize(), opt.Do())
+	}
+
+	return reply
+}
+
+func normalizeExtendedRcode(response *model.Response) {
+	if response == nil || response.Res == nil || response.Res.Rcode <= maxHeaderRcode {
+		return
+	}
+
+	reply := response.Res.Copy()
+	reply.Rcode = dns.RcodeServerFailure
+	response.Res = reply
 }
 
 // OnHealthCheck Handler for docker health check. Just returns OK code without delegating to resolver chain

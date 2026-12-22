@@ -27,6 +27,18 @@ func PadEdns0(msg *dns.Msg, block, limit int) {
 	opt.Option = append(opt.Option, &dns.EDNS0_PADDING{Padding: make([]byte, min(padding, limit-msg.Len()-optionHeaderSize))})
 }
 
+// HasMultipleOptRecords reports whether a message has more than one OPT record.
+func HasMultipleOptRecords(msg *dns.Msg) bool {
+	count := 0
+	for _, rr := range msg.Extra {
+		if rr.Header().Rrtype == dns.TypeOPT {
+			count++
+		}
+	}
+
+	return count > 1
+}
+
 // RemoveEdns0Record removes the OPT record from the Extra section of the given message.
 // If the OPT record is removed, true will be returned.
 func RemoveEdns0Record(msg *dns.Msg) bool {
