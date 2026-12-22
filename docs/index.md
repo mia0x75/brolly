@@ -16,7 +16,7 @@ flowchart LR
 - **Blocking** - :no_entry: Blocking of DNS queries with external lists (Ad-block, malware) and allowlisting
 
     * Definition of allow/denylists per client group (Kids, Smart home devices, etc.)
-    * Periodical reload of external allow/denylists
+    * Periodic reload of external allow/denylists
     * Regex support
     * Blocking of request domain, response CNAME (deep CNAME inspection) and response IP addresses (against IP lists)
 
