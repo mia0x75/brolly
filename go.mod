@@ -1,6 +1,6 @@
 module github.com/mia0x75/brolly
 
-go 1.27.3
+go 1.27.5
 
 require (
 	github.com/asaskevich/EventBus v0.0.0-20200907212545-49d423059eef
