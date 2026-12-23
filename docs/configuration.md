@@ -1633,6 +1633,11 @@ Queries with more than one ECS option are rejected with `FORMERR`, and upstream 
 are ignored. Requests containing ECS bypass the local response cache, so answers for one subnet are not reused for
 another; subnet-aware caching and prefetch are not enabled.
 
+An upstream can refuse a query for its client subnet (REFUSED), for example for a prefix that is longer than it
+accepts. Brolly then asks that upstream again with an ECS option that has no address and a prefix length of 0
+([RFC 7871 §7.1.3](https://www.rfc-editor.org/rfc/rfc7871#section-7.1.3)), so the upstream does not add Brolly's own
+address as a subnet. A successful answer to the retry is scoped to the client's original subnet.
+
 !!! example
 
     ```yaml

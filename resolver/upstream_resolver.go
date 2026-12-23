@@ -881,61 +881,85 @@ func (r *UpstreamResolver) Resolve(ctx context.Context, request *model.Request) 
 		return nil, fmt.Errorf("failed to resolve upstream IPs for %s: %w", r.cfg.String(), err)
 	}
 
-	var resp *dns.Msg
-	var ip net.IP
-	var attempts int
+	ask := func(query *dns.Msg) (resp *dns.Msg, err error) {
+		var ip net.IP
+		var attempts int
 
-	err = retry.Do(
-		func() error {
-			attempts++
-			ip = ips.Current()
-			upstreamURL := r.upstreamClient.fmtURL(ip, r.cfg.Port, r.cfg.Path)
+		err = retry.Do(
+			func() error {
+				attempts++
+				ip = ips.Current()
+				upstreamURL := r.upstreamClient.fmtURL(ip, r.cfg.Port, r.cfg.Path)
 
-			ctx, cancel := context.WithTimeout(ctx, r.cfg.Timeout.ToDuration())
-			defer cancel()
+				ctx, cancel := context.WithTimeout(ctx, r.cfg.Timeout.ToDuration())
+				defer cancel()
 
-			query := request.Req
-			if r.cfg.Net != config.NetProtocolTcpUdp {
-				query = paddedQuery(request.Req, r.cfg.Net != config.NetProtocolTcpTls)
-			}
+				sent := query
+				if r.cfg.Net != config.NetProtocolTcpUdp {
+					sent = paddedQuery(query, r.cfg.Net != config.NetProtocolTcpTls)
+				}
+				sent = sentTo(sent, ip)
 
-			response, rtt, err := r.upstreamClient.callExternal(ctx, query, upstreamURL)
-			if (err == nil || response != nil) && !validUpstreamResponse(query, response) {
-				return fmt.Errorf("upstream %s returned a response that does not match the request", r.cfg)
-			}
-			if err != nil {
-				return fmt.Errorf("can't resolve request via upstream server %s (%s): %w", r.cfg, ip, err)
-			}
-			if request.Req.IsEdns0() == nil {
-				util.RemoveEdns0Record(response)
-			} else if util.GetEdns0Option[*dns.EDNS0_SUBNET](request.Req) == nil {
-				util.RemoveEdns0OptionKeepRecord[*dns.EDNS0_SUBNET](response)
-			}
+				response, rtt, err := r.upstreamClient.callExternal(ctx, sent, upstreamURL)
+				if (err == nil || response != nil) && !validUpstreamResponse(sent, response) {
+					return fmt.Errorf("upstream %s returned a response that does not match the request", r.cfg)
+				}
+				if err != nil {
+					return fmt.Errorf("can't resolve request via upstream server %s (%s): %w", r.cfg, ip, err)
+				}
+				if request.Req.IsEdns0() == nil {
+					util.RemoveEdns0Record(response)
+				} else if util.GetEdns0Option[*dns.EDNS0_SUBNET](request.Req) == nil {
+					util.RemoveEdns0OptionKeepRecord[*dns.EDNS0_SUBNET](response)
+				}
 
-			resp = response
-			r.logResponse(ctx, logger, request, response, ip, rtt)
+				resp = response
+				r.logResponse(ctx, logger, request, response, ip, rtt)
 
-			return nil
-		},
-		retry.Context(ctx),
-		retry.Attempts(retryAttempts),
-		retry.DelayType(retry.FixedDelay),
-		retry.Delay(1*time.Millisecond),
-		retry.LastErrorOnly(true),
-		retry.RetryIf(isRetryableUpstreamError),
-		retry.OnRetry(func(n uint, err error) {
-			if logger.Enabled(ctx, slog.LevelDebug) {
-				logger.LogAttrs(ctx, slog.LevelDebug, fmt.Sprintf("%s, retrying...", err),
-					slog.String("upstream_ip", ip.String()),
-					slog.Any("question", util.LogQuestions(request.Req.Question)),
-					slog.String("attempt", fmt.Sprintf("%d/%d", n+1, retryAttempts)))
-			}
+				return nil
+			},
+			retry.Context(ctx),
+			retry.Attempts(retryAttempts),
+			retry.DelayType(retry.FixedDelay),
+			retry.Delay(1*time.Millisecond),
+			retry.LastErrorOnly(true),
+			retry.RetryIf(isRetryableUpstreamError),
+			retry.OnRetry(func(n uint, err error) {
+				if logger.Enabled(ctx, slog.LevelDebug) {
+					logger.LogAttrs(ctx, slog.LevelDebug, fmt.Sprintf("%s, retrying...", err),
+						slog.String("upstream_ip", ip.String()),
+						slog.Any("question", util.LogQuestions(request.Req.Question)),
+						slog.String("attempt", fmt.Sprintf("%d/%d", n+1, retryAttempts)))
+				}
 
-			ips.Next()
-		}),
-	)
+				ips.Next()
+			}),
+		)
+		if err != nil {
+			return nil, fmt.Errorf("upstream %s failed (attempts=%d): %w", r.cfg.String(), attempts, err)
+		}
+
+		return resp, nil
+	}
+
+	resp, err := ask(request.Req)
+
+	// RFC 7871 §7.1.3: retry once without an address when the upstream refuses a non-zero subnet.
+	if subnet := refusedSubnet(request.Req, resp); err == nil && subnet != nil {
+		if logger.Enabled(ctx, slog.LevelDebug) {
+			logger.LogAttrs(ctx, slog.LevelDebug, "client subnet refused, asking again with no address")
+		}
+
+		again := request.Req.Copy()
+		util.GetEdns0Option[*dns.EDNS0_SUBNET](again).SourceNetmask = 0
+
+		resp, err = ask(again)
+		if err == nil {
+			forSubnetAlone(resp, subnet)
+		}
+	}
 	if err != nil {
-		return nil, fmt.Errorf("upstream %s failed (attempts=%d): %w", r.cfg.String(), attempts, err)
+		return nil, err
 	}
 
 	if util.IsFailureRcode(resp.Rcode) {

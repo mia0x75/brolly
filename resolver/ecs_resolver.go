@@ -173,6 +173,59 @@ func inQuery(option *dns.EDNS0_SUBNET) *dns.EDNS0_SUBNET {
 	return &queryOption
 }
 
+// withoutAddress returns a prefix-0 ECS option with the address family of the upstream transport.
+func withoutAddress(to net.IP) *dns.EDNS0_SUBNET {
+	if to.To4() != nil {
+		return &dns.EDNS0_SUBNET{Code: dns.EDNS0SUBNET, Family: ecsFamilyIPv4, Address: net.IPv4zero.To4()}
+	}
+
+	return &dns.EDNS0_SUBNET{Code: dns.EDNS0SUBNET, Family: ecsFamilyIPv6, Address: net.IPv6zero}
+}
+
+// sentTo returns query with a prefix-0 ECS option normalized for the upstream address family.
+func sentTo(query *dns.Msg, to net.IP) *dns.Msg {
+	option := util.GetEdns0Option[*dns.EDNS0_SUBNET](query)
+	if option == nil || option.SourceNetmask > 0 {
+		return query
+	}
+
+	sent := query.Copy()
+	util.SetEdns0Option(sent, withoutAddress(to))
+
+	return sent
+}
+
+// refusedSubnet returns the query's ECS option when reply refuses a query with a non-zero prefix.
+func refusedSubnet(query, reply *dns.Msg) *dns.EDNS0_SUBNET {
+	sent := util.GetEdns0Option[*dns.EDNS0_SUBNET](query)
+	if reply == nil || reply.Rcode != dns.RcodeRefused || sent == nil || sent.SourceNetmask == 0 {
+		return nil
+	}
+
+	return sent
+}
+
+// forSubnetAlone scopes a successful retry reply to the query's exact prefix so its answer is not
+// reused for other subnets.
+func forSubnetAlone(reply *dns.Msg, subnet *dns.EDNS0_SUBNET) {
+	if util.IsFailureRcode(reply.Rcode) {
+		return
+	}
+
+	scope := ecsMaskIPv6
+	if subnet.Family == ecsFamilyIPv4 {
+		scope = ecsMaskIPv4
+	}
+
+	if subnet.SourceNetmask < scope {
+		scope = subnet.SourceNetmask + 1
+	}
+
+	option := *subnet
+	option.SourceScope = scope
+	util.SetEdns0Option(reply, &option)
+}
+
 func ecsSubnetEqual(left, right *dns.EDNS0_SUBNET) bool {
 	if left == nil || right == nil {
 		return left == right
