@@ -1046,6 +1046,10 @@ components:
         queries:
           type: integer
           format: int64
+        cached:
+          type: integer
+          format: int64
+          description: Cache hits in this hour, same definition as summary.cached.
         blocked:
           type: integer
           format: int64
@@ -1057,6 +1061,7 @@ components:
       required:
         - hour
         - queries
+        - cached
         - blocked
         - filtered
     api.ListCounts:

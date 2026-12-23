@@ -286,6 +286,25 @@ var _ = Describe("Collector", func() {
 			Expect(blocked).Should(Equal(int64(1)))
 		})
 
+		It("counts cache hits in their own hourly buckets", func() {
+			clk := &fakeClock{t: mustParse("2026-06-08T10:00:00Z")}
+			c := newCollectorWithClock(clk.now)
+			c.Record(Sample{Disposition: DispositionAnswered, RType: "RESOLVED", QType: "A", Domain: "ok.example"})
+			c.Record(Sample{Disposition: DispositionAnswered, RType: "CACHED", QType: "A", Domain: "ok.example"})
+			c.Record(Sample{Disposition: DispositionAnswered, RType: "CACHED", QType: "AAAA", Domain: "ok.example"})
+			clk.t = mustParse("2026-06-08T11:00:00Z")
+			c.Record(Sample{Disposition: DispositionAnswered, RType: "CACHED", QType: "A", Domain: "ok.example"})
+			clk.t = mustParse("2026-06-08T12:00:00Z")
+			c.Record(Sample{Disposition: DispositionAnswered, RType: "RESOLVED", QType: "A", Domain: "ok.example"})
+
+			res := c.Snapshot()
+			Expect(res.PerHour).Should(HaveLen(3))
+			Expect(res.PerHour[0].Cached).Should(Equal(int64(2)))
+			Expect(res.PerHour[1].Cached).Should(Equal(int64(1)))
+			Expect(res.PerHour[2].Cached).Should(BeZero())
+			Expect(res.Summary.Cached).Should(Equal(int64(3)))
+		})
+
 		It("counts only true blocks in the per-hour blocked series", func() {
 			clk := &fakeClock{t: mustParse("2026-06-08T10:00:00Z")}
 			c := newCollectorWithClock(clk.now)

@@ -152,7 +152,7 @@ progress in the error message.
     An upstream failure reply, such as SERVFAIL or REFUSED, counts under its response type's
     category. It is a response rather than a query that failed without a reply.
 
-    The `blocked` / `filtered` split also applies to the `perHour` series, which carries both.
+    The `cached` / `blocked` / `filtered` categories also apply to the `perHour` series, which carries all three.
     Together with `dropped` (rate-limited), the categories above partition every query, so they
     always add up to `queries`.
 

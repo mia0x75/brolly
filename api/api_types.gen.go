@@ -30,6 +30,9 @@ type ApiHourPoint struct {
 	// Blocked Real blocks in this hour, same definition as summary.blocked.
 	Blocked int64 `json:"blocked"`
 
+	// Cached Cache hits in this hour, same definition as summary.cached.
+	Cached int64 `json:"cached"`
+
 	// Filtered Query-type filtered / NOTFQDN responses in this hour, same definition as summary.filtered.
 	Filtered int64 `json:"filtered"`
 
