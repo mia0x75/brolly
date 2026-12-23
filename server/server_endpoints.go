@@ -166,6 +166,9 @@ func (s *Server) processDohMessage(rawMsg []byte, rw http.ResponseWriter, httpRe
 	action := dns.DefaultMsgAcceptFunc(header)
 	msg := new(dns.Msg)
 	unpackErr := msg.Unpack(rawMsg)
+	if unpackErr == nil {
+		action = acceptQuery(header)
+	}
 	switch action {
 	case dns.MsgAccept:
 		if unpackErr != nil {
@@ -186,11 +189,6 @@ func (s *Server) processDohMessage(rawMsg []byte, rw http.ResponseWriter, httpRe
 			reply.Opcode, reply.Rcode = msg.Opcode, dns.RcodeNotImplemented
 		}
 		util.LogOnError(httpReq.Context(), "can't write message: ", httpMsgWriter{rw: rw}.WriteMsg(reply))
-
-		return
-	}
-	if msg.Response || msg.Opcode != dns.OpcodeQuery || len(msg.Question) != 1 {
-		http.Error(rw, "expected a DNS query with exactly one question", http.StatusBadRequest)
 
 		return
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/mia0x75/brolly/auth"
 	"github.com/mia0x75/brolly/config"
 	"github.com/mia0x75/brolly/model"
+	"github.com/mia0x75/brolly/resolver"
 	"github.com/mia0x75/brolly/util"
 	"github.com/miekg/dns"
 	"github.com/stretchr/testify/mock"
@@ -117,7 +118,7 @@ func TestDoHRejectsNonQueries(t *testing.T) {
 			raw, err := query.Pack()
 			require.NoError(t, err)
 			upstream := NewMockChainedResolver(t)
-			srv := &Server{queryResolver: upstream}
+			srv := &Server{cfg: &config.Config{}, queryResolver: resolver.Chain(resolver.NewQueryCheckResolver(), upstream)}
 			for _, method := range []string{http.MethodGet, http.MethodPost} {
 				t.Run(method, func(t *testing.T) {
 					request := httptest.NewRequestWithContext(t.Context(), method,
@@ -130,7 +131,7 @@ func TestDoHRejectsNonQueries(t *testing.T) {
 						srv.dohPostRequestHandler(recorder, request)
 					}
 					want := http.StatusOK
-					if tc.name == "response" || tc.name == "notify" {
+					if tc.name == "response" {
 						want = http.StatusBadRequest
 					}
 					require.Equal(t, want, recorder.Code)

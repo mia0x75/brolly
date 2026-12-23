@@ -108,7 +108,6 @@ func TestRateLimitedDoHHealthcheckDoesNotUseLoopbackProbeException(t *testing.T)
 
 func TestDoHHealthcheckStillRejectsInvalidQueries(t *testing.T) {
 	t.Parallel()
-	srv := &Server{}
 	for _, tc := range []struct {
 		name string
 		edit func(*dns.Msg)
@@ -118,6 +117,7 @@ func TestDoHHealthcheckStillRejectsInvalidQueries(t *testing.T) {
 		{name: "multiple questions", edit: func(m *dns.Msg) { m.Question = append(m.Question, m.Question[0]) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			srv := newIngressTestServer(t)
 			message := new(dns.Msg).SetQuestion("healthcheck.brolly.", dns.TypeA)
 			tc.edit(message)
 			wire, err := message.Pack()
@@ -126,12 +126,17 @@ func TestDoHHealthcheckStillRejectsInvalidQueries(t *testing.T) {
 			request.Header.Set(contentTypeHeader, dnsContentType)
 			response := httptest.NewRecorder()
 			srv.dohPostRequestHandler(response, request)
-			if tc.name == "multiple questions" {
+			if tc.name != "response" {
 				require.Equal(t, http.StatusOK, response.Code)
 				reply := new(dns.Msg)
 				require.NoError(t, reply.Unpack(response.Body.Bytes()))
-				require.Equal(t, dns.RcodeFormatError, reply.Rcode)
-				require.Empty(t, reply.Question)
+				if tc.name == "notify" {
+					require.Equal(t, dns.RcodeNotImplemented, reply.Rcode)
+					require.Equal(t, message.Question, reply.Question)
+				} else {
+					require.Equal(t, dns.RcodeFormatError, reply.Rcode)
+					require.Empty(t, reply.Question)
+				}
 			} else {
 				require.Equal(t, http.StatusBadRequest, response.Code)
 			}

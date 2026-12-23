@@ -6,12 +6,33 @@ import (
 	"time"
 
 	"github.com/mia0x75/brolly/config"
+	"github.com/mia0x75/brolly/log"
 	"github.com/mia0x75/brolly/model"
 	"github.com/mia0x75/brolly/querylog"
 	"github.com/mia0x75/brolly/storage"
 	"github.com/miekg/dns"
 	"github.com/stretchr/testify/require"
 )
+
+func TestQuestionlessQueryLogging(t *testing.T) {
+	logging := &QueryLoggingResolver{
+		configurable:  withConfig(&config.QueryLog{Fields: []config.QueryLogField{config.QueryLogFieldQuestion}}),
+		ignoreDomains: newIgnoreDomainsMatcher([]string{"ignored.example"}, log.Log()),
+	}
+	request := &model.Request{Req: &dns.Msg{}}
+	response := &model.Response{Res: new(dns.Msg), RType: model.ResponseTypeCUSTOMDNS}
+	t.Run("ignore domains", func(t *testing.T) {
+		require.NotPanics(t, func() { require.False(t, logging.ignore(request, response)) })
+	})
+	t.Run("question fields", func(t *testing.T) {
+		require.NotPanics(t, func() {
+			entry := logging.createLogEntry(request, response, time.Now(), 0, false)
+			require.Empty(t, entry.QuestionName)
+			require.Empty(t, entry.QuestionType)
+			require.Equal(t, "CUSTOMDNS", entry.Outcome)
+		})
+	})
+}
 
 func TestLogFieldSelectionKeepsResponseClassification(t *testing.T) {
 	require.NoError(t, storage.CloseDB())

@@ -365,9 +365,10 @@ type listenerOptions struct {
 func createDNSServer(ctx context.Context, network, address string, tlsCfg *tls.Config, opts listenerOptions,
 ) (*dns.Server, error) {
 	srv := &dns.Server{
-		Addr:         address,
-		Net:          network,
-		WriteTimeout: dnsWriteTimeout,
+		Addr:          address,
+		Net:           network,
+		WriteTimeout:  dnsWriteTimeout,
+		MsgAcceptFunc: acceptQuery,
 	}
 	srv.NotifyStartedFunc = func() {
 		var boundAddress net.Addr
@@ -401,6 +402,15 @@ func createDNSServer(ctx context.Context, network, address string, tlsCfg *tls.C
 	}
 
 	return srv, nil
+}
+
+// Only relax the question count; other header refusals must stay above unpacking.
+func acceptQuery(header dns.Header) dns.MsgAcceptAction {
+	if header.Qdcount == 0 {
+		header.Qdcount = 1
+	}
+
+	return dns.DefaultMsgAcceptFunc(header)
 }
 
 // attachListener creates a listener/packet connection for DNS servers that need custom socket handling
@@ -616,6 +626,7 @@ func createQueryResolver(
 		// and the statistics would attribute those to the raw client IP while the same
 		// client's other queries are attributed to its name
 		parts.clientNames,
+		resolver.NewQueryCheckResolver(),
 		resolver.NewHealthCheckResolver(),
 		resolver.NewFilteringResolver(cfg.Filtering),
 		resolver.NewFQDNOnlyResolver(cfg.FQDNOnly),
@@ -646,9 +657,8 @@ func createQueryResolver(
 
 func (s *Server) registerDNSHandlers(ctx context.Context) {
 	for _, server := range s.dnsServers {
-		handler := dns.NewServeMux()
-		server.Handler = handler
-		handler.HandleFunc(".", func(w dns.ResponseWriter, m *dns.Msg) {
+		// A ServeMux refuses questionless messages before they reach rate limiting.
+		server.Handler = dns.HandlerFunc(func(w dns.ResponseWriter, m *dns.Msg) {
 			s.OnRequest(ctx, w, m)
 		})
 	}
@@ -1159,24 +1169,12 @@ func (s *Server) resolveQuery(
 	// Hop-scoped EDNS options belong to the client or upstream on the other side of this hop.
 	util.RemoveEdns0HopOptions(request.Req)
 
-	switch {
-	case len(request.Req.Question) != 1:
-		m := new(dns.Msg)
-		m.SetRcode(request.Req, dns.RcodeFormatError)
-
-		log.FromCtx(ctx).ErrorContext(ctx, "query must have exactly one question")
-
-		response = &model.Response{Res: m, RType: model.ResponseTypeCUSTOMDNS, Reason: customDNSReason}
-	default:
-		var err error
-
-		response, err = s.queryResolver.Resolve(ctx, request)
-		if err != nil {
-			return nil, fmt.Errorf("query resolution failed: %w", err)
-		}
-		if response == nil || !query.asked(response.Res) {
-			return nil, errors.New("query resolution ended with a reply to another question")
-		}
+	response, err := s.queryResolver.Resolve(ctx, request)
+	if err != nil {
+		return nil, fmt.Errorf("query resolution failed: %w", err)
+	}
+	if response == nil || !query.asked(response.Res) {
+		return nil, errors.New("query resolution ended with a reply to another question")
 	}
 
 	normalizeExtendedRcode(response)

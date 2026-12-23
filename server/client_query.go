@@ -82,7 +82,13 @@ func newClientQuery(request *model.Request) clientQuery {
 }
 
 func (q clientQuery) asked(res *dns.Msg) bool {
-	if res == nil || !q.hasQuestion || len(res.Question) != 1 {
+	if res == nil {
+		return false
+	}
+	if !q.hasQuestion {
+		return len(res.Question) == 0
+	}
+	if len(res.Question) != 1 {
 		return false
 	}
 	question := res.Question[0]
@@ -110,7 +116,7 @@ func (q clientQuery) normalizeResponse(res *dns.Msg) {
 	res.Opcode = q.opcode
 	res.Zero = false
 	res.RecursionDesired = q.recursionDesired
-	if q.asked(res) {
+	if q.hasQuestion && q.asked(res) {
 		res.Question[0] = q.question
 	}
 	res.RecursionAvailable = true

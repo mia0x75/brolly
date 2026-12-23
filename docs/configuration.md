@@ -644,6 +644,12 @@ Brolly can enforce a per-client query rate limit at the head of the resolver cha
 
 When a client exceeds its bucket, native DNS queries are **dropped silently** (no UDP response, no DNS error) so that amplification ratio against a spoofed-source attacker is zero. DoH and `/api/query` requests receive HTTP 429. A WARN log line is emitted (throttled to ≤ 1 line per bucket per second) so fail2ban can match against it.
 
+A decoded query without a question consumes a token and receives `FORMERR`.
+A NOTIFY consumes a token and receives `NOTIMP`, including for the health-check name.
+Both refusals pass through query logging and statistics without resolving the queried name upstream;
+configured client-name lookups can still run first. Existing EDNS validation runs before the chain.
+Messages refused from their headers or rejected during unpacking remain outside rate accounting.
+
 The limiter keeps at most 16,384 per-client buckets. New client prefixes after that
 limit share one additional bounded bucket, so they are rate-limited rather than
 rejected only because the table is full. The shared bucket can make overflow

@@ -799,29 +799,21 @@ var _ = Describe("Running DNS server", func() {
 				})
 			})
 			When("Internal error occurs", func() {
-				BeforeEach(func() {
-					bak := sut.queryResolver
-					sut.queryResolver = nil // trigger a panic
-					DeferCleanup(func() { sut.queryResolver = bak })
-				})
-
 				It("should return 'ServFail'", func() {
+					// Do not mutate a resolver chain while the running listeners read it.
+					broken := &Server{cfg: sut.cfg}
 					msg = util.NewMsgWithQuestion("error.", A)
 					rawDNSMessage, err := msg.Pack()
 					Expect(err).Should(Succeed())
 
-					resp, err = http.Post(queryURL,
-						"application/dns-message", bytes.NewReader(rawDNSMessage))
-					Expect(err).Should(Succeed())
-					DeferCleanup(resp.Body.Close)
-
-					Expect(resp).Should(HaveHTTPStatus(http.StatusOK))
-
-					body, err := io.ReadAll(resp.Body)
-					Expect(err).Should(Succeed())
+					post := httptest.NewRequestWithContext(ctx, http.MethodPost, "/dns-query", bytes.NewReader(rawDNSMessage))
+					post.Header.Set(contentTypeHeader, dnsContentType)
+					answer := httptest.NewRecorder()
+					broken.dohPostRequestHandler(answer, post)
+					Expect(answer).Should(HaveHTTPStatus(http.StatusOK))
 
 					msg := new(dns.Msg)
-					Expect(msg.Unpack(body)).Should(Succeed())
+					Expect(msg.Unpack(answer.Body.Bytes())).Should(Succeed())
 					Expect(msg.Rcode).Should(Equal(dns.RcodeServerFailure))
 				})
 			})

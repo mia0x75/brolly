@@ -279,7 +279,7 @@ func (r *QueryLoggingResolver) ignore(request *model.Request, response *model.Re
 		return true
 	}
 
-	if r.ignoreDomains != nil {
+	if r.ignoreDomains != nil && len(request.Req.Question) > 0 {
 		domain := util.ExtractDomain(request.Req.Question[0])
 		if len(r.ignoreDomains.Contains(domain, queryLogIgnoreGroups)) > 0 {
 			return true
@@ -322,8 +322,10 @@ func (r *QueryLoggingResolver) createLogEntry(request *model.Request, response *
 			}
 
 		case config.QueryLogFieldQuestion:
-			entry.QuestionName = util.Obfuscate(request.Req.Question[0].Name)
-			entry.QuestionType = dns.Type(request.Req.Question[0].Qtype).String()
+			if len(request.Req.Question) > 0 {
+				entry.QuestionName = util.Obfuscate(request.Req.Question[0].Name)
+				entry.QuestionType = dns.Type(request.Req.Question[0].Qtype).String()
+			}
 
 		case config.QueryLogFieldDuration:
 			entry.DurationMs = durationMs
