@@ -69,3 +69,55 @@ func TestDNS64FiltersExcludedAAAAPrivately(t *testing.T) {
 		})
 	}
 }
+
+func TestDNS64FiltersExcludedAAAAForAllRCodes(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		rcode   int
+		queries int
+	}{
+		{"NOERROR all excluded without A data", dns.RcodeSuccess, 2},
+		{"REFUSED", dns.RcodeRefused, 2},
+		{"NOTIMP", dns.RcodeNotImplemented, 2},
+		{"FORMERR", dns.RcodeFormatError, 2},
+		{"NXDOMAIN", dns.RcodeNameError, 1},
+		{"SERVFAIL", dns.RcodeServerFailure, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			query := new(dns.Msg).SetQuestion("host.example.", dns.TypeAAAA)
+			original := new(dns.Msg).SetRcode(query, tc.rcode)
+			original.AuthenticatedData = true
+			original.Answer = []dns.RR{
+				&dns.AAAA{
+					Hdr:  dns.RR_Header{Name: "host.example.", Rrtype: dns.TypeAAAA, Class: dns.ClassINET, Ttl: 300},
+					AAAA: net.ParseIP("::ffff:192.0.2.1"), // IPv4-mapped, excluded
+				},
+				&dns.RRSIG{
+					Hdr:         dns.RR_Header{Name: "host.example.", Rrtype: dns.TypeRRSIG, Class: dns.ClassINET, Ttl: 300},
+					TypeCovered: dns.TypeAAAA,
+				},
+			}
+			before := original.String()
+			upstream := NewMockChainedResolver(t)
+			upstream.EXPECT().Resolve(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, req *model.Request) (*model.Response, error) {
+				if req.Req.Question[0].Qtype == dns.TypeAAAA {
+					return &model.Response{Res: original, RType: model.ResponseTypeRESOLVED}, nil
+				}
+
+				message := new(dns.Msg).SetReply(req.Req)
+
+				return &model.Response{Res: message, RType: model.ResponseTypeRESOLVED}, nil
+			}).Times(tc.queries)
+			response, err := Chain(NewDNS64Resolver(config.DNS64{Enable: true}), upstream).Resolve(t.Context(), &model.Request{Req: query})
+			require.NoError(t, err)
+			require.Equal(t, tc.rcode, response.Res.Rcode)
+			require.Empty(t, util.ExtractRecords[*dns.AAAA](response.Res))
+			require.Empty(t, util.ExtractRecords[*dns.RRSIG](response.Res))
+			require.False(t, response.Res.AuthenticatedData)
+			require.NotSame(t, original, response.Res, "the filtered reply must not alias the upstream message")
+			require.Equal(t, before, original.String(), "the upstream message must remain unchanged")
+		})
+	}
+}
