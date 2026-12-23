@@ -30,7 +30,7 @@ import (
 
 // container image names
 const (
-	mokaImage         = "ghcr.io/0xerr0r/dns-mokka:0.4.0"
+	mokaImage         = "ghcr.io/0xerr0r/dns-mokka:0.5.0"
 	staticServerImage = "halverneus/static-file-server:latest"
 	nginxImage        = "nginx:1.27-alpine"
 	brollyImage       = "brolly-e2e"
@@ -98,11 +98,12 @@ func createDNSMokkaContainer(ctx context.Context, alias string, e2eNet *testcont
 		mokaRules[fmt.Sprintf("MOKKA_RULE_%d", i)] = rule
 	}
 
+	// Brolly reaches DNS-Mokka over the test network. Wait for both listeners
+	// without publishing a host port or probing for a shell in the scratch image.
 	req := testcontainers.ContainerRequest{
-		Image:        mokaImage,
-		ExposedPorts: []string{"53/tcp", "53/udp"},
-		WaitingFor:   wait.ForExposedPort(),
-		Env:          mokaRules,
+		Image:      mokaImage,
+		Env:        mokaRules,
+		WaitingFor: wait.ForLog("DNS-Mokka ready").WithStartupTimeout(startupTimeout),
 	}
 
 	return startContainerWithNetwork(ctx, req, alias, e2eNet)
@@ -221,7 +222,7 @@ func buildBrollyContainerRequest(confFile string) testcontainers.ContainerReques
 		Image: image,
 		ExposedPorts: []string{
 			dnsPort + "/tcp", dnsPort + "/udp",
-			"4000/tcp", "4000/udp", "4001/tcp",
+			"4000/tcp", "4001/tcp",
 			// proxyProtocolBrollyConfig listens here; the readiness probe maps it.
 			strconv.Itoa(e2eDoHPort) + "/tcp",
 		},
@@ -291,6 +292,10 @@ func createBrollyContainerInternal(ctx context.Context, e2eNet *testcontainers.D
 	}
 
 	req := buildBrollyContainerRequest(confFile)
+	if cfg.HTTP3.Enable {
+		req.ExposedPorts = append(req.ExposedPorts, "4000/udp")
+	}
+
 	req.Files = append(req.Files, extraFiles...)
 
 	if len(binds) > 0 {

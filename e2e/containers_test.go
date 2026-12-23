@@ -77,6 +77,22 @@ var _ = Describe("Brolly container configuration", func() {
 	})
 
 	Describe("buildBrollyContainerRequest", func() {
+		It("does not publish the HTTP/3 UDP port unless HTTP/3 is enabled", func() {
+			confFile := createTempFile(withDNSPort([]string{
+				"upstreams:",
+				"  groups:",
+				"    default:",
+				"      - moka1",
+			})...)
+			cfg, err := config.LoadConfig(confFile, true)
+			Expect(err).Should(Succeed())
+			Expect(cfg.HTTP3.Enable).Should(BeFalse())
+
+			req := buildBrollyContainerRequest(confFile)
+
+			Expect(req.ExposedPorts).ShouldNot(ContainElement("4000/udp"))
+		})
+
 		It("publishes every listener the readiness probe maps", func() {
 			// checkBrollyReadiness resolves each configured HTTP/HTTPS/admin
 			// listener through MappedPort, which only knows published ports.
