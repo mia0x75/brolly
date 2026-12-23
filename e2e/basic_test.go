@@ -98,13 +98,17 @@ var _ = Describe("Basic functionality", func() {
 		Describe("Management port configuration", func() {
 			Context("when management port is not defined", func() {
 				BeforeEach(func(ctx context.Context) {
-					brolly, err = createBrollyContainerFromString(ctx, e2eNet, dedent(`
-						upstreams:
-						  groups:
-						    default:
-						      - moka1
-						`))
+					req := buildBrollyContainerRequest(createTempFile(withDNSPort([]string{
+						"upstreams:",
+						"  groups:",
+						"    default:",
+						"      - moka1",
+					})...))
+					// Publish the port so the request tests the absence of a listener.
+					req.ExposedPorts = append(req.ExposedPorts, "4000/tcp")
+					brolly, err = startContainerWithNetwork(ctx, req, "brolly", e2eNet)
 					Expect(err).Should(Succeed())
+					Eventually(func() error { return dialDNSPort(ctx, brolly) }).Should(Succeed())
 				})
 
 				It("does not expose management service", func(ctx context.Context) {

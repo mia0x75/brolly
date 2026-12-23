@@ -219,13 +219,8 @@ func buildBrollyContainerRequest(confFile string) testcontainers.ContainerReques
 	dnsPort := strconv.Itoa(e2eDNSPort)
 
 	req := testcontainers.ContainerRequest{
-		Image: image,
-		ExposedPorts: []string{
-			dnsPort + "/tcp", dnsPort + "/udp",
-			"4000/tcp", "4001/tcp",
-			// proxyProtocolBrollyConfig listens here; the readiness probe maps it.
-			strconv.Itoa(e2eDoHPort) + "/tcp",
-		},
+		Image:        image,
+		ExposedPorts: []string{dnsPort + "/tcp"},
 		Files: []testcontainers.ContainerFile{
 			{
 				HostFilePath:      confFile,
@@ -267,6 +262,36 @@ func buildBrollyContainerRequest(confFile string) testcontainers.ContainerReques
 	return req
 }
 
+// publishHostListeners publishes the configured HTTP/HTTPS/admin ports that
+// host-side readiness checks and tests map. Listener families behind the PROXY
+// protocol are reached through the proxy on the test network.
+func publishHostListeners(req *testcontainers.ContainerRequest, cfg *config.Config) error {
+	for _, listener := range []struct {
+		addresses config.ListenConfig
+		proxied   bool
+	}{
+		{addresses: cfg.Ports.HTTP, proxied: cfg.Ports.ProxyProtocol.Has(config.ProxyProtocolTypeHttp)},
+		{addresses: cfg.Ports.HTTPS, proxied: cfg.Ports.ProxyProtocol.Has(config.ProxyProtocolTypeHttps)},
+		{addresses: cfg.Ports.Admin},
+	} {
+		if listener.proxied {
+			continue
+		}
+		for _, address := range listener.addresses {
+			_, port, err := net.SplitHostPort(address)
+			if err != nil {
+				return fmt.Errorf("parse listener address %q: %w", address, err)
+			}
+			exposed := port + "/tcp"
+			if !slices.Contains(req.ExposedPorts, exposed) {
+				req.ExposedPorts = append(req.ExposedPorts, exposed)
+			}
+		}
+	}
+
+	return nil
+}
+
 // createBrollyContainerInternal builds and starts a brolly container from the given config
 // lines, mounting any extraFiles in addition to the generated config.yml and adding any
 // Docker bind mounts (each in "hostPath:containerPath" form). The bind mounts are relabeled
@@ -292,6 +317,9 @@ func createBrollyContainerInternal(ctx context.Context, e2eNet *testcontainers.D
 	}
 
 	req := buildBrollyContainerRequest(confFile)
+	if err := publishHostListeners(&req, cfg); err != nil {
+		return nil, err
+	}
 	if cfg.HTTP3.Enable {
 		req.ExposedPorts = append(req.ExposedPorts, "4000/udp")
 	}
@@ -380,17 +408,11 @@ func checkBrollyReadiness(ctx context.Context, cfg *config.Config, container tes
 
 	err := retry.Do(
 		func() error {
-			host, port, err := getContainerHostPort(ctx, container, strconv.Itoa(e2eDNSPort)+"/tcp")
-			if err != nil {
-				return err
-			}
-
-			conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", net.JoinHostPort(host, port))
-			if err != nil {
+			if err := dialDNSPort(ctx, container); err != nil {
 				return fmt.Errorf("DNS port is not reachable: %w", err)
 			}
 
-			return conn.Close()
+			return nil
 		},
 		retry.OnRetry(func(n uint, err error) {
 			log.Log().InfoContext(ctx, fmt.Sprintf("Retrying DNS port check #%d: %s\n", n, err))
