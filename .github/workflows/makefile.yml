@@ -61,6 +61,7 @@ jobs:
         run: bun run verify
 
       - name: Download dependencies
+        if: matrix.make != 'goreleaser' && matrix.make != 'docker-build'
         run: go mod download
 
       - name: Set up Docker Buildx
@@ -72,6 +73,11 @@ jobs:
         if: matrix.make != 'goreleaser' && matrix.make != 'generate-check' && matrix.make != 'frontend-verify'
         env:
           GO_SKIP_GENERATE: 1
+          GINKGO_UNIT: bash .github/scripts/test-packages.sh
+
+      - name: Check package runner
+        if: matrix.make == 'test'
+        run: python3 scripts/test-test-packages.py
 
       # Runs without GO_SKIP_GENERATE so generation actually happens and the
       # committed generated files (mocks, enums, config schema) are diffed.

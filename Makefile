@@ -49,6 +49,7 @@ DASHBOARD_OUT_DIR?=web/dashboard
 GOLANG_LINT_VERSION=v2.15.0
 
 GINKGO_PROCS?=
+GINKGO_UNIT?=go tool ginkgo --skip-package=./e2e -r
 
 # Fuzzing. Fuzz target seed corpora run as ordinary tests on every `make test`;
 # this is the opt-in discovery mode that actively generates new inputs. `go test
@@ -196,7 +197,7 @@ ifdef BIN_AUTOCAB
 endif
 
 test: check-go ## run tests
-	go tool ginkgo --skip-package=./e2e --label-filter="!e2e" --coverprofile=coverage.txt --covermode=atomic --cover -r ${GINKGO_PROCS} --timeout 5m --flake-attempts=1
+	$(GINKGO_UNIT) --label-filter="!e2e" --coverprofile=coverage.txt --covermode=atomic --cover ${GINKGO_PROCS} --timeout 5m --flake-attempts=1
 	go tool cover -html coverage.txt -o coverage.html
 
 test-clean: ## Verify clean path guards without deleting files
@@ -282,7 +283,7 @@ e2e-test-coverage: check-go check-docker ## run e2e tests with code coverage
 	@echo "  - Text: go tool cover -func=coverage/e2e-coverage.out"
 
 race: check-go ## run tests with race detector
-	go tool ginkgo --skip-package=./e2e --label-filter="!e2e" --race -r ${GINKGO_PROCS}
+	$(GINKGO_UNIT) --label-filter="!e2e" --race ${GINKGO_PROCS}
 
 lint: check-go fmt ## run golangcli-lint checks
 	@set -e; $(GOWORK_GUARD); \
