@@ -252,12 +252,9 @@ func TestQUICBlockedAlternateDialLeavesActiveConnectionAccessible(t *testing.T) 
 				case <-ctx.Done():
 					t.Fatal("the late dial connection was leaked after Close")
 				}
-				reopened, release, err := client.getConnection(ctx, primary.Addr().String())
-				require.NoError(t, err, "a call started after Close may reopen the reusable client")
-				defer release()
-				require.NotSame(t, active, reopened)
+				_, _, err = client.getConnection(ctx, primary.Addr().String())
+				require.ErrorIs(t, err, errQUICClientClosed, "a call started after Close must fail without dialling")
 				client.resetConnection(active)
-				require.NoError(t, reopened.Context().Err(), "a stale reset must not close the replacement")
 			} else {
 				require.NoError(t, err)
 			}
@@ -356,7 +353,7 @@ func TestCanceledStreamWaitKeepsSharedQUICConnection(t *testing.T) {
 		t.Fatal("QUIC server did not accept the connection")
 	}
 	defer func() { require.NoError(t, peer.CloseWithError(0, "")) }()
-	first, releaseStream, err := client.openStream(ctx, listener.Addr().String())
+	first, _, releaseStream, err := client.openStream(ctx, conn, release, listener.Addr().String(), false)
 	require.NoError(t, err)
 	defer releaseStream()
 	_, err = first.Write([]byte{1})
@@ -368,7 +365,7 @@ func TestCanceledStreamWaitKeepsSharedQUICConnection(t *testing.T) {
 		if canceled {
 			stop()
 		}
-		_, _, err = client.openStream(wait, listener.Addr().String())
+		_, _, _, err = client.openStream(wait, conn, release, listener.Addr().String(), false)
 		require.ErrorIs(t, err, wait.Err())
 		stop()
 		require.NoError(t, conn.Context().Err(), "one canceled query must not close another query's connection")
