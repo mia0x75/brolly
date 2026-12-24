@@ -48,8 +48,8 @@ func TestManagementSessionRevokedAfterCommand(t *testing.T) {
 					if tc.cancel {
 						cancel()
 						<-r.Context().Done()
-
-						return
+						// Returning would let net/http send an implicit 200 response.
+						panic(http.ErrAbortHandler)
 					}
 					w.Header().Set("Content-Type", "application/json")
 					w.WriteHeader(tc.status)
