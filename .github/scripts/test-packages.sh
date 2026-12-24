@@ -8,7 +8,7 @@ ginkgo=$(go tool -n ginkgo)
 export reports ginkgo
 
 go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.Dir}}{{end}}' ./... |
-  grep -vE '/e2e(/|$)' |
+  grep -vE '/(e2e|node_modules)(/|$)' |
   xargs -d '\n' -P 4 -n 1 bash -ec '
     out=$(mktemp -d "$reports/XXXXXXXX")
     status=0

@@ -22,7 +22,7 @@ if [[ $1 == tool ]]; then
 elif [[ ${FAIL_LIST:-0} == 1 ]]; then
   exit 9
 else
-  printf '%s\\n' /fixture/first /fixture/e2e '/fixture/second package'
+  printf '%s\\n' /fixture/first /fixture/e2e /fixture/node_modules/dep '/fixture/second package'
 fi
 """)
             ginkgo = root / "ginkgo"

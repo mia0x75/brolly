@@ -49,7 +49,7 @@ DASHBOARD_OUT_DIR?=web/dashboard
 GOLANG_LINT_VERSION=v2.15.0
 
 GINKGO_PROCS?=
-GINKGO_UNIT?=go tool ginkgo --skip-package=./e2e -r
+GINKGO_UNIT?=go tool ginkgo --skip-package=./e2e,node_modules -r
 
 # Fuzzing. Fuzz target seed corpora run as ordinary tests on every `make test`;
 # this is the opt-in discovery mode that actively generates new inputs. `go test
