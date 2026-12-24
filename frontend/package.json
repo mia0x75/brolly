@@ -47,7 +47,7 @@
     "eslint": "10.17.0",
     "eslint-config-next": "16.5.3",
     "happy-dom": "21.0.4",
-    "jscpd": "5.4.3",
+    "jscpd": "5.4.4",
     "knip": "6.48.0",
     "postcss": "8.5.33",
     "prettier": "3.10.1",
