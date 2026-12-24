@@ -79,34 +79,62 @@ func RemoveEdns0Record(msg *dns.Msg) bool {
 	return false
 }
 
-// miekg/dns does not name these registered EDNS option codes.
+// The EDNS0 option codes of the IANA registry that have an RFC and no name in miekg/dns
 const (
-	edns0Chain         uint16 = 13
-	edns0ReportChannel uint16 = 18
-	edns0ZoneVersion   uint16 = 19
+	edns0Chain          uint16 = 13
+	Edns0KeyTag         uint16 = 14
+	edns0MQTypeQuery    uint16 = 20
+	edns0MQTypeResponse uint16 = 21
 )
 
-func isEdns0HopOption(code uint16) bool {
+// HasEdns0OptionRFC reports whether the EDNS0 option with the given code has an RFC, which
+// then says what a resolver does with it: the codes 1 to 3, 5 to 15 and 18 to 21 of the IANA
+// registry "DNS EDNS0 Option Codes (OPT)".
+func HasEdns0OptionRFC(code uint16) bool {
 	switch code {
-	case dns.EDNS0LLQ, dns.EDNS0NSID, dns.EDNS0EXPIRE, dns.EDNS0COOKIE,
-		dns.EDNS0TCPKEEPALIVE, dns.EDNS0PADDING, edns0Chain, edns0ReportChannel, edns0ZoneVersion:
+	case dns.EDNS0LLQ, dns.EDNS0UL, dns.EDNS0NSID, dns.EDNS0DAU, dns.EDNS0DHU, dns.EDNS0N3U, dns.EDNS0SUBNET,
+		dns.EDNS0EXPIRE, dns.EDNS0COOKIE, dns.EDNS0TCPKEEPALIVE, dns.EDNS0PADDING, edns0Chain, Edns0KeyTag,
+		dns.EDNS0EDE, dns.EDNS0REPORTING, dns.EDNS0ZONEVERSION, edns0MQTypeQuery, edns0MQTypeResponse:
 		return true
-	default:
-		return false
 	}
+
+	return false
 }
 
-// RemoveEdns0HopOptions drops EDNS options scoped to one network hop, keeping
-// query options and the OPT record's UDP size and DNSSEC flag.
-func RemoveEdns0HopOptions(msg *dns.Msg) {
+// ForwardsEdns0QueryOption reports whether the RFC of the EDNS0 option with the given code has
+// a resolver send a client's option on with a query of type qtype: DAU, DHU and N3U (RFC 6975
+// §4.2) and, with a DNSKEY query, the key tag (RFC 8145 §4.2).
+func ForwardsEdns0QueryOption(code, qtype uint16) bool {
+	switch code {
+	case dns.EDNS0DAU, dns.EDNS0DHU, dns.EDNS0N3U:
+		return true
+	case Edns0KeyTag:
+		return qtype == dns.TypeDNSKEY
+	}
+
+	return false
+}
+
+// ForwardsEdns0ReplyOption reports whether the RFC of the EDNS0 option with the given code lets
+// a resolver pass the information of a server's reply on to its client: extended DNS errors
+// (RFC 8914 §3).
+func ForwardsEdns0ReplyOption(code uint16) bool {
+	return code == dns.EDNS0EDE
+}
+
+// KeepEdns0Options removes from the OPT record of the given message every option whose code
+// keep does not report. The OPT record itself is kept.
+func KeepEdns0Options(msg *dns.Msg, keep func(code uint16) bool) {
 	if msg == nil {
 		return
 	}
-	if opt := msg.IsEdns0(); opt != nil {
-		opt.Option = slices.DeleteFunc(opt.Option, func(option dns.EDNS0) bool {
-			return isEdns0HopOption(option.Option())
-		})
+
+	opt := msg.IsEdns0()
+	if opt == nil {
+		return
 	}
+
+	opt.Option = slices.DeleteFunc(opt.Option, func(o dns.EDNS0) bool { return !keep(o.Option()) })
 }
 
 // GetEdns0Option returns the option with the given code from the OPT record in the
@@ -162,6 +190,34 @@ func RemoveEdns0OptionKeepRecord[T EDNS0Option](msg *dns.Msg) bool {
 	return len(opt.Option) < before
 }
 
+// edns0Record returns the OPT record of msg, which gets one if it has none
+func edns0Record(msg *dns.Msg) *dns.OPT {
+	optRecord := msg.IsEdns0()
+
+	if optRecord == nil {
+		optRecord = new(dns.OPT)
+		optRecord.Hdr.Name = "."
+		optRecord.Hdr.Rrtype = dns.TypeOPT
+		msg.Extra = append(msg.Extra, optRecord)
+	}
+
+	return optRecord
+}
+
+// AddEdns0Option adds the given option to the OPT record of the given message, beside every
+// option that the record has, also one of its code: a message may have more than one extended
+// DNS error (RFC 8914 §3). If the option is added, true will be returned.
+func AddEdns0Option(msg *dns.Msg, opt dns.EDNS0) bool {
+	if msg == nil || opt == nil {
+		return false
+	}
+
+	optRecord := edns0Record(msg)
+	optRecord.Option = append(slices.Clip(optRecord.Option), opt)
+
+	return true
+}
+
 // SetEdns0Option adds the given option to the OPT record in the Extra section of the
 // given message.
 // If the option already exists, it will be replaced.
@@ -171,14 +227,7 @@ func SetEdns0Option(msg *dns.Msg, opt dns.EDNS0) bool {
 		return false
 	}
 
-	optRecord := msg.IsEdns0()
-
-	if optRecord == nil {
-		optRecord = new(dns.OPT)
-		optRecord.Hdr.Name = "."
-		optRecord.Hdr.Rrtype = dns.TypeOPT
-		msg.Extra = append(msg.Extra, optRecord)
-	}
+	optRecord := edns0Record(msg)
 
 	newOpts := make([]dns.EDNS0, 0, len(optRecord.Option)+1)
 

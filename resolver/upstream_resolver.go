@@ -966,7 +966,7 @@ func (r *UpstreamResolver) Resolve(ctx context.Context, request *model.Request) 
 		resp = failureFor(request.Req, resp)
 	}
 
-	return newUpstreamResponse(request, resp, r.cfg.String()), nil
+	return newUpstreamResponse(request, attributed(resp), r.cfg.String()), nil
 }
 
 func newUpstreamResponse(request *model.Request, message *dns.Msg, name string) *model.Response {

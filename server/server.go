@@ -674,6 +674,11 @@ func (s *Server) printConfiguration() {
 	logger().Info("listeners:")
 	log.WithIndent(logger(), "  ", s.cfg.Ports.LogConfig)
 
+	if s.cfg.EDNS.IsEnabled() {
+		logger().Info("EDNS:")
+		log.WithIndent(logger(), "  ", s.cfg.EDNS.LogConfig)
+	}
+
 	if len(s.http3PacketConns) > 0 {
 		logger().Info("HTTP/3:")
 		log.WithIndent(logger(), "  ", s.cfg.HTTP3.LogConfig)
@@ -1166,8 +1171,12 @@ func (s *Server) resolveQuery(
 		return response, nil
 	}
 
-	// Hop-scoped EDNS options belong to the client or upstream on the other side of this hop.
-	util.RemoveEdns0HopOptions(request.Req)
+	// An OPT record is not forwarded (RFC 6891 §6.1.1): an option of the client's query goes on
+	// to an upstream only if its RFC sends it on or edns.forwardOptions names it. Every query
+	// that a resolver makes for the client is made from this one.
+	util.KeepEdns0Options(request.Req, func(code uint16) bool {
+		return s.leavesEdns0Option(code) || util.ForwardsEdns0QueryOption(code, query.qType)
+	})
 
 	response, err := s.queryResolver.Resolve(ctx, request)
 	if err != nil {
@@ -1177,10 +1186,22 @@ func (s *Server) resolveQuery(
 		return nil, errors.New("query resolution ended with a reply to another question")
 	}
 
+	// the same for an option of an upstream's reply on its way to the client
+	util.KeepEdns0Options(response.Res, func(code uint16) bool {
+		return s.leavesEdns0Option(code) || util.ForwardsEdns0ReplyOption(code)
+	})
+
 	normalizeExtendedRcode(response)
 	query.normalizeResponse(response.Res)
 
 	return response, nil
+}
+
+// leavesEdns0Option reports whether the option with the given code is not for the server to take
+// off a message: one that edns.forwardOptions names, and the client subnet, which the ecs settings
+// decide about in the resolver chain and which the reply gets anew (see clientQuery.normalizeECS).
+func (s *Server) leavesEdns0Option(code uint16) bool {
+	return code == dns.EDNS0SUBNET || s.cfg.EDNS.Forwards(code)
 }
 
 func rejectedMultipleOPTReply(request *dns.Msg) *dns.Msg {

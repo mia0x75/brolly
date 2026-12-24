@@ -67,6 +67,9 @@ func (r *DNSSECResolver) Resolve(ctx context.Context, request *model.Request) (*
 	if opt := request.Req.IsEdns0(); opt != nil {
 		opt.SetDo(true)
 		opt.SetUDPSize(max(opt.UDPSize(), ednsUDPSize))
+		if r.validator != nil {
+			r.validator.AddSignals(request.Req)
+		}
 	} else {
 		request.Req.SetEdns0(ednsUDPSize, true)
 	}

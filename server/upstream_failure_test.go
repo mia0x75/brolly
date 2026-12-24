@@ -55,7 +55,7 @@ var _ = DescribeTable("Internal upstream failures retain the client's question",
 	ede := util.GetEdns0Option[*dns.EDNS0_EDE](response.Res)
 	Expect(ede).ShouldNot(BeNil())
 	Expect(ede.InfoCode).Should(Equal(dns.ExtendedErrorCodeNetworkError))
-	Expect(ede.ExtraText).Should(Equal("internal lookup failed"))
+	Expect(ede.ExtraText).Should(Equal("upstream: internal lookup failed"))
 },
 	Entry("conditional rewrite", true),
 	Entry("custom CNAME", false),

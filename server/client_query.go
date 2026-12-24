@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/netip"
+	"slices"
 	"strings"
 
 	"github.com/mia0x75/brolly/model"
@@ -137,37 +138,55 @@ func (q clientQuery) normalizeResponse(res *dns.Msg) {
 		util.StripDNSSECRecords(res, q.qType)
 	}
 
-	if !q.hadEdns0 {
-		// don't return an OPT record to a client that didn't use EDNS0 (RFC 6891 section 7)
-		util.RemoveEdns0Record(res)
-	} else if opt := res.IsEdns0(); opt != nil {
-		// Hop-scoped EDNS options from an upstream are not meaningful to the client.
-		util.RemoveEdns0HopOptions(res)
-		q.normalizeECS(res)
+	q.setOwnEdns0(res)
+	q.normalizeECS(res)
+	q.fit(res)
 
-		// RFC 3225 §3: the DO bit of the query is copied into the response
-		opt.SetDo(q.wantsDNSSEC)
-
-		// Not every OPT reaching this point is the upstream's: util.SetEdns0Option, which the EDE
-		// resolver uses to annotate cache hits and blocked answers, builds one without a class
-		// field. RFC 6891 §6.2.4 makes a peer read that zero as 512 and shrink its buffer to match.
-		if opt.UDPSize() == 0 {
-			opt.SetUDPSize(dns.DefaultMsgSize)
-		}
-	} else {
-		// RFC 6891 §6.1.1: a response to an EDNS0 query must carry an OPT record. Cache hits
-		// are served from bytes packed without one; resolvers such as systemd-resolved read
-		// its absence as a server without EDNS0 support and downgrade.
-		res.SetEdns0(dns.DefaultMsgSize, q.wantsDNSSEC)
-	}
-
-	res.Truncate(q.maxResponseSize)
-
-	// Truncate disables compression when the message fits uncompressed. Compress anyway: some
+	// fit turns compression off when the message fits uncompressed. Compress anyway: some
 	// stub resolvers drop uncompressed answers, and a forwarder may relay this to a smaller client.
 	res.Compress = true
 	if q.padTo > 0 {
 		util.PadEdns0(res, responsePaddingBlockSize, q.padTo)
+	}
+}
+
+// fit makes res no longer than the client takes it. What goes first are the options of its OPT
+// record but the client subnet (RFC 8914 §3: "servers SHOULD truncate messages by dropping EDE
+// options before dropping other data"); Truncate keeps that record whole.
+func (q clientQuery) fit(res *dns.Msg) {
+	// as Truncate begins: most replies fit, and without compression
+	res.Compress = false
+	if res.Len() <= q.maxResponseSize {
+		return
+	}
+
+	res.Compress = true
+
+	if opt := res.IsEdns0(); opt != nil && len(opt.Option) > 0 && res.Len() > q.maxResponseSize {
+		// the TC bit is for an extended error that goes (RFC 8914 §3), not for another option: "The
+		// TC bit should not be set merely because some extra information could have been included"
+		// (RFC 2181 §9)
+		hasEDE := slices.ContainsFunc(opt.Option, func(o dns.EDNS0) bool { return o.Option() == dns.EDNS0EDE })
+		util.KeepEdns0Options(res, func(code uint16) bool { return code == dns.EDNS0SUBNET })
+		res.Truncated = res.Truncated || hasEDE
+	}
+
+	res.Truncate(q.maxResponseSize)
+}
+
+// setOwnEdns0 takes every OPT record off res, as an upstream's is not forwarded (RFC 6891 §6.1.1),
+// and gives it brolly's own if the query had one (§7): brolly's payload size, version 0 and no
+// flag but the DO bit of the query (RFC 3225 §3), with the options that res came with.
+func (q clientQuery) setOwnEdns0(res *dns.Msg) {
+	var options []dns.EDNS0
+	if opt := res.IsEdns0(); opt != nil {
+		options = opt.Option
+	}
+
+	res.Extra = slices.DeleteFunc(res.Extra, func(rr dns.RR) bool { return rr.Header().Rrtype == dns.TypeOPT })
+
+	if q.hadEdns0 {
+		res.SetEdns0(dns.DefaultMsgSize, q.wantsDNSSEC).IsEdns0().Option = options
 	}
 }
 
@@ -228,15 +247,15 @@ const responsePaddingBlockSize = 468
 const maxUDPResponseSize = 65507
 
 // For TCP returns 64k.
-// For UDP returns the smaller of the EDNS size and the transport limit, or 512 without EDNS.
+// For UDP returns the smaller of the EDNS size and the transport limit, or 512 without EDNS;
+// values below 512 are treated as 512 (RFC 6891 §6.2.3).
 func getMaxResponseSize(req *model.Request) int {
 	if req.Protocol == model.RequestProtocolTCP {
 		return dns.MaxMsgSize
 	}
 
-	edns := req.Req.IsEdns0()
-	if edns != nil && edns.UDPSize() > 0 {
-		return min(int(edns.UDPSize()), maxUDPResponseSize)
+	if edns := req.Req.IsEdns0(); edns != nil {
+		return min(max(int(edns.UDPSize()), dns.MinMsgSize), maxUDPResponseSize)
 	}
 
 	return dns.MinMsgSize
