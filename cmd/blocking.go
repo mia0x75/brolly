@@ -92,6 +92,9 @@ func statusBlocking(cmd *cobra.Command, _ []string) error {
 	}
 
 	resp, err := client.BlockingStatusWithResponse(cmd.Context())
+	if ctxErr := cmd.Context().Err(); ctxErr != nil {
+		return ctxErr
+	}
 	if err != nil {
 		return fmt.Errorf("can't execute %w", err)
 	}
