@@ -71,6 +71,7 @@ for (const cached of [false, true]) {
       window: browser,
       document: browser.document,
       navigator: browser.navigator,
+      EventTarget: browser.EventTarget,
       IS_REACT_ACT_ENVIRONMENT: true,
     };
     const saved = new Map(

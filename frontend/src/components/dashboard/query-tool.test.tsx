@@ -22,6 +22,7 @@ test("delayed empty results identify the submitted domain and record type", asyn
     Node: browser.Node,
     CustomEvent: browser.CustomEvent,
     Event: browser.Event,
+    EventTarget: browser.EventTarget,
     getComputedStyle: browser.getComputedStyle.bind(browser),
     requestAnimationFrame: browser.requestAnimationFrame.bind(browser),
     cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser),

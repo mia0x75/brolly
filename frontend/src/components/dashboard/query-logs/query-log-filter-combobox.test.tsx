@@ -19,6 +19,7 @@ test("filter preserves input behavior and exposes keyboard suggestions", async (
     CustomEvent: browser.CustomEvent,
     KeyboardEvent: browser.KeyboardEvent,
     Event: browser.Event,
+    EventTarget: browser.EventTarget,
     Element: browser.Element,
     Node: browser.Node,
     MutationObserver: browser.MutationObserver,

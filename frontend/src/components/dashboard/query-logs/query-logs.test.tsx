@@ -35,6 +35,7 @@ test("DNS log filters, errors and paging", { timeout: 30_000 }, async () => {
     "ResizeObserver",
     "CustomEvent",
     "Event",
+    "EventTarget",
   ])
     install(name, Reflect.get(browser, name));
   for (const [name, value] of Object.entries(values)) install(name, value);
