@@ -8,6 +8,20 @@ test("failed trend requests show an error and retry recovers", async () => {
   const browser = new Window({ url: "https://localhost/" });
   browser.HTMLElement.prototype.getBoundingClientRect = () =>
     new browser.DOMRect(0, 0, 640, 250);
+  Object.defineProperties(browser.HTMLElement.prototype, {
+    clientWidth: {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.getBoundingClientRect().width;
+      },
+    },
+    clientHeight: {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.getBoundingClientRect().height;
+      },
+    },
+  });
   const globals = {
     window: browser,
     document: browser.document,
@@ -126,6 +140,20 @@ for (const { scale, expectedRatio } of [
         this.classList.contains("recharts-legend-wrapper") ? 24 : 250,
       );
     };
+    Object.defineProperties(browser.HTMLElement.prototype, {
+      clientWidth: {
+        configurable: true,
+        get(this: HTMLElement) {
+          return this.getBoundingClientRect().width;
+        },
+      },
+      clientHeight: {
+        configurable: true,
+        get(this: HTMLElement) {
+          return this.getBoundingClientRect().height;
+        },
+      },
+    });
     const globals = {
       window: browser,
       document: browser.document,
